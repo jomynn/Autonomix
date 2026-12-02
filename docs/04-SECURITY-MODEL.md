@@ -98,7 +98,15 @@ The UI was type-checked, built and served, and its responses were checked with H
 so layout and interaction defects are possible.
 
 ### Models
-Only Ollama on a loopback address. Names ending `:cloud` and models the server marks as remote are refused, even if installed (`glm-5.2:cloud` is installed on this machine and is listed but blocked). *Tested.*
+The default provider is Ollama on a loopback address. Names ending `:cloud` and models the server marks as remote are refused, even if installed (`glm-5.2:cloud` is installed on this machine and is listed but blocked). *Tested.*
+
+**Additional providers (Owner decision, 2026-12-02: local plus opt-in cloud).** The Owner may configure OpenAI-compatible providers under `Autonomix:Providers` and address them as `@name/model`. Rules, enforced when an agent is saved and again on every call:
+- A provider marked local must resolve to a loopback or private-network address (10/8, 172.16/12, 192.168/16). A public host marked local is refused, so a cloud service cannot be mislabelled.
+- A cloud provider needs `AllowCloud: true` (off by default), must use https, and must be enabled. **When it is on, prompts, file excerpts and tool results for agents using that provider leave this machine.**
+- Three wire formats are supported (`Kind`: openai, anthropic, gemini). All go through the same policy and evidence logging. A vendor kind with no `BaseUrl` uses the vendor's https address, so it must be marked `Cloud` or it is refused. Gemini model names are restricted to plain names because they become part of the URL path.
+- API keys are read from an environment variable named in configuration and sent only in request headers (never in URLs, which are more likely to be logged). They are not stored in configuration, settings output or the evidence log.
+- Each cloud call writes a `provider.cloud_call` evidence record (provider, kind, model, message and tool counts; no content). Failover to a fallback provider writes `provider.failover` and the fallback passes the same policy.
+- Agents cannot change any of this. *Tested:* cloud off, http cloud, disabled and unknown providers, public address marked local, failover and disabled fallback.
 
 ## 3. LADCP findings, and where they stand
 | LADCP finding | In Autonomix |
@@ -117,4 +125,21 @@ LADCP itself was **not** modified, fixed or run, and its backup is intact. These
 - Concurrency is 1 task at a time.
 - Cancellation and restart recovery are tested with a scripted model and real containers; they were not tested through the browser UI.
 - Model quality: on a one-line bug the local 7B model fixed the work item in one of two live attempts. The first attempt failed because the prompt did not name the run profile (fixed). This is an anecdote, not a measurement.
-- No cloud providers (by decision), no network-enabled run profiles, no commits by agents, no push.
+- Cloud providers are opt-in and off by default, no network-enabled run profiles, no commits by agents, no push.
+
+
+## Hand-off and schedules (added 2026-12-02)
+
+- **`hand_off` tool.** A General agent can ask another General agent to do a task. The role ceiling excludes Developer and Reviewer agents from holding it and from being its target, so the work-item pipeline cannot be bypassed. The policy engine forces **Owner approval on every call**, whatever the agent's grants say, and the approval is bound to the exact target and message. The new task gets its own empty sandbox with no write roots and runs under the target's own grants and approvals. An agent cannot hand a task to itself. Because each hop needs approval, a chain of hand-offs cannot run away unattended. *Tested:* approval is required and nothing starts before it, role ceiling, self, Developer and unknown targets.
+- **Schedules.** Only the Owner (through the authenticated API) can create, change, run or delete them; no tool exists for agents to do so. Only General agents can be scheduled. Each schedule has its own sandbox with no write access, a 5-minute minimum interval and a cap of 20. A schedule is skipped while its previous task is unfinished, and after downtime it runs once rather than once per missed slot. Calls that need approval wait for the Owner like any other. Evidence records: `schedule_created/updated/deleted/fired/skipped/failed`. *Tested:* role and interval validation, firing, skipping, paused schedules.
+- **Not included:** inbound webhooks. They would add a network entry point that starts agent work and need their own design (secrets, signature checks, rate limits).
+
+**Anthropic and Gemini providers: test status.** Request building and response parsing are tested against stubbed servers only. They have not been run against the live services, so a vendor-side format change or an unsupported schema keyword would first show up as a provider error at run time.
+
+**Cloud gate: adversarial testing (2026-12-02).** `CloudGateAdversarialTests.cs` attacks the gate. It found and fixed two real leaks in the provider code:
+1. *Redirects.* .NET strips the `Authorization` header on a cross-host redirect but forwards custom headers, so a provider answering `307` could have carried `x-api-key` to another host. Provider calls no longer follow redirects; a 3xx is an error. *Tested with two real local servers: the second never receives a request.*
+2. *Key echoed in an error.* A vendor error body that repeats the key put it into the exception text, which ends up in task errors and logs. The router now replaces the exact key with `[REDACTED]`. (The pattern-based redactor would not catch an arbitrary key.)
+
+Also tested and holding: cloud off means no request and no evidence; turning `AllowCloud` off applies on the very next call; a missing key stops the call before it is sent; provider names are case-insensitive but never bypass the gate; agents cannot be saved or switched to a cloud or unknown model while cloud is off; spoofed "local" addresses (metadata address, `0.0.0.0`, IPv4-in-IPv6, user-info trick, look-alike names, non-http schemes) are refused; failover to a cloud provider is refused while cloud is off and sends nothing; circular fallbacks stop after a few hops; cloud-call evidence never contains the prompt or the key; the settings, status, monitor, agents and evidence endpoints never show a key value; no HTTP route can change provider configuration.
+
+**Known and accepted:** a fallback that points at a cloud provider sends the prompt to the cloud when the local provider fails, if `AllowCloud` is on. It is logged (`provider.failover`, then `provider.cloud_call`) but not blocked. Only configure such a fallback if you want that. A host name that resolves to a private address at check time could be re-pointed by whoever controls its DNS before the connection is made (DNS rebinding); the risk is limited to names the Owner put in configuration.

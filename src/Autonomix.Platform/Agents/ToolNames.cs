@@ -2,7 +2,7 @@ using Autonomix.Platform.Persistence;
 
 namespace Autonomix.Platform.Agents;
 
-public enum ToolKind { Read, Write, Execute, Review }
+public enum ToolKind { Read, Write, Execute, Review, Delegate }
 
 public static class ToolNames
 {
@@ -15,6 +15,7 @@ public static class ToolNames
     public const string GetDiff = "get_diff";
     public const string GetVerification = "get_verification";
     public const string SubmitReview = "submit_review";
+    public const string HandOff = "hand_off";
 
     public static readonly IReadOnlyDictionary<string, ToolKind> Kinds = new Dictionary<string, ToolKind>
     {
@@ -27,6 +28,7 @@ public static class ToolNames
         [ReplaceInFile] = ToolKind.Write,
         [RunProfile] = ToolKind.Execute,
         [SubmitReview] = ToolKind.Review,
+        [HandOff] = ToolKind.Delegate,
     };
 
     /// <summary>
@@ -37,7 +39,7 @@ public static class ToolNames
         Kinds.TryGetValue(tool, out var kind) && role switch
         {
             AgentRole.Reviewer => kind is ToolKind.Read or ToolKind.Review,
-            AgentRole.Developer => kind is not ToolKind.Review,
+            AgentRole.Developer => kind is not ToolKind.Review and not ToolKind.Delegate,
             _ => kind is not ToolKind.Review,
         };
 }

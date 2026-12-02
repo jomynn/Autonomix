@@ -3,6 +3,8 @@ import { connectEvents, get, getToken, setToken } from "./api";
 import { Err } from "./ui";
 import { Dashboard } from "./pages/Dashboard";
 import { Agents } from "./pages/Agents";
+import { Monitor } from "./pages/Monitor";
+import { Schedules } from "./pages/Schedules";
 import { Teams } from "./pages/Teams";
 import { Chat } from "./pages/Chat";
 import { Developer } from "./pages/Developer";
@@ -10,8 +12,33 @@ import { Approvals } from "./pages/Approvals";
 import { Evidence } from "./pages/Evidence";
 import { Settings } from "./pages/Settings";
 
-const pages = ["Dashboard", "Agents", "Teams", "Chat", "Developer", "Approvals", "Evidence", "Settings"] as const;
+const pages = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "Chat", "Developer", "Approvals", "Evidence", "Settings"] as const;
 type Page = (typeof pages)[number];
+
+const GROUPS: { title: string; items: Page[] }[] = [
+  { title: "Operations", items: ["Dashboard", "Monitor"] },
+  { title: "Build", items: ["Agents", "Teams", "Schedules"] },
+  { title: "Work", items: ["Chat", "Developer"] },
+  { title: "Governance", items: ["Approvals", "Evidence"] },
+];
+
+/* 18px line icons, drawn with currentColor so they follow the active/hover state. */
+const ICON: Record<string, string> = {
+  Dashboard: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
+  Monitor: "M3 12h4l3-8 4 16 3-8h4",
+  Agents: "M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4 3.6-6 8-6s8 2 8 6",
+  Teams: "M8 8a3 3 0 100-6 3 3 0 000 6zM16 10a3 3 0 100-6 3 3 0 000 6zM2 20c0-3 2.7-5 6-5s6 2 6 5M14 15c3 0 8 .5 8 5",
+  Schedules: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+  Chat: "M4 5h16v11H9l-5 4z",
+  Developer: "M9 7l-5 5 5 5M15 7l5 5-5 5",
+  Approvals: "M5 12l4 4 10-10",
+  Evidence: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
+  Settings: "M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-2-4-2 1-2-1-1-2h-4l-1 2-2 1-2-1-2 4 2 1v2l-2 1 2 4 2-1 2 1 1 2h4l1-2 2-1 2 1 2-4-2-1z",
+  "Sign out": "M10 4H5v16h5M15 8l4 4-4 4M19 12H9",
+};
+function Icon({ name }: { name: string }) {
+  return <svg className="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON[name]} /></svg>;
+}
 
 export type Live = { tick: number; deltas: Record<string, string>; last?: { name: string; payload: any } };
 
@@ -69,19 +96,30 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   return (
     <div className="shell">
       <nav>
-        <h1>Autonomix</h1>
-        {pages.map((p) => (
-          <button key={p} className={p === page ? "on" : ""} onClick={() => setPage(p)}>
-            {p}{p === "Approvals" && pending > 0 && <span className="badge">{pending}</span>}
-          </button>
+        <div className="brand"><span className="logo" aria-hidden>A</span><h1>Autonomix</h1></div>
+        {GROUPS.map((g) => (
+          <div className="navgroup" key={g.title}>
+            <div className="navtitle">{g.title}</div>
+            {g.items.map((p) => (
+              <button key={p} className={p === page ? "on" : ""} aria-current={p === page ? "page" : undefined} onClick={() => setPage(p)}>
+                <Icon name={p} /><span>{p}</span>
+                {p === "Approvals" && pending > 0 && <span className="badge" title={`${pending} waiting for you`}>{pending}</span>}
+              </button>
+            ))}
+          </div>
         ))}
         <div style={{ flex: 1 }} />
-        <button onClick={onSignOut}>Sign out</button>
+        <div className="navgroup">
+          <button className={page === "Settings" ? "on" : ""} aria-current={page === "Settings" ? "page" : undefined} onClick={() => setPage("Settings")}><Icon name="Settings" /><span>Settings</span></button>
+          <button onClick={onSignOut}><Icon name="Sign out" /><span>Sign out</span></button>
+        </div>
       </nav>
       <main>
         {page === "Dashboard" && <Dashboard live={live} go={(p) => setPage(p as Page)} />}
+        {page === "Monitor" && <Monitor live={live} />}
         {page === "Agents" && <Agents />}
         {page === "Teams" && <Teams />}
+        {page === "Schedules" && <Schedules />}
         {page === "Chat" && <Chat live={live} />}
         {page === "Developer" && <Developer live={live} />}
         {page === "Approvals" && <Approvals live={live} />}

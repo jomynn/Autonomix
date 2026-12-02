@@ -28,6 +28,18 @@ public sealed class RegistryModelCacheKeyFactory : IModelCacheKeyFactory
     }
 }
 
+public sealed class UtcDateTimeConverter : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>
+{
+    public UtcDateTimeConverter() : base(v => v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc)) { }
+}
+
+public sealed class NullableUtcDateTimeConverter : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime?, DateTime?>
+{
+    public NullableUtcDateTimeConverter() : base(
+        v => v.HasValue && v.Value.Kind == DateTimeKind.Local ? v.Value.ToUniversalTime() : v,
+        v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v) { }
+}
+
 public sealed class AutonomixDb : DbContext
 {
     private readonly ModelRegistry _registry;
@@ -67,6 +79,12 @@ public sealed class AutonomixDb : DbContext
     {
         // Enums are stored as text so the database is readable without the code.
         c.Properties<Enum>().HaveConversion<string>();
+
+        // Every timestamp in this system is UTC. SQLite hands dates back with an unspecified kind, which the API would serialise without
+        // a "Z" and a browser would then read as local time. Mark them UTC on the way in and out. The stored text, and so every evidence
+        // hash (which uses ticks), is unchanged.
+        c.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+        c.Properties<DateTime?>().HaveConversion<NullableUtcDateTimeConverter>();
     }
 }
 
@@ -123,7 +141,7 @@ public static class DbBootstrap
     {
         var file = conn.DataSource;
         if (string.IsNullOrEmpty(file) || !File.Exists(file)) return;
-        var bak = $"{file}.before-upgrade-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
+        var bak = $"{file}.before-upgrade-{DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture)}";
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = $"VACUUM INTO '{bak.Replace("'", "''")}'";
         await cmd.ExecuteNonQueryAsync(ct);

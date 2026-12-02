@@ -10,6 +10,18 @@ public sealed class AutonomixOptions
 
     public OllamaOptions Ollama { get; set; } = new();
 
+    /// <summary>Extra model providers, addressed in an agent's model as "@name/model". Ollama stays the default.</summary>
+    public List<ProviderConfig> Providers { get; set; } = new();
+
+    /// <summary>Master switch for cloud providers. Off unless the Owner turns it on in configuration.</summary>
+    public bool AllowCloud { get; set; }
+
+    /// <summary>
+    /// Lets the API listen on all addresses, but only inside a container (DOTNET_RUNNING_IN_CONTAINER=true). The container's published port
+    /// must be bound to the host's loopback address. Outside a container this setting has no effect and startup still refuses non-loopback addresses.
+    /// </summary>
+    public bool ContainerListen { get; set; }
+
     /// <summary>Repositories may only be registered below one of these folders (disposable areas).</summary>
     public List<string> AllowedRepositoryRoots { get; set; } = new();
 
@@ -58,4 +70,21 @@ public sealed class RunProfile
     public bool RequiresApproval { get; set; }
     /// <summary>Fixed environment inside the container. Host variables are never forwarded.</summary>
     public Dictionary<string, string> Env { get; set; } = new();
+}
+
+/// <summary>An OpenAI-compatible chat endpoint (LM Studio, vLLM, llama.cpp server, OpenAI and similar).</summary>
+public sealed class ProviderConfig
+{
+    public string Name { get; set; } = "";
+    /// <summary>"openai" (default: OpenAI-style chat completions), "anthropic" or "gemini".</summary>
+    public string Kind { get; set; } = "openai";
+    /// <summary>Empty means the vendor's address for the anthropic and gemini kinds. Required for openai.</summary>
+    public string BaseUrl { get; set; } = "";
+    /// <summary>Name of the environment variable that holds the API key. The key itself is never stored in configuration.</summary>
+    public string ApiKeyEnv { get; set; } = "";
+    /// <summary>True for hosted services. Cloud providers also need <see cref="AutonomixOptions.AllowCloud"/>.</summary>
+    public bool Cloud { get; set; }
+    public bool Enabled { get; set; } = true;
+    /// <summary>Optional "@provider/model" to use when this provider is unreachable, rate-limited or erroring. It passes the same policy.</summary>
+    public string Fallback { get; set; } = "";
 }

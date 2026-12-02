@@ -43,7 +43,10 @@ public static class ApiApp
         builder.Services.AddSingleton(Options.Create(opts));
         OllamaGuard.RequireLoopback(opts.Ollama.BaseUrl);
 
-        RequireLoopbackUrls(builder.Configuration["Urls"] ?? builder.Configuration["urls"] ?? "http://127.0.0.1:5199");
+        RequireLoopbackUrls(builder.Configuration["Urls"] ?? builder.Configuration["urls"] ?? "http://127.0.0.1:5199",
+            opts.ContainerListen && Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true");
+
+        builder.Services.AddSingleton<MonitorService>();
 
         builder.Services.ConfigureHttpJsonOptions(o =>
         {
@@ -59,6 +62,7 @@ public static class ApiApp
         builder.Services.AddAutonomixDeveloper();
         builder.Services.AddSingleton(new OwnerToken(opts.DataDir));
         builder.Services.AddSingleton<ApiProbe>();
+        builder.Services.AddSingleton<InsightsService>();
 
         var app = builder.Build();
         Security.Use(app);
@@ -78,10 +82,12 @@ public static class ApiApp
             Path.Combine(opts.DataDir, TokenFileName));
     }
 
-    private static void RequireLoopbackUrls(string urls)
+    public static void RequireLoopbackUrls(string urls, bool allowAllInterfaces = false)
     {
         foreach (var u in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
+            if (allowAllInterfaces && Uri.TryCreate(u.Replace("*", "x").Replace("+", "x"), UriKind.Absolute, out var any)
+                && (u.Contains("//+:") || u.Contains("//*:") || any.Host is "0.0.0.0" or "[::]" or "::")) continue;
             if (!Uri.TryCreate(u.Replace("*", "x").Replace("+", "x"), UriKind.Absolute, out var uri) ||
                 !(uri.Host is "127.0.0.1" or "localhost" or "[::1]" or "::1"))
                 throw new InvalidOperationException($"The API only listens on loopback addresses; '{u}' is not allowed.");

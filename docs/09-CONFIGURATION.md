@@ -37,6 +37,9 @@ scripts/run.sh
 | `Urls` | `http://127.0.0.1:5199` | Listen address. A non-loopback address is refused at startup. |
 | `DataDir` | empty, `run.sh` uses `./data` | Database, Owner token, workspaces, worktrees, run snapshots. Never mounted into a container. |
 | `Ollama.BaseUrl` | `http://127.0.0.1:11434` | Must be loopback, or startup fails. |
+| `AllowCloud` | `false` | Master switch. Cloud providers are refused while it is off. |
+| `ContainerListen` | `false` | Lets the API listen on all interfaces, but only inside a container. Used by the Docker image; publish the port on the host's loopback address only. |
+| `Providers` | none | List of extra OpenAI-compatible providers (see below). |
 | `Ollama.DefaultModel` | `qwen2.5:7b` | Must support native tool calls. Names ending `:cloud` and remote-served models are refused. |
 | `Ollama.NumCtx` | `8192` | Context window requested from Ollama. |
 | `Ollama.KeepAlive` | `10m` | How long Ollama keeps the model loaded. |
@@ -47,6 +50,29 @@ scripts/run.sh
 | `Engine.MaxHistoryChars` | `24000` | Cap on conversation history sent to the model. |
 
 Per-agent limits (`maxIterations`, `maxToolCalls`, `maxDurationSeconds`, `toolTimeoutSeconds`) are set on the agent, see [08-API-REFERENCE.md](08-API-REFERENCE.md).
+
+## Providers
+
+```json
+"Autonomix": {
+  "AllowCloud": false,
+  "Providers": [
+    { "Name": "lmstudio", "BaseUrl": "http://127.0.0.1:1234/v1" },
+    { "Name": "openai", "BaseUrl": "https://api.openai.com/v1", "Cloud": true, "ApiKeyEnv": "OPENAI_API_KEY", "Fallback": "@lmstudio/qwen2.5-7b-instruct" }
+  ]
+}
+```
+
+`Kind` is `openai` (default: OpenAI-style chat completions, which also covers LM Studio, vLLM, llama.cpp and Ollama's `/v1`), `anthropic` or `gemini`. For the last two, `BaseUrl` can be left out and the vendor's address is used. Example cloud entries, each needing `AllowCloud: true`:
+
+```json
+{ "Name": "claude", "Kind": "anthropic", "Cloud": true, "ApiKeyEnv": "ANTHROPIC_API_KEY" },
+{ "Name": "gemini", "Kind": "gemini", "Cloud": true, "ApiKeyEnv": "GEMINI_API_KEY" }
+```
+
+Use the vendor's own model id after the slash, for example `@claude/<model id>`. Keys are sent in request headers, never in URLs.
+
+An agent selects one with its model, for example `@lmstudio/qwen2.5-7b-instruct`. A plain name such as `qwen2.5:7b` still means Ollama. `Fallback` is tried when the provider is unreachable or returns an error. Keys come from the named environment variable. Rules: [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md).
 
 ## Run profiles
 

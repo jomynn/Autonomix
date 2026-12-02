@@ -10,7 +10,7 @@ A local-first agent platform. You describe a task, an agent works on it with a s
 - **Bounded developer workflow.** A Developer agent edits a git worktree on its own branch. The platform runs the tests in a container, a read-only Reviewer agent inspects the diff, and the result waits for the Owner to accept. Agents never commit, push or merge.
 - **Action-bound approvals.** An approval is a SHA-256 over task, workspace, tool and arguments. Single use, expiring, and decidable only through the Owner API.
 - **Evidence log.** Hash-chained, append-only records marked Claimed / Observed / Executed / Verified, with credential-shaped values redacted.
-- **Local only.** Loopback API, Owner-token auth, Ollama on loopback, cloud models refused.
+- **Local only.** Loopback API, Owner-token auth, Ollama on loopback by default; other OpenAI-compatible providers via config; cloud providers are off unless the Owner enables them.
 
 ## Requirements
 
@@ -34,6 +34,8 @@ scripts/run.sh --demo
 `run.sh` checks your machine, builds the UI and API on first run, starts the server on `http://127.0.0.1:5199`, creates a disposable demo repository (`--demo`), and opens the dashboard. On macOS the Owner token is copied to your clipboard; paste it into the sign-in box. Elsewhere the token is in `data/owner-token`. Stop with `scripts/stop.sh`.
 
 Full walkthrough, including a first developer run: [docs/06-GETTING-STARTED.md](docs/06-GETTING-STARTED.md).
+
+**Docker:** `docker compose up -d --build` runs Autonomix plus Ollama. Agent test runs are not available there. See [docs/11-DOCKER.md](docs/11-DOCKER.md).
 
 ## Tests
 
@@ -65,6 +67,7 @@ docs/                    documentation (index below)
 | [docs/08-API-REFERENCE.md](docs/08-API-REFERENCE.md) | every REST endpoint, auth, SignalR events |
 | [docs/09-CONFIGURATION.md](docs/09-CONFIGURATION.md) | settings, run profiles, data folder |
 | [docs/10-DEVELOPER-WORKFLOW.md](docs/10-DEVELOPER-WORKFLOW.md) | work item states, verification, review, Owner decision |
+| [docs/11-DOCKER.md](docs/11-DOCKER.md) | run with Docker Compose, what is and is not available |
 | [docs/04-SECURITY-MODEL.md](docs/04-SECURITY-MODEL.md) | what is trusted, each control, residual risks |
 | [docs/05-DEFINITION-OF-DONE-REPORT.md](docs/05-DEFINITION-OF-DONE-REPORT.md) | status against the specification |
 | [docs/README.md](docs/README.md) | full index including the design-history documents |

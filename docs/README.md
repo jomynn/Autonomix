@@ -7,6 +7,7 @@
 | [06-GETTING-STARTED.md](06-GETTING-STARTED.md) | install, start, and complete a first task |
 | [09-CONFIGURATION.md](09-CONFIGURATION.md) | change settings, add run profiles, understand the data folder |
 | [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md) | run the Developer, Verify, Review, Owner flow |
+| [11-DOCKER.md](11-DOCKER.md) | run with Docker Compose, what is and is not available |
 | [08-API-REFERENCE.md](08-API-REFERENCE.md) | call the REST API or listen to events |
 
 ## How it is built and why it is safe (or not)

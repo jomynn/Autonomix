@@ -4,6 +4,7 @@ using Autonomix.Platform.Evidence;
 using Autonomix.Platform.Persistence;
 using Autonomix.Platform.Providers;
 using Autonomix.Platform.Tasks;
+using Autonomix.Platform.Schedules;
 using Autonomix.Platform.Tools;
 using Autonomix.Platform.Execution;
 using Autonomix.Platform.Policy;
@@ -31,7 +32,11 @@ public static class PlatformServices
             o.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, RegistryModelCacheKeyFactory>();
         });
         s.TryAddSingleton<IEventPublisher, NullEventPublisher>();
-        s.AddHttpClient<IModelProvider, OllamaProvider>();
+        s.AddHttpClient<OllamaProvider>();
+        // Redirects are never followed: .NET strips Authorization on a cross-host redirect but would forward a custom key header
+        // such as x-api-key. A 3xx from a provider is treated as an error.
+        s.AddHttpClient("provider").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+        s.AddSingleton<IModelProvider, ProviderRouter>();
         s.AddSingleton<EvidenceService>();
         s.AddSingleton<AgentService>();
         s.AddSingleton<TaskQueue>();
@@ -47,6 +52,9 @@ public static class PlatformServices
         s.AddSingleton<ITool, ReplaceInFileTool>();
         s.AddSingleton<ContainerRunner>();
         s.AddSingleton<ITool, RunProfileTool>();
+        s.AddSingleton<ITool, HandOffTool>();
+        s.AddSingleton<ScheduleService>();
+        s.AddHostedService<ScheduleRunner>();
         s.AddSingleton<ToolRegistry>();
         s.AddSingleton<IToolExecutor, ToolExecutor>();
         s.AddSingleton<TaskEngine>();

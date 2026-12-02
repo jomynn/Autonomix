@@ -1,0 +1,48 @@
+# Autonomix + Ollama on one machine.
+#   docker compose up -d --build
+#   docker compose exec ollama ollama pull qwen2.5:7b
+#   docker compose exec autonomix cat /data/owner-token      # paste into the sign-in box
+#   open http://127.0.0.1:5199
+# Read docs/11-DOCKER.md first: agent test runs (run profiles) need Docker and are NOT available in this setup.
+
+services:
+  autonomix:
+    build: .
+    ports:
+      - "127.0.0.1:5199:5199"      # host loopback only. Do not change this to "5199:5199".
+    environment:
+      Autonomix__Providers__0__Name: ollama
+      Autonomix__Providers__0__BaseUrl: http://ollama:11434/v1
+      Autonomix__Ollama__DefaultModel: "@ollama/qwen2.5:7b"
+      # Cloud providers stay off. See docs/09-CONFIGURATION.md before turning them on.
+      Autonomix__AllowCloud: "false"
+    volumes:
+      - autonomix-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/autonomix
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    # No published ports: only the autonomix service on this compose network can reach it.
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "8192"   # the OpenAI-compatible API ignores per-request context size
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+    # For an NVIDIA GPU, add:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+volumes:
+  autonomix-data:
+  ollama-models:

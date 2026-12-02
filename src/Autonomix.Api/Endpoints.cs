@@ -11,6 +11,11 @@ using Microsoft.Extensions.Options;
 
 namespace Autonomix.Api;
 
+public sealed record ScheduleDto(string Name, string AgentId, string Prompt, int IntervalMinutes, bool Enabled = true)
+{
+    public Autonomix.Platform.Schedules.ScheduleInput ToInput() => new(Name, AgentId, Prompt, IntervalMinutes, Enabled);
+}
+
 public sealed record AgentDto(string Name, AgentRole Role, string Model, string Instructions, Grants Grants,
     int MaxIterations = 12, int MaxToolCalls = 40, int MaxDurationSeconds = 600, int ToolTimeoutSeconds = 60)
 {
@@ -41,7 +46,7 @@ public static class Endpoints
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             var (status, msg) = e switch
             {
-                AgentValidationException or TaskValidationException or WorkItemException or ArgumentException => (400, e.Message),
+                AgentValidationException or TaskValidationException or WorkItemException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -53,6 +58,8 @@ public static class Endpoints
 
         app.MapHub<EventsHub>("/hub");
         var api = app.MapGroup("/api");
+
+        api.MapGet("/monitor", (MonitorService m, CancellationToken ct) => m.SnapshotAsync(ct));
 
         api.MapGet("/health", () => new { ok = true });
 
@@ -89,6 +96,28 @@ public static class Endpoints
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return Results.Ok(new { ok = false, native = false, ms = sw.ElapsedMilliseconds, preview = (string?)null, note = "timed out after 120 s" }); }
         });
 
+        // Finds local OpenAI-compatible servers on their usual loopback ports. Detection only; nothing is added automatically.
+        api.MapGet("/providers/detect", async (IHttpClientFactory f, CancellationToken ct) =>
+        {
+            var probes = new[] { ("LM Studio", "http://127.0.0.1:1234/v1"), ("llama.cpp", "http://127.0.0.1:8080/v1"), ("vLLM", "http://127.0.0.1:8000/v1") };
+            var found = new List<object>();
+            foreach (var (name, url) in probes)
+            {
+                try
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    cts.CancelAfter(TimeSpan.FromSeconds(2));
+                    var json = System.Text.Json.Nodes.JsonNode.Parse(await f.CreateClient("provider").GetStringAsync(url + "/models", cts.Token));
+                    var models = json?["data"]?.AsArray().Select(m => m?["id"]?.GetValue<string>()).Where(x => x != null).ToList() ?? [];
+                    found.Add(new { name, baseUrl = url, models });
+                }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+            }
+            return found;
+        });
+
+        api.MapGet("/insights", async (InsightsService m, int? hours, CancellationToken ct) => await m.BuildAsync(hours ?? 168, ct));
+
         api.MapGet("/settings", (IOptions<AutonomixOptions> o) =>
         {
             var v = o.Value;
@@ -96,10 +125,21 @@ public static class Endpoints
             {
                 editable = false,
                 note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
-                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine,
+                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud,
+                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = x.ApiKeyEnv.Length == 0 || Environment.GetEnvironmentVariable(x.ApiKeyEnv) is { Length: > 0 } }),
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
         });
+
+        // schedules (Owner only: agents cannot create or change them)
+        api.MapGet("/schedules", async (Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) => await s.ListAsync(ct));
+        api.MapPost("/schedules", async (ScheduleDto d, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) => await s.CreateAsync(d.ToInput(), ct));
+        api.MapPut("/schedules/{id}", async (string id, ScheduleDto d, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) =>
+            await s.UpdateAsync(id, d.ToInput(), ct) is { } x ? Results.Ok(x) : Results.NotFound());
+        api.MapDelete("/schedules/{id}", async (string id, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) =>
+            await s.DeleteAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+        api.MapPost("/schedules/{id}/run", async (string id, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) =>
+            Results.Ok(new { started = await s.RunAsync(id, DateTime.UtcNow, onlyIfIdle: true, ct) }));
 
         // agents
         api.MapGet("/agents", async (AgentService s, CancellationToken ct) => (await s.ListAsync(ct)).Select(AgentView));

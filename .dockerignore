@@ -1,0 +1,13 @@
+.git
+**/bin
+**/obj
+**/node_modules
+data
+data-demo
+web/dist
+src/Autonomix.Api/wwwroot
+scripts/__pycache__
+tests
+spikes
+docs
+*.md
