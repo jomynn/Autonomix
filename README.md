@@ -2,7 +2,11 @@
 
 A local-first agent platform. You describe a task, an agent works on it with a small set of tools, and **the platform, not the agent, decides what is allowed and what counts as done**. Everything runs on your machine: local models through Ollama, agent-run code inside locked-down Docker containers, one SQLite database.
 
-> **Status: MVP, self-reviewed.** It has been exercised on disposable repositories only. It has had no independent security review and its web UI has not been exercised in a real browser. Read [docs/04-SECURITY-MODEL.md](docs/04-SECURITY-MODEL.md) before pointing it at anything valuable.
+> **Status: MVP, self-reviewed.** It has been exercised on disposable repositories only. It has had no independent security review. The web UI has been checked with scripted headless-Chrome sessions, not by outside users. Read [docs/04-SECURITY-MODEL.md](docs/04-SECURITY-MODEL.md) before pointing it at anything valuable.
+
+![Autonomix dashboard](docs/screenshots/01-dashboard.png)
+
+Every page, with screenshots: [docs/16-UI-TOUR.md](docs/16-UI-TOUR.md).
 
 ## What it does
 
@@ -53,7 +57,7 @@ src/Autonomix.Developer  projects, git worktrees, work items, verification, revi
 src/Autonomix.Api        ASP.NET Core host: REST, SignalR hub, security middleware, serves the UI
 web/                     React + Vite dashboard
 tests/Autonomix.Tests    unit, integration, adversarial and container tests
-scripts/                 run.sh, stop.sh, make-disposable-repo.sh
+scripts/                 run.sh, stop.sh, demo.sh, make-disposable-repo.sh, screenshots.mjs
 spikes/                  Ollama tool-calling spike
 docs/                    documentation (index below)
 ```
@@ -63,6 +67,7 @@ docs/                    documentation (index below)
 | Doc | Contents |
 |---|---|
 | [docs/06-GETTING-STARTED.md](docs/06-GETTING-STARTED.md) | install, run, first chat task, first developer run |
+| [docs/16-UI-TOUR.md](docs/16-UI-TOUR.md) | every page of the web UI, with screenshots |
 | [docs/07-ARCHITECTURE.md](docs/07-ARCHITECTURE.md) | modules, task lifecycle, policy order, data and events |
 | [docs/08-API-REFERENCE.md](docs/08-API-REFERENCE.md) | every REST endpoint, auth, SignalR events |
 | [docs/09-CONFIGURATION.md](docs/09-CONFIGURATION.md) | settings, run profiles, data folder |

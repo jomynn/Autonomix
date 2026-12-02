@@ -5,6 +5,7 @@
 | Doc | Read it to |
 |---|---|
 | [06-GETTING-STARTED.md](06-GETTING-STARTED.md) | install, start, and complete a first task |
+| [16-UI-TOUR.md](16-UI-TOUR.md) | see every page of the web UI, with screenshots |
 | [09-CONFIGURATION.md](09-CONFIGURATION.md) | change settings, add run profiles, understand the data folder |
 | [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md) | run the Developer, Verify, Review, Owner flow |
 | [11-DOCKER.md](11-DOCKER.md) | run with Docker Compose, what is and is not available |
