@@ -152,3 +152,29 @@ main { min-width:0; }
 .scope > span { display:flex; flex-direction:column; gap:2px; } .scope .dim { font-size:12.5px; }
 tr.faded td { opacity:.55; }
 td .pill + .pill { margin-left:4px; }
+
+/* Pipeline v2: stage colour on columns, team colour on cards, drag-and-drop states */
+:root { --st-new:#8c97a6; }
+.col { background:color-mix(in srgb, var(--col) 7%, #161b22); border-top:3px solid var(--col); transition:opacity .12s, outline-color .12s, background .12s; outline:2px dashed transparent; outline-offset:-2px; }
+.col-own, .col-fix, .col-done { background:color-mix(in srgb, var(--col) 9%, #161b22); }
+.col-dot { width:8px; height:8px; border-radius:50%; background:var(--col); flex:none; }
+.col header .count { background:color-mix(in srgb, var(--col) 30%, #2a313c); }
+.wcard { position:relative; padding-left:14px; box-shadow:inset 4px 0 0 var(--team, #6b7686); }
+.wcard[draggable="true"] { cursor:grab; } .wcard[draggable="true"]:active { cursor:grabbing; }
+.wcard.lifted { opacity:.4; } .wcard.busy { opacity:.8; }
+.grip { color:var(--dim); font-size:11px; letter-spacing:-2px; margin-right:6px; opacity:0; transition:opacity .12s; } .wcard:hover .grip { opacity:1; }
+.board.dragging .col.drop-no { opacity:.45; }
+.board.dragging .col.drop-ok { outline-color:var(--col); }
+.col.drop-over { background:color-mix(in srgb, var(--col) 22%, #161b22); }
+.drop-hint { font-size:12px; border-radius:8px; padding:8px; text-align:center; color:var(--dim); border:1px dashed var(--line); }
+.drop-hint.ok { color:var(--text); border-color:var(--col); background:color-mix(in srgb, var(--col) 12%, transparent); }
+.wc-busy { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--dim); }
+.spin { width:12px; height:12px; border-radius:50%; border:2px solid var(--line); border-top-color:var(--accent); animation:spin .8s linear infinite; } @keyframes spin { to { transform:rotate(360deg); } }
+.flash { margin:-4px 0 10px; padding:7px 10px; border-radius:8px; font-size:13px; } .flash.ok { background:#16342a; color:#9be3bd; } .flash.bad { background:#3d1d20; color:#f3a3a3; }
+.detail { box-shadow:inset 4px 0 0 var(--team, #6b7686); }
+.movebtn { border-left:3px solid var(--col); }
+.modal-back { position:fixed; inset:0; background:rgba(5,7,10,.6); display:grid; place-items:center; z-index:60; }
+.modal { width:min(520px, 92vw); background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; box-shadow:0 20px 50px rgba(0,0,0,.5); }
+.modal textarea { margin-top:10px; }
+@media (prefers-reduced-motion: reduce) { .spin { animation:none; } .col { transition:none; } }
+.linkbtn { background:none; border:0; padding:0; color:var(--accent); font:inherit; cursor:pointer; text-decoration:underline; }

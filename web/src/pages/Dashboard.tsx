@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { get } from "../api";
-import { Err, Pill, useLoad, useStateChanges, when } from "../ui";
+import { get, post } from "../api";
+import { Err, Pill, useAction, useLoad, useStateChanges, when } from "../ui";
 import type { Live } from "../App";
 
 /* Colour roles (validated with the dataviz script against the panel surface): stage identity uses three categorical slots,
@@ -168,71 +168,174 @@ function Timeline({ rows }: { rows: any[] }) {
 }
 
 
-/* Pipeline board: one column per work-item stage, one card per item. Everything shown is read from the same snapshot as the timeline. */
-const COLS: { key: string; title: string; hint: string; statuses: string[] }[] = [
-  { key: "new", title: "Created", hint: "not started", statuses: ["Created"] },
-  { key: "dev", title: "Developing", hint: "agent is working", statuses: ["Developing"] },
-  { key: "ver", title: "Verifying", hint: "platform tests", statuses: ["Verifying"] },
-  { key: "rev", title: "In review", hint: "reviewer chain", statuses: ["Reviewing"] },
-  { key: "own", title: "Ready for you", hint: "your decision", statuses: ["ReadyForOwner"] },
-  { key: "fix", title: "Needs work", hint: "revise or failed", statuses: ["NeedsWork", "Failed"] },
-  { key: "done", title: "Decided", hint: "you accepted or rejected", statuses: [] },
+/* Pipeline board: one column per work-item stage, one card per item. Everything shown is read from the same snapshot as the timeline.
+   Dragging a card does not set a status: a drop runs the same platform action as the Developer page buttons (start, verify, review,
+   Owner decision), and only the moves that action allows. The card moves when the platform reports the new status. */
+type Col = { key: string; title: string; hint: string; statuses: string[]; colour: string };
+const COLS: Col[] = [
+  { key: "new", title: "Created", hint: "not started", statuses: ["Created"], colour: "var(--st-new)" },
+  { key: "dev", title: "Developing", hint: "agent is working", statuses: ["Developing"], colour: "var(--s1)" },
+  { key: "ver", title: "Verifying", hint: "platform tests", statuses: ["Verifying"], colour: "var(--s2)" },
+  { key: "rev", title: "In review", hint: "reviewer chain", statuses: ["Reviewing"], colour: "var(--s3)" },
+  { key: "own", title: "Ready for you", hint: "your decision", statuses: ["ReadyForOwner"], colour: "var(--warn)" },
+  { key: "fix", title: "Needs work", hint: "revise or failed", statuses: ["NeedsWork", "Failed"], colour: "var(--crit)" },
+  { key: "done", title: "Decided", hint: "you accepted or rejected", statuses: [], colour: "var(--ok)" },
 ];
 /* After the Owner decides, the item keeps its status (merging is done by hand), so the decision places it in "Decided". */
 const colOf = (r: any) => (r.owner?.decision ? "done" : COLS.find((c) => c.statuses.includes(r.status))?.key);
+
+/* Team identity: a categorical set kept apart from the stage hues (validated against the card surface, dark mode).
+   Assigned by team name in a fixed order, so a filter never repaints a team. */
+const TEAM_COLOURS = ["#9a7cf0", "#e0609e", "#8a9a1e", "#c27ad8"];
+const SOLO_COLOUR = "#6b7686";
+
+type Move = { action: "start" | "verify" | "review" | "decide"; label: string };
+/** What dropping this card on a column would do, or why it cannot. Mirrors the server's own rules, conservatively. */
+function moveFor(r: any, to: string): Move | { no: string } {
+  const from = colOf(r);
+  if (from === to) return { no: "already here" };
+  if (r.owner?.decision) return { no: "you already decided this item" };
+  if (["dev", "ver", "rev"].includes(from!)) return { no: "a run is in progress; wait for it to finish" };
+  const developed = r.segments.some((s: any) => s.stage === "develop");
+  const lastVerify = [...r.segments].reverse().find((s: any) => s.stage === "verify");
+  switch (to) {
+    case "dev": return ["Created", "NeedsWork", "Failed"].includes(r.status) ? { action: "start", label: r.status === "Created" ? "Start the developer" : "Run the developer again" } : { no: "only a new item or one that needs work can be developed" };
+    case "ver": return developed ? { action: "verify", label: "Re-run the platform tests" } : { no: "nothing to verify yet: start the developer first" };
+    case "rev": return lastVerify?.status === "passed" ? { action: "review", label: "Ask the reviewers" } : { no: "review needs passing platform tests first" };
+    case "done": return ["ReadyForOwner", "NeedsWork", "Failed"].includes(r.status) ? { action: "decide", label: "Accept or reject" } : { no: "nothing to decide yet" };
+    case "own": return { no: "only the platform moves an item here, after its tests and reviews" };
+    case "fix": return { no: "only the platform moves an item here" };
+    case "new": return { no: "an item cannot go back to Created" };
+  }
+  return { no: "not a valid move" };
+}
+const isMove = (m: Move | { no: string }): m is Move => "action" in m;
+
 const FILTERS: { key: string; label: string; test: (r: any) => boolean }[] = [
   { key: "all", label: "Everyone", test: () => true },
   { key: "wait", label: "Waiting for you", test: (r) => !!r.owner?.waiting },
   { key: "run", label: "Running now", test: (r) => ["Developing", "Verifying", "Reviewing"].includes(r.status) },
-  { key: "fix", label: "Needs work", test: (r) => ["NeedsWork", "Failed"].includes(r.status) },
+  { key: "fix", label: "Needs work", test: (r) => ["NeedsWork", "Failed"].includes(r.status) && !r.owner?.decision },
 ];
-const LANE = ["var(--s1)", "var(--s2)", "var(--s3)", "#a78bfa"];
 
-function Initial({ name }: { name: string }) {
-  return <span className="avatar" aria-hidden>{(name || "?").trim().charAt(0).toUpperCase()}</span>;
+function Initial({ name, colour }: { name: string; colour: string }) {
+  return <span className="avatar" aria-hidden style={{ background: colour }}>{(name || "?").trim().charAt(0).toUpperCase()}</span>;
 }
 
 function callout(r: any): { tone: "warn" | "bad"; text: string } | null {
-  if (r.owner?.waiting) return { tone: "warn", text: `Waiting for you ${dur(r.owner.seconds)}. Review the diff and decide.` };
   if (r.owner?.decision) return null;
-  if (r.status === "NeedsWork") return { tone: "bad", text: "A check or reviewer asked for changes. Re-run or edit the task." };
+  if (r.owner?.waiting) return { tone: "warn", text: `Waiting for you ${dur(r.owner.seconds)}. Review the diff and decide.` };
+  if (r.status === "NeedsWork") return { tone: "bad", text: "A check or reviewer asked for changes. Drag to Developing to run again." };
   if (r.status === "Failed") return { tone: "bad", text: "The run failed or was interrupted. See Evidence for the reason." };
   return null;
 }
 
-function Pipeline({ rows, go }: { rows: any[]; go: (p: string) => void }) {
+function DecideDialog({ r, onClose, onDone, go }: { r: any; onClose: () => void; onDone: () => void; go: (p: string) => void }) {
+  const [note, setNote] = useState("");
+  const act = useAction();
+  const canAccept = r.status === "ReadyForOwner";
+  const decide = (accept: boolean) => act.run(async () => { await post(`/work-items/${r.id}/owner-decision`, { accept, note }); onDone(); });
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Decide ${r.title}`} onClick={(e) => e.stopPropagation()}>
+        <h3 style={{ marginTop: 0 }}>Your decision</h3>
+        <b>{r.title}</b>
+        <div className="dim">{r.team ? `Team ${r.team}` : "Solo run"} · status {r.status}</div>
+        {!canAccept && <div className="callout bad gap">This item did not pass its checks, so it can only be rejected.</div>}
+        <p className="dim">Accepting records your decision; nothing is merged or pushed. You merge the branch yourself. <button className="linkbtn" onClick={() => go("Developer")}>Read the diff on the Developer page</button> before you decide.</p>
+        <textarea placeholder="Note (optional): why you accept or reject" value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
+        <Err e={act.error} />
+        <div className="row gap"><button className="btn ghost" onClick={onClose}>Cancel</button><span className="grow" />
+          <button className="btn bad" disabled={act.busy} onClick={() => decide(false)}>Reject</button>
+          {canAccept && <button className="btn ok" disabled={act.busy} onClick={() => decide(true)}>Accept</button>}</div>
+      </div>
+    </div>
+  );
+}
+
+function Pipeline({ rows, go, onChanged }: { rows: any[]; go: (p: string) => void; onChanged: () => void }) {
   const [filter, setFilter] = useState("all");
   const [team, setTeam] = useState<string>("");
   const [sel, setSel] = useState<string | null>(null);
-  const teams = Array.from(new Set(rows.map((r) => r.team).filter(Boolean))) as string[];
+  const [drag, setDrag] = useState<any>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Record<string, string>>({});
+  const [deciding, setDeciding] = useState<any>(null);
+  const [note, setNote] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const teams = Array.from(new Set(rows.map((r) => r.team).filter(Boolean))).sort() as string[];
+  const teamColour = (t?: string | null) => (t ? TEAM_COLOURS[teams.indexOf(t) % TEAM_COLOURS.length] : SOLO_COLOUR);
   const f = FILTERS.find((x) => x.key === filter)!;
   const shown = rows.filter((r) => f.test(r) && (!team || r.team === team));
   const picked = rows.find((r) => r.id === sel) ?? null;
-  if (rows.length === 0) return <div className="card dim">No work items in this period. Create one on the Developer page.</div>;
+
+  // A pending marker clears when the platform reports a different column for the card.
+  const [pendingFrom, setPendingFrom] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const left = Object.fromEntries(Object.entries(pendingFrom).filter(([id, from]) => rows.find((r) => r.id === id) && colOf(rows.find((r) => r.id === id)) === from));
+    if (Object.keys(left).length !== Object.keys(pendingFrom).length) {
+      setPendingFrom(left);
+      setBusy((b) => Object.fromEntries(Object.entries(b).filter(([id]) => id in left)));
+    }
+  }, [rows]);
+
+  const run = async (r: any, m: Move) => {
+    if (m.action === "decide") { setDeciding(r); return; }
+    setBusy((b) => ({ ...b, [r.id]: m.label + "…" }));
+    setPendingFrom((p) => ({ ...p, [r.id]: colOf(r)! }));
+    setNote(null);
+    try {
+      await post(`/work-items/${r.id}/${m.action}`);
+      setNote({ tone: "ok", text: `${m.label}: "${r.title}"` });
+    } catch (e: any) {
+      setBusy((b) => { const { [r.id]: _, ...rest } = b; return rest; });
+      setPendingFrom((p) => { const { [r.id]: _, ...rest } = p; return rest; });
+      setNote({ tone: "bad", text: `Could not ${m.label.toLowerCase()}: ${e?.message ?? e}` });
+    }
+    onChanged();
+  };
+
+  if (rows.length === 0) return <div className="card dim">No work items in this period. Create one with "+ New work item".</div>;
   return (
     <div className="card board-wrap">
       <div className="chips">
         {FILTERS.map((x) => <button key={x.key} className={"chip" + (filter === x.key ? " on" : "")} onClick={() => setFilter(x.key)}>{x.label} <span className="count">{rows.filter(x.test).length}</span></button>)}
         {teams.length > 0 && <span className="chip-sep" />}
-        {teams.map((t, i) => <button key={t} className={"chip" + (team === t ? " on" : "")} onClick={() => setTeam(team === t ? "" : t)}><i className="dot" style={{ background: LANE[i % LANE.length] }} /> {t}</button>)}
-        <span className="grow" /><span className="dim">Showing {shown.length} of {rows.length} work items</span>
+        {teams.map((t) => <button key={t} className={"chip" + (team === t ? " on" : "")} onClick={() => setTeam(team === t ? "" : t)}><i className="dot" style={{ background: teamColour(t) }} /> {t}</button>)}
+        <span className="grow" /><span className="dim">Drag a card to run the next step · {shown.length} of {rows.length} work items</span>
       </div>
-      <div className="board">
+      {note && <div className={"flash " + note.tone} role="status">{note.tone === "ok" ? "✓" : "✖"} {note.text}</div>}
+      <div className={"board" + (drag ? " dragging" : "")}>
         {COLS.map((c) => {
           const cards = shown.filter((r) => colOf(r) === c.key);
+          const m = drag ? moveFor(drag, c.key) : null;
+          const ok = m && isMove(m);
+          const state = !drag || colOf(drag) === c.key ? "" : ok ? " drop-ok" : " drop-no";
           return (
-            <section className={"col col-" + c.key} key={c.key} aria-label={c.title}>
-              <header><b>{c.title}</b><span className="count">{cards.length}</span><span className="grow" /><span className="dim">{c.hint}</span></header>
-              {cards.length === 0 && <div className="empty">Nothing here</div>}
+            <section className={"col col-" + c.key + state + (over === c.key && ok ? " drop-over" : "")} key={c.key} aria-label={c.title}
+              style={{ ["--col" as any]: c.colour }}
+              onDragOver={(e) => { if (ok) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; setOver(c.key); } }}
+              onDragLeave={() => setOver((o) => (o === c.key ? null : o))}
+              onDrop={(e) => { e.preventDefault(); const r = drag; setDrag(null); setOver(null); if (r && m && isMove(m)) void run(r, m); }}>
+              <header><i className="col-dot" /><b>{c.title}</b><span className="count">{cards.length}</span><span className="grow" /><span className="dim">{c.hint}</span></header>
+              {drag && m && colOf(drag) !== c.key && <div className={"drop-hint" + (ok ? " ok" : "")}>{ok ? `Drop: ${(m as Move).label}` : `⊘ ${(m as { no: string }).no}`}</div>}
+              {cards.length === 0 && !drag && <div className="empty">Nothing here</div>}
               {cards.map((r) => {
                 const co = callout(r);
+                const tc = teamColour(r.team);
+                const movable = COLS.some((x) => isMove(moveFor(r, x.key)));
                 return (
-                  <button key={r.id} className={"wcard" + (sel === r.id ? " on" : "") + (co ? " " + co.tone : "")} onClick={() => setSel(sel === r.id ? null : r.id)}>
-                    <div className="wc-title">{r.title}</div>
-                    <div className="wc-meta"><Initial name={r.team ?? r.title} /><span className="dim">{r.team ? `team ${r.team}` : "solo"}</span>
+                  <button key={r.id} draggable={movable && !busy[r.id]} style={{ ["--team" as any]: tc }}
+                    className={"wcard" + (sel === r.id ? " on" : "") + (co ? " " + co.tone : "") + (busy[r.id] ? " busy" : "") + (drag?.id === r.id ? " lifted" : "")}
+                    onClick={() => setSel(sel === r.id ? null : r.id)}
+                    onDragStart={(e) => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; setDrag(r); }}
+                    onDragEnd={() => { setDrag(null); setOver(null); }}
+                    title={movable ? "Drag to another column to run the next step" : undefined}>
+                    <div className="wc-title">{movable && <span className="grip" aria-hidden>⋮⋮</span>}{r.title}</div>
+                    <div className="wc-meta"><Initial name={r.team ?? "solo"} colour={tc} /><span className="dim">{r.team ? `team ${r.team}` : "solo"}</span>
                       <span className="grow" /><span className={"timechip" + (r.owner?.waiting ? " warn" : "")}>◷ {dur(r.owner?.waiting ? r.owner.seconds : r.machineSeconds)}</span></div>
+                    {busy[r.id] && <div className="wc-busy"><span className="spin" aria-hidden /> {busy[r.id]}</div>}
                     {r.owner?.decision && <div className={"decision " + (r.owner.decision === "accepted" ? "ok" : "bad")}>{r.owner.decision === "accepted" ? "✓ Accepted" : "✖ Rejected"} after {dur(r.owner.seconds)}</div>}
-                    {co && <div className={"callout " + co.tone}>{co.text}</div>}
+                    {co && !busy[r.id] && <div className={"callout " + co.tone}>{co.text}</div>}
                   </button>
                 );
               })}
@@ -241,7 +344,7 @@ function Pipeline({ rows, go }: { rows: any[]; go: (p: string) => void }) {
         })}
       </div>
       {picked && (
-        <div className="detail" role="region" aria-label="Work item detail">
+        <div className="detail" role="region" aria-label="Work item detail" style={{ ["--team" as any]: teamColour(picked.team) }}>
           <div className="row"><b>{picked.title}</b><Pill v={picked.status} /><span className="grow" /><button className="btn ghost" onClick={() => setSel(null)}>Close</button></div>
           <div className="dim">{picked.team ? `Team ${picked.team}` : "Solo run"} · machine time {dur(picked.machineSeconds)}</div>
           <div className="detail-bar">
@@ -250,9 +353,17 @@ function Pipeline({ rows, go }: { rows: any[]; go: (p: string) => void }) {
           <div className="detail-stages">{picked.segments.map((sg: any, i: number) => (
             <div key={i}><span className="legend"><i style={{ background: STAGE_COLOUR[sg.stage] }} /> {sg.label}</span> <b>{dur(sg.seconds)}</b> <span className="dim">{[sg.agent, sg.model, sg.status].filter(Boolean).join(" · ")}</span></div>
           ))}</div>
-          <div className="row gap"><button className="btn" onClick={() => go("Developer")}>Open in Developer</button><button className="btn ghost" onClick={() => go("Evidence")}>Open Evidence</button></div>
+          <div className="row gap" role="group" aria-label="Move to">
+            <span className="dim">Move to:</span>
+            {COLS.map((c) => { const m = moveFor(picked, c.key); return isMove(m)
+              ? <button key={c.key} className="btn ghost movebtn" style={{ ["--col" as any]: c.colour }} disabled={!!busy[picked.id]} onClick={() => void run(picked, m)}>{c.title} · {m.label}</button>
+              : null; })}
+            {!COLS.some((c) => isMove(moveFor(picked, c.key))) && <span className="dim">no moves right now</span>}
+            <span className="grow" /><button className="btn ghost" onClick={() => go("Developer")}>Open in Developer</button><button className="btn ghost" onClick={() => go("Evidence")}>Open Evidence</button>
+          </div>
         </div>
       )}
+      {deciding && <DecideDialog r={deciding} go={go} onClose={() => setDeciding(null)} onDone={() => { setDeciding(null); setNote({ tone: "ok", text: `Decision recorded for "${deciding.title}"` }); onChanged(); }} />}
     </div>
   );
 }
@@ -310,7 +421,7 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
           </div>
 
           <h3>Pipeline</h3>
-          <Pipeline rows={d.timelines} go={go} />
+          <Pipeline rows={d.timelines} go={go} onChanged={() => void ins.reload()} />
 
           <DailyChart daily={d.daily} />
 
