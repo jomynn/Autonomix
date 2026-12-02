@@ -369,30 +369,56 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task An_unreadable_stored_key_stops_only_providers_that_need_a_key()
+    public async Task A_stored_key_is_always_used_and_an_unreadable_one_stops_the_call()
     {
         using var h = new TestHost();
-        var env = "AMX_TEST_UNSET_" + Guid.NewGuid().ToString("N")[..6];
         var o = new AutonomixOptions { DataDir = h.DataDir, Ollama = new() { DefaultModel = "@lan/m" },
-            Providers = [new() { Name = "lan", BaseUrl = "http://127.0.0.1:9/v1" }, new() { Name = "keyed", BaseUrl = "http://127.0.0.1:8/v1", ApiKeyEnv = env }] };
+            Providers = [new() { Name = "lan", BaseUrl = "http://127.0.0.1:9/v1" }, new() { Name = "open", BaseUrl = "http://127.0.0.1:8/v1" }] };
         var store = Store(h.DataDir);
-        store.Set("lan", "lan-key-abcdef123456");
-        store.Set("keyed", "keyed-key-abcdef123456");
         var cap = new Capture();
         var router = new ProviderRouter(null!, cap, Options.Create(o), h.Get<EvidenceService>(), store);
-        File.Delete(Path.Combine(h.DataDir, "secrets.key"));
 
-        // needs no key: goes out without one, as with nothing stored (chat and status alike)
+        // a local server behind a bearer token, with no environment variable named: the stored key is its only key, and it is sent
+        store.Set("lan", "lan-key-abcdef123456");
         await router.ChatAsync(new ChatRequest("@lan/m", [new("user", "hi")], []), null, default);
-        Assert.Null(cap.Requests[^1].Headers.Authorization);
-        await router.GetStatusAsync(default);
-        Assert.Null(cap.Requests[^1].Headers.Authorization);
+        Assert.Equal("lan-key-abcdef123456", cap.Requests[^1].Headers.Authorization!.Parameter);
 
-        // needs a key: stops with the reason, nothing sent
+        // it cannot be read: the call stops with the reason instead of going out without it (and failing with a 401)
+        File.Delete(Path.Combine(h.DataDir, "secrets.key"));
         var n = cap.Requests.Count;
-        var e = await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(new ChatRequest("@keyed/m", [new("user", "hi")], []), null, default));
-        Assert.Contains("secrets.key is missing", e.Message);
+        Assert.Contains("secrets.key is missing", (await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(new ChatRequest("@lan/m", [new("user", "hi")], []), null, default))).Message);
+        var status = await router.GetStatusAsync(default);
+        Assert.False(status.Reachable);
+        Assert.Contains("secrets.key is missing", status.Error);
         Assert.Equal(n, cap.Requests.Count);
+
+        // nothing stored and no variable named: goes out without a key
+        await router.ChatAsync(new ChatRequest("@open/m", [new("user", "hi")], []), null, default);
+        Assert.Null(cap.Requests[^1].Headers.Authorization);
+    }
+
+    [Fact]
+    public void Reset_moves_both_files_aside_as_backups_and_starts_empty()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Store(dir).Set("a", "key-a-abcdef123456");
+            var keysFile = Path.Combine(dir, "provider-keys.json");
+            File.WriteAllText(keysFile, "{\"Keys\":{\"a\":{\"Nonce\":5}}}");   // damaged: nothing works until reset
+            var secret = File.ReadAllBytes(Path.Combine(dir, "secrets.key"));
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
+
+            var backups = Store(dir).Reset();
+            Assert.Equal(2, backups.Count);
+            Assert.Contains(backups, b => Path.GetFileName(b).StartsWith("provider-keys.json.reset-") && File.ReadAllText(b).Contains("\"Nonce\":5"));
+            Assert.Contains(backups, b => Path.GetFileName(b).StartsWith("secrets.key.reset-") && File.ReadAllBytes(b).SequenceEqual(secret));
+            Assert.Empty(Store(dir).List());
+            Store(dir).Set("a", "new-key-a-abcdef1234");
+            Assert.Equal("new-key-a-abcdef1234", Store(dir).Get("a"));
+            Assert.Empty(Store(Path.Combine(dir, "empty")).Reset());                 // nothing to move: nothing happens
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
     [Theory]
