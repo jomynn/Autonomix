@@ -75,7 +75,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
     {
         var r = ModelRef.Parse(request.Model);
         if (r.Provider == null) return await ollama.ChatAsync(request, onDelta, ct);
-        var cfg0 = ProviderPolicy.Resolve(opts.Value, r.Provider, model: r.Model);
+        var cfg0 = ProviderPolicy.Resolve(opts.Value, r.Provider, model: r.Model, purpose: request.Purpose);
         // Fail over only if nothing has been streamed yet: otherwise the viewer would see the start of one model's
         // answer followed by a second model's answer.
         var streamed = false;
@@ -91,12 +91,12 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
     private async Task<ChatResult> CallAsync(ChatRequest request, ModelRef r, Func<string, Task>? onDelta, CancellationToken ct)
     {
 
-        var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider!, model: r.Model);
+        var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider!, model: r.Model, purpose: request.Purpose);
         var key = KeyFor(cfg, keys);
 
         if (cfg.Cloud)
             await evidence.AppendAsync(EvidenceKind.Executed, "provider.cloud_call", null,
-                new { provider = cfg.Name, kind = cfg.Kind, model = r.Model, messages = request.Messages.Count, tools = request.Tools.Count }, ct);
+                new { provider = cfg.Name, kind = cfg.Kind, model = r.Model, purpose = request.Purpose ?? "agent", messages = request.Messages.Count, tools = request.Tools.Count }, ct);
 
         var client = http.CreateClient("provider");
         client.Timeout = Timeout.InfiniteTimeSpan;
@@ -105,7 +105,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         {
             "anthropic" => new AnthropicProvider(client, baseUrl, key, cfg.MaxOutputTokens),
             "gemini" => new GeminiProvider(client, baseUrl, key),
-            _ => new OpenAiCompatibleProvider(client, baseUrl, key),
+            _ => new OpenAiCompatibleProvider(client, baseUrl, key, cfg.OmitTemperature),
         };
         try
         {

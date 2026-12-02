@@ -17,6 +17,15 @@ public sealed class AutonomixOptions
     public bool AllowCloud { get; set; }
 
     /// <summary>
+    /// Narrow exceptions to <see cref="AllowCloud"/>: purposes for which a cloud provider may be used while the master switch stays off.
+    /// The only purpose is <see cref="CloudPurpose.DocumentReview"/> (Owner decision Q3 amendment). A purpose is set by platform code
+    /// for a specific feature; agent runs, chat, developer and code-review tasks never carry one, so they stay local.
+    /// </summary>
+    public List<string> CloudScopes { get; set; } = new();
+
+    public DocumentReviewOptions DocumentReview { get; set; } = new();
+
+    /// <summary>
     /// Lets the API listen on all addresses, but only inside a container (DOTNET_RUNNING_IN_CONTAINER=true). The container's published port
     /// must be bound to the host's loopback address. Outside a container this setting has no effect and startup still refuses non-loopback addresses.
     /// </summary>
@@ -92,6 +101,26 @@ public sealed class McpOptions
     public int StartTimeoutSeconds { get; set; } = 30;
 }
 
+/// <summary>Purposes a model call can carry. Set only by platform code, never by an agent.</summary>
+public static class CloudPurpose
+{
+    public const string DocumentReview = "document-review";
+    public static readonly string[] All = [DocumentReview];
+}
+
+/// <summary>Defaults and limits for document review before kickoff.</summary>
+public sealed class DocumentReviewOptions
+{
+    /// <summary>Model that drafts and revises the documents, for example "@openai/gpt-5".</summary>
+    public string DrafterModel { get; set; } = "";
+    /// <summary>Model that reviews the documents and writes the question list, for example "@claude/claude-sonnet-5-5".</summary>
+    public string ReviewerModel { get; set; } = "";
+    public int MaxRounds { get; set; } = 3;
+    public int MaxDocuments { get; set; } = 20;
+    public int MaxDocumentChars { get; set; } = 60_000;
+    public int MaxTotalChars { get; set; } = 200_000;
+}
+
 public sealed class OllamaOptions
 {
     /// <summary>Must be a loopback address; anything else is refused at startup.</summary>
@@ -151,4 +180,6 @@ public sealed class ProviderConfig
     public string Fallback { get; set; } = "";
     /// <summary>Output limit per reply for the anthropic kind (which requires one). Must be positive and within what the model allows (4096 fits all Claude models). A reply that reaches it is reported as an error, not used.</summary>
     public int MaxOutputTokens { get; set; } = 4096;
+    /// <summary>For the openai kind: do not send "temperature". Reasoning models (for example gpt-5) accept only their default.</summary>
+    public bool OmitTemperature { get; set; }
 }

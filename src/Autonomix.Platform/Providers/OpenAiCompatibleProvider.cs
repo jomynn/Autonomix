@@ -5,13 +5,13 @@ using System.Text.Json.Nodes;
 namespace Autonomix.Platform.Providers;
 
 /// <summary>Chat completions over the OpenAI-style streaming API. The API key comes from an environment variable.</summary>
-public sealed class OpenAiCompatibleProvider(HttpClient http, string baseUrl, string? apiKey) : IChatBackend
+public sealed class OpenAiCompatibleProvider(HttpClient http, string baseUrl, string? apiKey, bool omitTemperature = false) : IChatBackend
 {
     public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + "/chat/completions")
         {
-            Content = new StringContent(BuildBody(request).ToJsonString(), Encoding.UTF8, "application/json"),
+            Content = new StringContent(BuildBody(request, omitTemperature).ToJsonString(), Encoding.UTF8, "application/json"),
         };
         if (!string.IsNullOrEmpty(apiKey)) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + apiKey);
 
@@ -78,7 +78,7 @@ public sealed class OpenAiCompatibleProvider(HttpClient http, string baseUrl, st
         }
     }
 
-    private static JsonObject BuildBody(ChatRequest r)
+    private static JsonObject BuildBody(ChatRequest r, bool omitTemperature)
     {
         var messages = new JsonArray();
         var pendingIds = new Queue<string>();
@@ -112,8 +112,8 @@ public sealed class OpenAiCompatibleProvider(HttpClient http, string baseUrl, st
             ["messages"] = messages,
             ["stream"] = true,
             ["stream_options"] = new JsonObject { ["include_usage"] = true },
-            ["temperature"] = 0,
         };
+        if (!omitTemperature) body["temperature"] = 0;
         if (r.Tools.Count > 0)
         {
             var tools = new JsonArray();

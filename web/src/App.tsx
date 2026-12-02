@@ -16,13 +16,14 @@ import { Approvals } from "./pages/Approvals";
 import { Evidence } from "./pages/Evidence";
 import { Settings } from "./pages/Settings";
 import { Access } from "./pages/Access";
+import { Kickoff } from "./pages/Kickoff";
 
 import { href, linkClick, navigate, useRoute, type Page } from "./router";
 
 const GROUPS: { title: string; items: Page[] }[] = [
   { title: "Operations", items: ["Dashboard", "Monitor"] },
   { title: "Build", items: ["Agents", "Teams", "Schedules", "MCP servers", "MCP gateway", "Agent wiki"] },
-  { title: "Work", items: ["Chat", "Developer"] },
+  { title: "Work", items: ["Chat", "Developer", "Kickoff"] },
   { title: "Governance", items: ["Approvals", "Evidence", "Access"] },
 ];
 
@@ -160,6 +161,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         {page === "Agent wiki" && <Wiki />}
         {page === "Chat" && <Chat live={live} route={route} />}
         {page === "Developer" && <Developer live={live} route={route} />}
+        {page === "Kickoff" && <Kickoff live={live} route={route} />}
         {page === "Approvals" && <Approvals live={live} />}
         {page === "Evidence" && <Evidence live={live} route={route} />}
         {page === "Access" && <Access />}

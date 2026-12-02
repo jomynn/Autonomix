@@ -680,8 +680,8 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
         var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); l.Start();
         var port = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop();
         await using var app = ApiApp.Build(["--urls", $"http://127.0.0.1:{port}", "--Autonomix:DataDir", Path.Combine(_f.DataDir, "keys-app"), "--environment", "Production",
-            "--Autonomix:Providers:0:Name", "claude", "--Autonomix:Providers:0:Kind", "anthropic", "--Autonomix:Providers:0:Cloud", "true",
-            "--Autonomix:Providers:0:ApiKeyEnv", "AMX_TEST_UNSET_ANTHROPIC_KEY"]);
+            "--Autonomix:Providers:9:Name", "keytest", "--Autonomix:Providers:9:Kind", "anthropic", "--Autonomix:Providers:9:Cloud", "true",
+            "--Autonomix:Providers:9:ApiKeyEnv", "AMX_TEST_UNSET_ANTHROPIC_KEY"]);
         await ApiApp.InitialiseAsync(app);
         await app.StartAsync();
         try
@@ -693,24 +693,25 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
             const string key = "sk-ant-SECRETVALUE-0000-wxyz";
 
             Assert.Equal(HttpStatusCode.NotFound, (await c.PutAsJsonAsync("/api/provider-keys/nope", new { key })).StatusCode);
-            Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/provider-keys/claude", new { key = "has space in it" })).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await c.PutAsJsonAsync("/api/provider-keys/claude", new { key })).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await c.PutAsJsonAsync("/api/provider-keys/keytest", new { key = "has space in it" })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await c.PutAsJsonAsync("/api/provider-keys/keytest", new { key })).StatusCode);
 
             var list = await c.GetStringAsync("/api/provider-keys");
             Assert.DoesNotContain("SECRETVALUE", list);
-            var row = JsonDocument.Parse(list).RootElement.GetProperty("keys").EnumerateArray().Single();
+            // other providers from appsettings.json may be listed too; this test owns "keytest"
+            var row = JsonDocument.Parse(list).RootElement.GetProperty("keys").EnumerateArray().Single(x => x.GetProperty("provider").GetString() == "keytest");
             Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(list).RootElement.GetProperty("problem").ValueKind);
             Assert.Equal("stored", row.GetProperty("source").GetString());
             Assert.Equal("…wxyz", row.GetProperty("hint").GetString());
-            Assert.Equal(key, app.Services.GetRequiredService<IProviderKeyStore>().Get("claude"));
+            Assert.Equal(key, app.Services.GetRequiredService<IProviderKeyStore>().Get("keytest"));
 
             var ev = string.Join("\n", (await app.Services.GetRequiredService<EvidenceService>().ListAsync(null, 100)).Select(r => r.Type + r.DataJson));
             Assert.Contains("provider_key.set", ev);
             Assert.DoesNotContain("SECRETVALUE", ev);
             Assert.DoesNotContain("SECRETVALUE", await c.GetStringAsync("/api/settings"));
 
-            Assert.Equal(HttpStatusCode.OK, (await c.DeleteAsync("/api/provider-keys/claude")).StatusCode);
-            Assert.Equal("none", JsonDocument.Parse(await c.GetStringAsync("/api/provider-keys")).RootElement.GetProperty("keys")[0].GetProperty("source").GetString());
+            Assert.Equal(HttpStatusCode.OK, (await c.DeleteAsync("/api/provider-keys/keytest")).StatusCode);
+            Assert.Equal("none", JsonDocument.Parse(await c.GetStringAsync("/api/provider-keys")).RootElement.GetProperty("keys").EnumerateArray().Single(x => x.GetProperty("provider").GetString() == "keytest").GetProperty("source").GetString());
         }
         finally { await app.StopAsync(); }
     }
