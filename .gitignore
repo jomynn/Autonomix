@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+node_modules/
+web/dist/
+data/
+*.sparseimage
+.env
+.env.*

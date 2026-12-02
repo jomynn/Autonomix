@@ -1,0 +1,210 @@
+[
+  {
+    "model": "qwen2.5:14b",
+    "trials": [
+      {
+        "trial": 0,
+        "test": "single",
+        "ok": true,
+        "seconds": 444.2,
+        "note": ""
+      },
+      {
+        "trial": 0,
+        "test": "fix",
+        "ok": true,
+        "seconds": 219.9,
+        "note": "read_file,replace_in_file"
+      },
+      {
+        "trial": 1,
+        "test": "single",
+        "ok": true,
+        "seconds": 31.4,
+        "note": ""
+      },
+      {
+        "trial": 1,
+        "test": "fix",
+        "ok": true,
+        "seconds": 215.5,
+        "note": "read_file,replace_in_file"
+      },
+      {
+        "trial": 2,
+        "test": "single",
+        "ok": true,
+        "seconds": 15.9,
+        "note": ""
+      },
+      {
+        "trial": 2,
+        "test": "fix",
+        "ok": true,
+        "seconds": 85.9,
+        "note": "read_file,replace_in_file"
+      }
+    ],
+    "passes": {
+      "single": 3,
+      "fix": 3
+    },
+    "go": true
+  },
+  {
+    "model": "qwen2.5:7b",
+    "trials": [
+      {
+        "trial": 0,
+        "test": "single",
+        "ok": true,
+        "seconds": 15.9,
+        "note": ""
+      },
+      {
+        "trial": 0,
+        "test": "fix",
+        "ok": true,
+        "seconds": 9.9,
+        "note": "list_files,read_file,replace_in_file"
+      },
+      {
+        "trial": 1,
+        "test": "single",
+        "ok": true,
+        "seconds": 1.3,
+        "note": ""
+      },
+      {
+        "trial": 1,
+        "test": "fix",
+        "ok": true,
+        "seconds": 6.9,
+        "note": "list_files,read_file,replace_in_file"
+      },
+      {
+        "trial": 2,
+        "test": "single",
+        "ok": true,
+        "seconds": 1.1,
+        "note": ""
+      },
+      {
+        "trial": 2,
+        "test": "fix",
+        "ok": true,
+        "seconds": 7.1,
+        "note": "list_files,read_file,replace_in_file"
+      }
+    ],
+    "passes": {
+      "single": 3,
+      "fix": 3
+    },
+    "go": true
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "trials": [
+      {
+        "trial": 0,
+        "test": "single",
+        "ok": false,
+        "seconds": 6.1,
+        "note": "{\"name\": \"read_file\", \"arguments\": {\"path\": \"calc.py\"}}"
+      },
+      {
+        "trial": 0,
+        "test": "fix",
+        "ok": false,
+        "seconds": 2.6,
+        "note": "{\"name\": \"read_file\", \"arguments\": {\"path\": \"calc.py\"}}"
+      },
+      {
+        "trial": 1,
+        "test": "single",
+        "ok": false,
+        "seconds": 1.0,
+        "note": "{\"name\": \"read_file\", \"arguments\": {\"path\": \"calc.py\"}}"
+      },
+      {
+        "trial": 1,
+        "test": "fix",
+        "ok": false,
+        "seconds": 1.0,
+        "note": "{\"name\": \"read_file\", \"arguments\": {\"path\": \"calc.py\"}}"
+      },
+      {
+        "trial": 2,
+        "test": "single",
+        "ok": false,
+        "seconds": 0.9,
+        "note": "{\"name\": \"read_file\", \"arguments\": {\"path\": \"calc.py\"}}"
+      },
+      {
+        "trial": 2,
+        "test": "fix",
+        "ok": false,
+        "seconds": 1.0,
+        "note": "{\"name\": \"read_file\", \"arguments\": {\"path\": \"calc.py\"}}"
+      }
+    ],
+    "passes": {
+      "single": 0,
+      "fix": 0
+    },
+    "go": false
+  },
+  {
+    "model": "llama3.2:3b",
+    "trials": [
+      {
+        "trial": 0,
+        "test": "single",
+        "ok": true,
+        "seconds": 3.3,
+        "note": ""
+      },
+      {
+        "trial": 0,
+        "test": "fix",
+        "ok": false,
+        "seconds": 2.7,
+        "note": "read_file"
+      },
+      {
+        "trial": 1,
+        "test": "single",
+        "ok": true,
+        "seconds": 0.3,
+        "note": ""
+      },
+      {
+        "trial": 1,
+        "test": "fix",
+        "ok": false,
+        "seconds": 1.8,
+        "note": "read_file"
+      },
+      {
+        "trial": 2,
+        "test": "single",
+        "ok": true,
+        "seconds": 0.3,
+        "note": ""
+      },
+      {
+        "trial": 2,
+        "test": "fix",
+        "ok": false,
+        "seconds": 1.8,
+        "note": "read_file"
+      }
+    ],
+    "passes": {
+      "single": 3,
+      "fix": 0
+    },
+    "go": false
+  }
+]

@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Autonomix.Api/Autonomix.Api.csproj" />
+    <Project Path="src/Autonomix.Developer/Autonomix.Developer.csproj" />
+    <Project Path="src/Autonomix.Platform/Autonomix.Platform.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Autonomix.Tests/Autonomix.Tests.csproj" />
+  </Folder>
+</Solution>
