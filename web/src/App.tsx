@@ -39,6 +39,7 @@ const ICON: Record<string, string> = {
   "Agent wiki": "M4 4h7a2 2 0 012 2v14a2 2 0 00-2-2H4zM20 4h-7a2 2 0 00-2 2v14a2 2 0 012-2h7z",
   Chat: "M4 5h16v11H9l-5 4z",
   Developer: "M9 7l-5 5 5 5M15 7l5 5-5 5",
+  Kickoff: "M6 3h9l4 4v14H6zM14 3v5h5M9 14l2 2 4-4",
   Approvals: "M5 12l4 4 10-10",
   Evidence: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
   Access: "M14 7a4 4 0 11-4 4M10 11l-7 7v3h3l1-1v-2h2v-2h2l1-1",

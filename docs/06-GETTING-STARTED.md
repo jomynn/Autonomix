@@ -46,6 +46,8 @@ TOKEN=$(cat data/owner-token)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5199/api/status
 ```
 
+What each page does, with screenshots: [16-UI-TOUR.md](16-UI-TOUR.md).
+
 ## 4. First chat task (sandbox)
 
 A chat task runs a General agent in a scratch sandbox workspace. No repository is touched.

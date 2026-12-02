@@ -318,9 +318,6 @@ a.btn { display:inline-block; background:var(--accent); color:#fff; border-radiu
 .kick-timeline summary { cursor:pointer; }
 @media (max-width: 1100px) { .kick-new, .kick-grid { grid-template-columns:1fr; } .kick-steps { flex-wrap:wrap; } }
 
-   Classic print typography with a modern grid: serif display type, warm paper, ink text, hairline rules
-   instead of boxes, small-caps labels instead of pills, one oxblood accent. Loaded last on purpose. */
-=======
 /* ================= Dashboard theme =================
    Light admin layout: white sidebar and header bar, page title with breadcrumb, white bordered cards
    with header rows, filled status badges, blue primary buttons, kanban columns as cards. Loaded last on purpose. */
