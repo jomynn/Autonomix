@@ -20,12 +20,21 @@ public readonly record struct ModelRef(string? Provider, string Model)
 public static class ProviderPolicy
 {
     /// <param name="resolveNames">False when saving an agent: host names are then checked only on each call, so startup does not depend on the provider being reachable.</param>
+    public static readonly HashSet<string> Kinds = new(StringComparer.Ordinal) { "openai", "anthropic", "gemini" };
+
+    public static string EffectiveBaseUrl(ProviderConfig p) =>
+        p.BaseUrl.Length > 0 ? p.BaseUrl
+        : p.Kind == "anthropic" ? "https://api.anthropic.com"
+        : p.Kind == "gemini" ? "https://generativelanguage.googleapis.com/v1beta"
+        : "";
+
     public static ProviderConfig Resolve(AutonomixOptions o, string name, bool resolveNames = true)
     {
         var p = o.Providers.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))
             ?? throw new ProviderException($"provider '{name}' is not configured");
         if (!p.Enabled) throw new ProviderException($"provider '{name}' is disabled");
-        if (!Uri.TryCreate(p.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        if (!Kinds.Contains(p.Kind)) throw new ProviderException($"provider '{name}' has an unknown Kind '{p.Kind}' (use openai, anthropic or gemini)");
+        if (!Uri.TryCreate(EffectiveBaseUrl(p), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new ProviderException($"provider '{name}' has an invalid BaseUrl");
         if (p.Cloud)
         {

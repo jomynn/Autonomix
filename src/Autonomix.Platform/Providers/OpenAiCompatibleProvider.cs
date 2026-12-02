@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace Autonomix.Platform.Providers;
 
 /// <summary>Chat completions over the OpenAI-style streaming API. The API key comes from an environment variable.</summary>
-public sealed class OpenAiCompatibleProvider(HttpClient http, string baseUrl, string? apiKey)
+public sealed class OpenAiCompatibleProvider(HttpClient http, string baseUrl, string? apiKey) : IChatBackend
 {
     public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
     {

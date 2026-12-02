@@ -63,6 +63,15 @@ Per-agent limits (`maxIterations`, `maxToolCalls`, `maxDurationSeconds`, `toolTi
 }
 ```
 
+`Kind` is `openai` (default: OpenAI-style chat completions, which also covers LM Studio, vLLM, llama.cpp and Ollama's `/v1`), `anthropic` or `gemini`. For the last two, `BaseUrl` can be left out and the vendor's address is used. Example cloud entries, each needing `AllowCloud: true`:
+
+```json
+{ "Name": "claude", "Kind": "anthropic", "Cloud": true, "ApiKeyEnv": "ANTHROPIC_API_KEY" },
+{ "Name": "gemini", "Kind": "gemini", "Cloud": true, "ApiKeyEnv": "GEMINI_API_KEY" }
+```
+
+Use the vendor's own model id after the slash, for example `@claude/<model id>`. Keys are sent in request headers, never in URLs.
+
 An agent selects one with its model, for example `@lmstudio/qwen2.5-7b-instruct`. A plain name such as `qwen2.5:7b` still means Ollama. `Fallback` is tried when the provider is unreachable or returns an error. Keys come from the named environment variable. Rules: [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md).
 
 ## Run profiles

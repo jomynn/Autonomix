@@ -16,7 +16,7 @@ export function Settings() {
         <div className="banner">Cloud providers are {data.allowCloud ? "ALLOWED (AllowCloud is on): prompts for @cloud models leave this machine" : "off (AllowCloud is off)"}. Use a provider in an agent's model as @name/model.</div>
         {data.providers.length === 0 && <div className="dim">No extra providers configured.</div>}
         {data.providers.map((p: any) => (
-          <div className="card" key={p.name}><b>{p.name}</b> <span className="dim">{p.cloud ? "cloud" : "local"} · {p.enabled ? "enabled" : "disabled"}{p.fallback ? " · fallback " + p.fallback : ""}</span>
+          <div className="card" key={p.name}><b>{p.name}</b> <span className="dim">{p.kind} · {p.cloud ? "cloud" : "local"} · {p.enabled ? "enabled" : "disabled"}{p.fallback ? " · fallback " + p.fallback : ""}</span>
             <div className="mono">{p.baseUrl}</div>
             <div className="dim">{p.keyFrom ? `key from ${p.keyFrom}: ${p.keySet ? "set" : "NOT SET"}` : "no key"}</div></div>
         ))}

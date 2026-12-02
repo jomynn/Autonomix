@@ -76,6 +76,9 @@ public sealed class RunProfile
 public sealed class ProviderConfig
 {
     public string Name { get; set; } = "";
+    /// <summary>"openai" (default: OpenAI-style chat completions), "anthropic" or "gemini".</summary>
+    public string Kind { get; set; } = "openai";
+    /// <summary>Empty means the vendor's address for the anthropic and gemini kinds. Required for openai.</summary>
     public string BaseUrl { get; set; } = "";
     /// <summary>Name of the environment variable that holds the API key. The key itself is never stored in configuration.</summary>
     public string ApiKeyEnv { get; set; } = "";
