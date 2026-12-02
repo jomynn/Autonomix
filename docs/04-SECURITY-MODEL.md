@@ -144,6 +144,26 @@ Also tested and holding: cloud off means no request and no evidence; turning `Al
 
 **Known and accepted:** a fallback that points at a cloud provider sends the prompt to the cloud when the local provider fails, if `AllowCloud` is on. It is logged (`provider.failover`, then `provider.cloud_call`) but not blocked. Only configure such a fallback if you want that. A host name that resolves to a private address at check time could be re-pointed by whoever controls its DNS before the connection is made (DNS rebinding); the risk is limited to names the Owner put in configuration.
 
+## Access tokens and provider keys (added 2026-12-02, Owner-approved)
+
+**Access tokens** let scripts and tools call the API without the Owner token. A token is `amx_pat_` followed by 48 hex characters (192 random bits).
+Only its SHA-256 hash and a short prefix are stored; the secret is returned once, at creation. Every token has an expiry (1 to 90 days); at most 10 are active.
+Scopes are `read`, `tasks:create` and `work-items:run` (route map in 08-API-REFERENCE.md). Everything not mapped is Owner-only, and that list is a
+deny-by-default rule in `Security.RequiredScope`: approvals, Owner decisions, configuration, agents, teams, projects, schedules, model checks and
+token and key management can never be done with a token, so a script cannot approve its own actions or mint a broader token. Creation, revocation
+and every non-GET use are recorded as evidence (with the token id and name, never the secret). Reads update "last used" at most once a minute.
+The UI sign-in refuses an access token. *Tested:* the scope map (including case and `..` tricks), read vs write scopes, owner-only routes, revoked,
+expired and altered tokens, the 10-token cap, the secret absent from lists and evidence.
+**Limits:** tokens work on loopback only, like everything else; a token is a bearer secret, so anything that can read it can use it until it expires or is revoked.
+
+**Provider keys** can be entered in the UI (Access & keys) instead of only environment variables. They are encrypted with AES-256-GCM in
+`<data>/provider-keys.json` under a random master key in `<data>/secrets.key`, both mode 0600, with the provider name bound in as associated data.
+The API never returns a key, only a last-4 hint; evidence records set/remove without the value. An environment variable, when set, is used instead.
+A stored key does not enable cloud use: the cloud gate (`AllowCloud`, decision Q3) is checked before any key is read.
+**Limit, stated plainly:** the master key sits next to the encrypted file, so this protects against keys showing up in the database, logs, backups
+of the database or a casual look at the file, NOT against someone who can read the whole data folder as this user. The Owner chose this over the
+macOS Keychain for portability. Copying the data folder copies the keys.
+
 ## MCP servers (added 2026-12-02, off by default)
 
 Tools from MCP servers are a new way for outside code and outside text to reach agents. The design keeps them inside the existing path: every MCP call goes through the same schema check, policy engine, approval and evidence as a built-in tool. Details and the Owner workflow: [12-MCP.md](12-MCP.md).
@@ -175,4 +195,29 @@ Each agent can keep long-term notes in its own wiki (details: [13-AGENT-WIKI.md]
 - **Owner can undo.** Earlier versions are kept, and the Owner can see, edit, delete and restore every page.
 
 *Tested* in `WikiTests.cs`, mutation-checked. **Known limit:** persistent prompt injection is reduced, not prevented.
+
+## MCP gateway (added 2026-12-02, Owner-approved, off by default)
+
+The gateway lets programs outside Autonomix reach the local model. The Owner approved it with three limits: loopback only, Roblox Studio only, and a dedicated token scope. Guide: [14-MCP-GATEWAY.md](14-MCP-GATEWAY.md).
+
+- **Same request gate as the API.** `/mcp` goes through the same checks: a loopback host, a browser origin of this app or the dev server, then a token. Only an access token with `mcp:invoke` is accepted. That scope reaches nothing under `/api`, and the Owner token is refused at `/mcp`. *Tested* in `GatewayApiTests`.
+- **Text in, text out.** A call gets the agent's instructions, a fixed untrusted-input note and the message, with an empty tool list. A caller can make the model say things but cannot make it act. *Tested*: the model request has no tools.
+- **Local models only.** Publishing and every call check that the model and its fallback chain are local (`ProviderPolicy.WhyNotLocal`). *Tested*, including an agent moved to a cloud model after it was published.
+- **Bounded use.** Per-token requests per minute, a global cap on concurrent model calls, a call timeout, and size limits on the message, the request and the answer.
+- **Evidence without content.** Every request is `access_token.used`, and every call is `mcp_gateway.call` with lengths and a hash. Neither stores the text. *Tested*.
+
+**Known and accepted:**
+- Prompt injection by callers is expected. In a live test, `qwen2.5:7b` repeated its instructions when asked, so a published agent's instructions must hold nothing secret.
+- Anything on this machine holding a valid token can call the gateway. Revoke the token to stop it.
+- Published Roblox games cannot reach the gateway. That would need a public endpoint, which was not built.
+
+## Local audit before merge (added 2026-12-02, Owner-approved)
+
+Accepting a work item needs a passed audit of the exact diff in the worktree. The audit is bound by diff hash: any change after it means a new audit. Guide: [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md).
+
+- **Fixed checks.** The deterministic checks are platform verification of this diff and a scan of added lines for secrets. The scan stores the file and line, never the match. *Tested* in `AuditCheckTests` and the Docker workflow test: Accept is refused with no audit, refused after the worktree changes, and allowed once the content is back to exactly what was audited.
+- **Changed dependency manifests are a warning, not a pass.** There is no offline vulnerability data, so nothing is claimed about whether a package is safe.
+- **The local model's review can only block.** Its pass is a claim. A missing, unreadable or non-local verdict counts as a failure. *Tested*.
+
+**Known and accepted:** a determined diff could talk the local model into a pass. The deterministic checks and the Owner's own reading of the diff are what stand behind an Accept.
 

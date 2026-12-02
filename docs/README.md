@@ -11,6 +11,8 @@
 | [08-API-REFERENCE.md](08-API-REFERENCE.md) | call the REST API or listen to events |
 | [12-MCP.md](12-MCP.md) | register, approve and grant tools from MCP servers (off by default) |
 | [13-AGENT-WIKI.md](13-AGENT-WIKI.md) | each agent's long-term memory wiki with a 400k-character budget (off by default) |
+| [14-MCP-GATEWAY.md](14-MCP-GATEWAY.md) | let local MCP clients (a Roblox Studio plugin, Claude Desktop, scripts) call agents you publish (off by default) |
+| [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md) | the local audit (tests, secrets, dependencies, local-model security review) a work item must pass before you accept it |
 
 ## How it is built and why it is safe (or not)
 

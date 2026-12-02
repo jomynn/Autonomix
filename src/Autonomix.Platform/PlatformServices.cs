@@ -40,6 +40,8 @@ public static class PlatformServices
         s.AddHttpClient("provider").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         s.AddSingleton<IModelProvider, ProviderRouter>();
         s.AddSingleton<EvidenceService>();
+        s.AddSingleton<Autonomix.Platform.AccessTokens.AccessTokenService>();
+        s.AddSingleton<IProviderKeyStore, ProviderKeyStore>();
         s.AddSingleton<AgentService>();
         s.AddSingleton<TaskQueue>();
         s.AddSingleton<TaskService>();
@@ -66,6 +68,8 @@ public static class PlatformServices
         s.TryAddSingleton<IMcpSessionFactory, DockerMcpSessionFactory>();
         s.AddSingleton<McpService>();
         s.AddSingleton<IToolSource, McpToolSource>();
+        // MCP gateway (clients call Owner-published agents): registered always, inert unless Autonomix:McpGateway:Enabled is true.
+        s.AddSingleton<Autonomix.Platform.Gateway.McpGatewayService>();
         s.AddSingleton<ToolRegistry>();
         s.AddSingleton<IToolExecutor, ToolExecutor>();
         s.AddSingleton<TaskEngine>();

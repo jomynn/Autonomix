@@ -1,27 +1,29 @@
 import { useEffect, useState } from "react";
 import { connectEvents, get, getToken, setToken } from "./api";
 import { Err } from "./ui";
+import { TopBar } from "./TopBar";
 import { Dashboard } from "./pages/Dashboard";
 import { Agents } from "./pages/Agents";
 import { Monitor } from "./pages/Monitor";
 import { Schedules } from "./pages/Schedules";
 import { McpServers } from "./pages/McpServers";
 import { Wiki } from "./pages/Wiki";
+import { McpGateway } from "./pages/McpGateway";
 import { Teams } from "./pages/Teams";
 import { Chat } from "./pages/Chat";
 import { Developer } from "./pages/Developer";
 import { Approvals } from "./pages/Approvals";
 import { Evidence } from "./pages/Evidence";
 import { Settings } from "./pages/Settings";
+import { Access } from "./pages/Access";
 
-const pages = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "MCP servers", "Agent wiki", "Chat", "Developer", "Approvals", "Evidence", "Settings"] as const;
-type Page = (typeof pages)[number];
+import { href, linkClick, navigate, useRoute, type Page } from "./router";
 
 const GROUPS: { title: string; items: Page[] }[] = [
   { title: "Operations", items: ["Dashboard", "Monitor"] },
-  { title: "Build", items: ["Agents", "Teams", "Schedules", "MCP servers", "Agent wiki"] },
+  { title: "Build", items: ["Agents", "Teams", "Schedules", "MCP servers", "MCP gateway", "Agent wiki"] },
   { title: "Work", items: ["Chat", "Developer"] },
-  { title: "Governance", items: ["Approvals", "Evidence"] },
+  { title: "Governance", items: ["Approvals", "Evidence", "Access"] },
 ];
 
 /* 18px line icons, drawn with currentColor so they follow the active/hover state. */
@@ -32,11 +34,13 @@ const ICON: Record<string, string> = {
   Teams: "M8 8a3 3 0 100-6 3 3 0 000 6zM16 10a3 3 0 100-6 3 3 0 000 6zM2 20c0-3 2.7-5 6-5s6 2 6 5M14 15c3 0 8 .5 8 5",
   Schedules: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
   "MCP servers": "M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4",
+  "MCP gateway": "M3 12h6M15 12h6M9 7l3 5-3 5M15 7l-3 5 3 5",
   "Agent wiki": "M4 4h7a2 2 0 012 2v14a2 2 0 00-2-2H4zM20 4h-7a2 2 0 00-2 2v14a2 2 0 012-2h7z",
   Chat: "M4 5h16v11H9l-5 4z",
   Developer: "M9 7l-5 5 5 5M15 7l5 5-5 5",
   Approvals: "M5 12l4 4 10-10",
   Evidence: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
+  Access: "M14 7a4 4 0 11-4 4M10 11l-7 7v3h3l1-1v-2h2v-2h2l1-1",
   Settings: "M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-2-4-2 1-2-1-1-2h-4l-1 2-2 1-2-1-2 4 2 1v2l-2 1 2 4 2-1 2 1 1 2h4l1-2 2-1 2 1 2-4-2-1z",
   "Sign out": "M10 4H5v16h5M15 8l4 4-4 4M19 12H9",
 };
@@ -56,6 +60,7 @@ function Login({ onDone }: { onDone: () => void }) {
   const [t, setT] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const go = async () => {
+    if (t.trim().startsWith("amx_pat_")) { setErr(new Error("That is an access token, which is for scripts and tools. Sign in here with the Owner token.")); return; }
     setToken(t);
     try { await get("/agents"); onDone(); } catch (e) { setToken(""); setErr(e); }
   };
@@ -76,7 +81,9 @@ function Login({ onDone }: { onDone: () => void }) {
 }
 
 function Shell({ onSignOut }: { onSignOut: () => void }) {
-  const [page, setPage] = useState<Page>("Dashboard");
+  const route = useRoute();
+  const page = route.page;
+  useEffect(() => { document.title = (page ?? "Not found") + " · Autonomix"; }, [page]);
   const [live, setLive] = useState<Live>({ tick: 0, deltas: {} });
   const [pending, setPending] = useState(0);
 
@@ -105,33 +112,52 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           <div className="navgroup" key={g.title}>
             <div className="navtitle">{g.title}</div>
             {g.items.map((p) => (
-              <button key={p} className={p === page ? "on" : ""} aria-current={p === page ? "page" : undefined} onClick={() => setPage(p)}>
+              <a key={p} href={href(p)} className={"navlink" + (p === page ? " on" : "")} aria-current={p === page ? "page" : undefined} onClick={linkClick(href(p))}>
                 <Icon name={p} /><span>{p}</span>
                 {p === "Approvals" && pending > 0 && <span className="badge" title={`${pending} waiting for you`}>{pending}</span>}
-              </button>
+              </a>
             ))}
           </div>
         ))}
         <div style={{ flex: 1 }} />
         <div className="navgroup">
-          <button className={page === "Settings" ? "on" : ""} aria-current={page === "Settings" ? "page" : undefined} onClick={() => setPage("Settings")}><Icon name="Settings" /><span>Settings</span></button>
+          <a href={href("Settings")} className={"navlink" + (page === "Settings" ? " on" : "")} aria-current={page === "Settings" ? "page" : undefined} onClick={linkClick(href("Settings"))}><Icon name="Settings" /><span>Settings</span></a>
           <button onClick={onSignOut}><Icon name="Sign out" /><span>Sign out</span></button>
         </div>
       </nav>
       <main>
-        {page === "Dashboard" && <Dashboard live={live} go={(p) => setPage(p as Page)} />}
+        <TopBar pending={pending}
+          onBell={() => navigate(href("Approvals"))}
+          onNew={() => navigate(href("Developer", ["new"]))}
+          onOpen={(h) => navigate(
+            h.kind === "Work item" ? href("Developer", [h.id]) : h.kind === "Agent" ? href("Agents", [h.id])
+            : h.kind === "Team" ? href("Teams", [h.id]) : href("Evidence", [], { task: h.id }))} />
+        {page === null && <NotFound path={route.path} />}
+        {page === "Dashboard" && <Dashboard live={live} route={route} go={(p) => navigate(p.startsWith("/") ? p : href(p as Page))} />}
         {page === "Monitor" && <Monitor live={live} />}
-        {page === "Agents" && <Agents />}
-        {page === "Teams" && <Teams />}
+        {page === "Agents" && <Agents route={route} />}
+        {page === "Teams" && <Teams route={route} />}
         {page === "Schedules" && <Schedules />}
         {page === "MCP servers" && <McpServers />}
+        {page === "MCP gateway" && <McpGateway />}
         {page === "Agent wiki" && <Wiki />}
-        {page === "Chat" && <Chat live={live} />}
-        {page === "Developer" && <Developer live={live} />}
+        {page === "Chat" && <Chat live={live} route={route} />}
+        {page === "Developer" && <Developer live={live} route={route} />}
         {page === "Approvals" && <Approvals live={live} />}
-        {page === "Evidence" && <Evidence live={live} />}
+        {page === "Evidence" && <Evidence live={live} route={route} />}
+        {page === "Access" && <Access />}
         {page === "Settings" && <Settings />}
       </main>
+    </div>
+  );
+}
+
+function NotFound({ path }: { path: string }) {
+  return (
+    <div className="card">
+      <h2 style={{ marginTop: 0 }}>Page not found</h2>
+      <div className="dim">There is no page at <code>{path}</code>.</div>
+      <div className="gap"><a href={href("Dashboard")} onClick={linkClick(href("Dashboard"))} className="btn" style={{ textDecoration: "none", display: "inline-block" }}>Go to the Dashboard</a></div>
     </div>
   );
 }

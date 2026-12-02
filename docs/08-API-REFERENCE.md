@@ -11,10 +11,37 @@ Base URL: `http://127.0.0.1:5199` (loopback only). All paths below are under `/a
 | Host | Must be `127.0.0.1`, `localhost` or `[::1]`, otherwise `421`. |
 | Origin | If present it must be this app or the local dev server over `http`, otherwise `403`. |
 | Missing or wrong token | `401 {"error":"owner token required"}` |
+| Access token | `Authorization: Bearer amx_pat_…` is accepted in place of the Owner token only for the routes its scopes cover (below). Otherwise `403`. Unknown, expired or revoked: `401`. |
 
 ```sh
 TOKEN=$(cat data/owner-token)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5199/api/status
+```
+
+## Access tokens and provider keys (Owner token only)
+
+| Call | Does |
+|---|---|
+| `GET /api/access-tokens` | `{ scopes, maxActive, maxDays, tokens[] }`. Each token: id, name, prefix, scopes, created/expires/last used/revoked, status. Never the secret or its hash. |
+| `POST /api/access-tokens` | `{ name, scopes[], expiresInDays }` (1 to 90 days, at most 10 active). Returns `{ token, secret }`. The secret is returned only here. |
+| `DELETE /api/access-tokens/{id}` | Revoke. Takes effect on the next request. |
+| `GET /api/access-tokens/activity?take=` | Newest first, up to 500: evidence records of access-token use (`access_token.*`), MCP gateway calls and changes (`mcp_gateway.*`) and pre-merge audits (`audit_*`). |
+| `GET /api/provider-keys` | Providers that are cloud or name an `ApiKeyEnv`: `source` is `environment`, `stored` or `none`, plus a 4-character hint. Never the key. |
+| `PUT /api/provider-keys/{name}` | `{ key }` stores it encrypted. |
+| `DELETE /api/provider-keys/{name}` | Removes the stored key. |
+
+Access token scopes:
+
+| Scope | Routes |
+|---|---|
+| `read` | Every `GET`/`HEAD` under `/api` (except the two groups above) and `/hub` |
+| `tasks:create` | `POST /api/tasks`, `POST /api/tasks/{id}/cancel`, `POST /api/work-items` |
+| `work-items:run` | `POST /api/work-items/{id}/start`, `/verify`, `/review`, `/audit` |
+| `mcp:invoke` | `/mcp` only (the MCP gateway). Nothing under `/api`. |
+| none | Everything else: approvals, Owner decisions, agents, teams, projects, schedules, settings, model checks, token and key management |
+
+```sh
+curl -s -H "Authorization: Bearer amx_pat_…" http://127.0.0.1:5199/api/work-items
 ```
 
 ## Status and settings
@@ -63,6 +90,19 @@ Off unless `Wiki.Enabled` is true; while off, `/api/agents/{id}/wiki` and every 
 ## MCP servers
 
 Off unless `Mcp.Enabled` is true; while off, every `/api/mcp/*` route answers 400. Routes, the probe and approve flow, and per-tool settings: [12-MCP.md](12-MCP.md#api). Approved MCP tools also appear in `GET /api/tools` with kind `External`.
+
+## MCP gateway
+
+Owner token for changes. Clients call `POST /mcp` with an `mcp:invoke` access token; the Owner token is refused there. Full guide: [14-MCP-GATEWAY.md](14-MCP-GATEWAY.md).
+
+| Call | Does |
+|---|---|
+| `GET /api/mcp-gateway` | `{ enabled, endpoint, limits, tools[] }`. Each tool has its MCP `definition` as clients see it. |
+| `POST /api/mcp-gateway/tools` | `{ toolName, description, agentId, enabled?, maxInputChars? }`. Refused while the gateway is off, for a non-local agent model, or for a duplicate name. |
+| `PUT /api/mcp-gateway/tools/{id}` | Same body. |
+| `DELETE /api/mcp-gateway/tools/{id}` | Unpublish (works while the gateway is off). |
+| `POST /api/mcp-gateway/tools/{toolName}/test` | `{ message }` → `{ ok, text }`. The same call a client makes, recorded with caller `owner`. |
+| `POST /mcp` | JSON-RPC 2.0: `initialize`, `ping`, `tools/list`, `tools/call` with `{ name, arguments: { message } }`. `404` while off, `429` over the rate limit. |
 
 ## Teams
 
@@ -143,7 +183,8 @@ Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
 | `POST /work-items/{id}/start` | | run the Developer agent in a new worktree and branch |
 | `POST /work-items/{id}/verify` | | platform runs the verify profile on a snapshot |
 | `POST /work-items/{id}/review` | | start a fresh review round with the first reviewer; earlier reviews are discarded. Later reviewers in a team start automatically. |
-| `POST /work-items/{id}/owner-decision` | `{ "accept": true, "note"? }` | record the Owner's decision |
+| `POST /work-items/{id}/audit` | | run the local pre-merge audit on the current diff (only when ready for the Owner). Returns the report; see [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md). |
+| `POST /work-items/{id}/owner-decision` | `{ "accept": true, "note"? }` | record the Owner's decision. Accepting needs a passed audit of the current diff while `Audit.Required` is on (`400` otherwise). |
 
 States and meaning: [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md).
 

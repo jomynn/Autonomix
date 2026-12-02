@@ -1,10 +1,13 @@
 import { useState } from "react";
+import { setQuery, type Route } from "../router";
 import { get } from "../api";
 import { Err, useLoad, when } from "../ui";
 import type { Live } from "../App";
 
-export function Evidence({ live }: { live: Live }) {
-  const [taskId, setTaskId] = useState("");
+export function Evidence({ live, route }: { live: Live; route: Route }) {
+  // The address holds the filter: /evidence?task=<taskId>.
+  const taskId = route.query.get("task") ?? "";
+  const setTaskId = (v: string) => setQuery({ task: v });
   const [open, setOpen] = useState<number | null>(null);
   const list = useLoad(() => get(`/evidence?take=200${taskId ? "&taskId=" + encodeURIComponent(taskId) : ""}`), [taskId, live.tick]);
   const chain = useLoad(() => get("/evidence/verify"), [live.tick]);

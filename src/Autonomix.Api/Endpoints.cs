@@ -34,6 +34,13 @@ public sealed record TeamDto(string Name, string? Description, string DeveloperA
     public TeamInput ToInput() => new(Name, Description ?? "", DeveloperAgentId, ReviewerAgentIds ?? []);
 }
 public sealed record OwnerDecisionDto(bool Accept, string? Note);
+public sealed record AccessTokenDto(string Name, string[] Scopes, int ExpiresInDays);
+public sealed record ProviderKeyDto(string Key);
+public sealed record PublishDto(string ToolName, string Description, string AgentId, bool Enabled = true, int MaxInputChars = 2_000)
+{
+    public Autonomix.Platform.Gateway.PublishInput ToInput() => new(ToolName ?? "", Description ?? "", AgentId ?? "", Enabled, MaxInputChars);
+}
+public sealed record GatewayTestDto(string Message);
 public sealed record McpServerDto(string Name, string? Description, string Image, string[]? Command, Dictionary<string, string>? Env,
     McpTransport Transport = McpTransport.Stdio, int MemoryMb = 256, double Cpus = 0.5, int CallTimeoutSeconds = 30, int MaxResultChars = 12_000)
 {
@@ -53,6 +60,12 @@ public static class Endpoints
     /// <summary>Reads an OpenAI-style model list. Returns null for anything that is not that shape.</summary>
     public static List<string>? ParseModelList(string text) => Autonomix.Platform.Providers.ModelList.Parse(text);
 
+    private static object GatewayView(Autonomix.Platform.Gateway.PublishedAgent p) => new
+    {
+        p.Id, p.ToolName, p.Description, p.AgentId, p.Enabled, p.MaxInputChars, p.CreatedAt, p.UpdatedAt,
+        definition = McpGatewayEndpoint.ToolJson(p),
+    };
+
     public static void Map(WebApplication app)
     {
         app.UseExceptionHandler(b => b.Run(async ctx =>
@@ -60,7 +73,7 @@ public static class Endpoints
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             var (status, msg) = e switch
             {
-                AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -146,6 +159,47 @@ public static class Endpoints
         });
 
         // schedules (Owner only: agents cannot create or change them)
+        // ---- access tokens and provider keys: Owner token only (Security.RequiredScope never grants these paths to a token)
+        api.MapGet("/access-tokens", async (Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) =>
+            new { scopes = Autonomix.Platform.AccessTokens.AccessScopes.All, maxActive = Autonomix.Platform.AccessTokens.AccessTokenService.MaxActive,
+                  maxDays = Autonomix.Platform.AccessTokens.AccessTokenService.MaxDays, tokens = (await s.ListAsync(ct)).Select(TokenView) });
+        api.MapPost("/access-tokens", async (AccessTokenDto d, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) =>
+        {
+            var c = await s.CreateAsync(d.Name, d.Scopes ?? [], d.ExpiresInDays, ct);
+            return new { token = TokenView(c.Token), secret = c.Secret };
+        });
+        // Every use of an access token, every MCP gateway call and every pre-merge audit, newest first.
+        api.MapGet("/access-tokens/activity", async (EvidenceService ev, int? take, CancellationToken ct) => await ev.ListActivityAsync(take ?? 200, ct));
+        api.MapDelete("/access-tokens/{id}", async (string id, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) => TokenView(await s.RevokeAsync(id, ct)));
+
+        api.MapGet("/provider-keys", (IOptions<AutonomixOptions> o, IProviderKeyStore keys) =>
+        {
+            var stored = keys.List().ToDictionary(k => k.Provider);
+            return o.Value.Providers.Where(p => p.Cloud || p.ApiKeyEnv.Length > 0 || stored.ContainsKey(p.Name)).Select(p =>
+            {
+                var envSet = p.ApiKeyEnv.Length > 0 && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(p.ApiKeyEnv));
+                stored.TryGetValue(p.Name, out var st);
+                return new { provider = p.Name, p.Kind, p.Cloud, p.Enabled, apiKeyEnv = p.ApiKeyEnv, envSet, stored = st != null, hint = st?.Hint, updatedAt = st?.UpdatedAt,
+                             source = envSet ? "environment" : st != null ? "stored" : "none" };
+            });
+        });
+        api.MapPut("/provider-keys/{name}", async (string name, ProviderKeyDto d, IOptions<AutonomixOptions> o, IProviderKeyStore keys, EvidenceService ev, CancellationToken ct) =>
+        {
+            if (!o.Value.Providers.Any(p => p.Name == name)) return Results.NotFound(new { error = $"no provider named '{name}' is configured" });
+            var key = (d.Key ?? "").Trim();
+            if (key.Length is < 8 or > 4096 || key.Any(char.IsWhiteSpace) || key.Any(char.IsControl))
+                return Results.BadRequest(new { error = "the key must be 8 to 4096 characters with no spaces or line breaks" });
+            keys.Set(name, key);
+            await ev.AppendAsync(EvidenceKind.Executed, "provider_key.set", null, new { provider = name, hint = ProviderKeyStore.HintOf(key) }, ct);
+            return Results.Ok(new { provider = name, hint = ProviderKeyStore.HintOf(key) });
+        });
+        api.MapDelete("/provider-keys/{name}", async (string name, IProviderKeyStore keys, EvidenceService ev, CancellationToken ct) =>
+        {
+            if (!keys.Remove(name)) return Results.NotFound(new { error = "no stored key for that provider" });
+            await ev.AppendAsync(EvidenceKind.Executed, "provider_key.removed", null, new { provider = name }, ct);
+            return Results.Ok(new { provider = name });
+        });
+
         api.MapGet("/schedules", async (Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) => await s.ListAsync(ct));
         api.MapPost("/schedules", async (ScheduleDto d, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) => await s.CreateAsync(d.ToInput(), ct));
         api.MapPut("/schedules/{id}", async (string id, ScheduleDto d, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) =>
@@ -174,6 +228,24 @@ public static class Endpoints
         })));
 
         // MCP servers: registered, probed and approved by the Owner only. Every route refuses while Autonomix:Mcp:Enabled is false.
+        // ---- MCP gateway: the Owner publishes agents that local MCP clients may call at POST /mcp (see McpGatewayEndpoint)
+        api.MapGet("/mcp-gateway", async (Autonomix.Platform.Gateway.McpGatewayService g, HttpContext ctx, CancellationToken ct) => new
+        {
+            enabled = g.Enabled,
+            endpoint = $"http://{ctx.Request.Host}/mcp",
+            limits = g.Options,
+            tools = (await g.ListAsync(ct)).Select(GatewayView),
+        });
+        api.MapPost("/mcp-gateway/tools", async (PublishDto d, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) => GatewayView(await g.PublishAsync(d.ToInput(), ct)));
+        api.MapPut("/mcp-gateway/tools/{id}", async (string id, PublishDto d, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) => GatewayView(await g.UpdateAsync(id, d.ToInput(), ct)));
+        api.MapDelete("/mcp-gateway/tools/{id}", async (string id, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) => { await g.DeleteAsync(id, ct); return Results.NoContent(); });
+        // The Owner tries a published tool exactly as a client would call it (same model call, same limits, recorded as caller "owner").
+        api.MapPost("/mcp-gateway/tools/{name}/test", async (string name, GatewayTestDto d, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) =>
+        {
+            try { return Results.Ok(new { ok = true, text = await g.CallAsync(name, d.Message, new(null, null), ct) }); }
+            catch (Autonomix.Platform.Gateway.McpGatewayException e) { return Results.Ok(new { ok = false, text = e.Message }); }
+        });
+
         api.MapGet("/mcp/servers", async (McpService m, CancellationToken ct) => (await m.ListAsync(ct)).Select(McpView));
         api.MapPost("/mcp/servers", async (McpServerDto d, McpService m, CancellationToken ct) => McpView(new McpServerView(await m.CreateAsync(d.ToInput(), ct), [])));
         api.MapPost("/mcp/servers/{id}/probe", async (string id, McpService m, CancellationToken ct) =>
@@ -280,20 +352,35 @@ public static class Endpoints
             await w.GetAsync(id, ct) is { } x ? Results.Ok(await w.DiffAsync(x, ct)) : Results.NotFound());
         api.MapPost("/work-items/{id}/start", async (string id, WorkItemService w, CancellationToken ct) => await w.StartDeveloperAsync(id, ct));
         api.MapPost("/work-items/{id}/verify", async (string id, WorkItemService w, CancellationToken ct) => await w.VerifyAsync(id, ct));
+        api.MapPost("/work-items/{id}/audit", async (string id, AuditService a, CancellationToken ct) => await a.AuditAsync(id, ct));
         api.MapPost("/work-items/{id}/review", async (string id, WorkItemService w, CancellationToken ct) => await w.StartReviewAsync(id, ct));
         api.MapPost("/work-items/{id}/owner-decision", async (string id, OwnerDecisionDto d, WorkItemService w, CancellationToken ct) =>
             await w.RecordOwnerDecisionAsync(id, d.Accept, d.Note ?? "", "owner", ct));
 
-        // the built web UI, if present (it never contains the token)
+        // An unknown API path is an error, not the web page (the UI fallback below used to answer it with HTML). Routing still
+        // answers a wrong method on a real endpoint with 405; only an empty 404 under /api is given a JSON body.
+        app.Use(async (ctx, next) =>
+        {
+            await next();
+            if (ctx.Response.StatusCode == 404 && !ctx.Response.HasStarted && ctx.Request.Path.StartsWithSegments("/api"))
+                await ctx.Response.WriteAsJsonAsync(new { error = "no such API endpoint: " + ctx.Request.Path });
+        });
+
+        // the built web UI, if present (it never contains the token). Every other path serves the app, which routes it.
         var web = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
         if (Directory.Exists(web))
         {
             app.UseDefaultFiles();
             app.UseStaticFiles();
-            app.MapFallbackToFile("index.html");
+            app.MapFallbackToFile("{*path:nonfile:regex(^(?!(api|hub|mcp)(/|$)))}", "index.html");
         }
     }
 
+    private static object TokenView(Autonomix.Platform.AccessTokens.AccessToken t) => new
+    {
+        t.Id, t.Name, t.Prefix, scopes = t.GetScopes(), t.CreatedAt, t.ExpiresAt, t.LastUsedAt, t.RevokedAt,
+        status = t.RevokedAt != null ? "revoked" : t.ExpiresAt <= DateTime.UtcNow ? "expired" : "active",
+    };
     private static object TeamView(Team t) => new { t.Id, t.Name, t.Description, t.DeveloperAgentId, reviewerAgentIds = t.GetReviewerIds(), t.CreatedAt };
 
     private static object WikiPageView(WikiPage p) => new { p.Id, p.AgentId, p.Path, p.Title, p.Summary, p.Chars, p.Version, p.Sha, p.UpdatedBy, p.UpdatedAt, p.CreatedAt };
