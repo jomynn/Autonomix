@@ -1,0 +1,36 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Autonomix.Platform.Providers;
+
+public sealed record ToolCallRequest(string Name, JsonElement Arguments);
+
+public sealed record ChatMessage(
+    string Role,
+    string Content,
+    IReadOnlyList<ToolCallRequest>? ToolCalls = null,
+    string? ToolName = null);
+
+public sealed record ToolSpec(string Name, string Description, JsonObject Parameters);
+
+public sealed record ChatRequest(
+    string Model,
+    IReadOnlyList<ChatMessage> Messages,
+    IReadOnlyList<ToolSpec> Tools);
+
+public sealed record ChatResult(string Content, IReadOnlyList<ToolCallRequest> ToolCalls, int? PromptTokens, int? CompletionTokens);
+
+public sealed record ProviderStatus(bool Reachable, string? Version, string? Error, IReadOnlyList<LocalModel> Models);
+
+public sealed record LocalModel(string Name, long SizeBytes, bool Remote);
+
+public class ProviderException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>A model backend. The MVP has one implementation, Ollama on this machine.</summary>
+public interface IModelProvider
+{
+    Task<ProviderStatus> GetStatusAsync(CancellationToken ct);
+
+    /// <summary>Runs one chat turn. <paramref name="onDelta"/> receives text as it streams.</summary>
+    Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct);
+}

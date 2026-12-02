@@ -2,6 +2,9 @@ using Autonomix.Platform.Agents;
 using Autonomix.Platform.Config;
 using Autonomix.Platform.Evidence;
 using Autonomix.Platform.Persistence;
+using Autonomix.Platform.Providers;
+using Autonomix.Platform.Tasks;
+using Autonomix.Platform.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -23,8 +26,15 @@ public static class PlatformServices
             o.UseSqlite($"Data Source={db};Default Timeout=30;Pooling=True");
         });
         s.TryAddSingleton<IEventPublisher, NullEventPublisher>();
+        s.AddHttpClient<IModelProvider, OllamaProvider>();
         s.AddSingleton<EvidenceService>();
         s.AddSingleton<AgentService>();
+        s.AddSingleton<TaskQueue>();
+        s.AddSingleton<TaskService>();
+        s.AddSingleton<AgentRuntime>();
+        s.TryAddSingleton<IToolExecutor, NoTools>();
+        s.AddSingleton<TaskEngine>();
+        s.AddHostedService(sp => sp.GetRequiredService<TaskEngine>());
         return s;
     }
 }
