@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { href, navigate, type Route } from "../router";
 import { del, get, post, put } from "../api";
 import { Err, useAction, useLoad } from "../ui";
+import { TeamDiagram } from "./TeamDiagram";
+import { setQuery } from "../router";
 
 /* Team designer. A team is a saved line-up: one Developer-role agent and 1 to 3 Reviewer-role agents in order.
    The pipeline shape is fixed by the platform: Develop → Verify (platform tests) → reviewers in order → you. The designer
@@ -50,6 +52,8 @@ export function TeamFlow({ team, agents }: { team: { developerAgentId: string; r
 export function Teams({ route }: { route: Route }) {
   const teams = useLoad(() => get("/teams"), []);
   const agents = useLoad(() => get("/agents"), []);
+  const toolList = useLoad(() => get("/tools"), []);
+  const settings = useLoad(() => get("/settings"), []);
   const [d, setD] = useState<Draft | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -58,6 +62,9 @@ export function Teams({ route }: { route: Route }) {
   const all: any[] = agents.data ?? [];
   const by = (id: string) => all.find((a) => a.id === id);
   const colour = useModelColour(all);
+  const diagram = (t: { name?: string; developerAgentId: string; reviewerAgentIds: string[] }) =>
+    <TeamDiagram team={t} agents={all} tools={toolList.data ?? []} profiles={settings.data?.runProfiles ?? []} />;
+  const view = route.query.get("view") === "diagram" ? "diagram" : "cards";
 
   // The address holds the editor: /teams/new (optionally ?from=<id> to duplicate) or /teams/<id>; ?return=developer goes back there.
   const sub = route.sub[0] ?? null;
@@ -206,6 +213,11 @@ export function Teams({ route }: { route: Route }) {
               {warnings.map((w) => <div key={w} className="check warn">▲ {w}</div>)}
             </div>
 
+            {d.developerAgentId && <details className="dg-preview" open>
+              <summary>How this team runs</summary>
+              {diagram(d)}
+            </details>}
+
             <div className="row gap">
               <button className="btn" disabled={act.busy || problems.length > 0} onClick={save}>{d.id ? "Save changes" : "Create team"}</button>
               <button className="btn ghost" onClick={() => { act.clear(); close(); }}>Cancel</button>
@@ -222,11 +234,21 @@ export function Teams({ route }: { route: Route }) {
   return (
     <>
       <div className="row"><h2 style={{ margin: 0 }}>Teams</h2><span className="grow" />
+        <div className="seg" role="group" aria-label="View">
+          <button className={view === "cards" ? "on" : ""} onClick={() => setQuery({ view: null })}>Cards</button>
+          <button className={view === "diagram" ? "on" : ""} onClick={() => setQuery({ view: "diagram" })}>Diagrams</button></div>
         <button className="btn" onClick={() => navigate(href("Teams", ["new"]))}>+ Design a team</button></div>
       <Err e={teams.error ?? agents.error ?? act.error} />
       <div className="banner gap">A team is a saved line-up. The pipeline is always: Developer, then platform verification, then each reviewer in order, then you. The two platform steps cannot be removed or skipped.</div>
       {missing && <div className="card dim">There is no team with id <code>{sub}</code>.</div>}
-      <div className="team-grid">
+      {view === "diagram" && (teams.data ?? []).map((t: any) => (
+        <div className="card dg-card" key={t.id}>
+          <div className="row"><b>{t.name}</b><span className="dim grow">{t.description}</span>
+            <button className="btn ghost" onClick={() => navigate(href("Teams", [t.id]))}>Edit</button></div>
+          {diagram(t)}
+        </div>
+      ))}
+      {view === "cards" && <div className="team-grid">
         {(teams.data ?? []).map((t: any) => {
           const w = warningsFor(t, by);
           return (
@@ -241,7 +263,7 @@ export function Teams({ route }: { route: Route }) {
             </div>
           );
         })}
-      </div>
+      </div>}
       {teams.data?.length === 0 && <div className="card dim">No teams yet. Without a team, a work item uses the default Developer and Reviewer, or the two agents you pick for it.</div>}
     </>
   );
