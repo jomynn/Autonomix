@@ -16,10 +16,26 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
 
     public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
     {
+        return await ChatAsync(request, onDelta, ct, depth: 0);
+    }
+
+    private async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct, int depth)
+    {
         var r = ModelRef.Parse(request.Model);
         if (r.Provider == null) return await ollama.ChatAsync(request, onDelta, ct);
+        var cfg0 = ProviderPolicy.Resolve(opts.Value, r.Provider);
+        try { return await CallAsync(request, r, onDelta, ct); }
+        catch (ProviderException) when (cfg0.Fallback.Length > 0 && depth < 2 && !ct.IsCancellationRequested)
+        {
+            await evidence.AppendAsync(EvidenceKind.Observed, "provider.failover", null, new { from = cfg0.Name, to = cfg0.Fallback }, ct);
+            return await ChatAsync(request with { Model = cfg0.Fallback }, onDelta, ct, depth + 1);
+        }
+    }
 
-        var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider);
+    private async Task<ChatResult> CallAsync(ChatRequest request, ModelRef r, Func<string, Task>? onDelta, CancellationToken ct)
+    {
+
+        var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider!);
         string? key = null;
         if (!string.IsNullOrEmpty(cfg.ApiKeyEnv))
         {

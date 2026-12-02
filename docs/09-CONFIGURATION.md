@@ -37,6 +37,8 @@ scripts/run.sh
 | `Urls` | `http://127.0.0.1:5199` | Listen address. A non-loopback address is refused at startup. |
 | `DataDir` | empty, `run.sh` uses `./data` | Database, Owner token, workspaces, worktrees, run snapshots. Never mounted into a container. |
 | `Ollama.BaseUrl` | `http://127.0.0.1:11434` | Must be loopback, or startup fails. |
+| `AllowCloud` | `false` | Master switch. Cloud providers are refused while it is off. |
+| `Providers` | none | List of extra OpenAI-compatible providers (see below). |
 | `Ollama.DefaultModel` | `qwen2.5:7b` | Must support native tool calls. Names ending `:cloud` and remote-served models are refused. |
 | `Ollama.NumCtx` | `8192` | Context window requested from Ollama. |
 | `Ollama.KeepAlive` | `10m` | How long Ollama keeps the model loaded. |
@@ -47,6 +49,20 @@ scripts/run.sh
 | `Engine.MaxHistoryChars` | `24000` | Cap on conversation history sent to the model. |
 
 Per-agent limits (`maxIterations`, `maxToolCalls`, `maxDurationSeconds`, `toolTimeoutSeconds`) are set on the agent, see [08-API-REFERENCE.md](08-API-REFERENCE.md).
+
+## Providers
+
+```json
+"Autonomix": {
+  "AllowCloud": false,
+  "Providers": [
+    { "Name": "lmstudio", "BaseUrl": "http://127.0.0.1:1234/v1" },
+    { "Name": "openai", "BaseUrl": "https://api.openai.com/v1", "Cloud": true, "ApiKeyEnv": "OPENAI_API_KEY", "Fallback": "@lmstudio/qwen2.5-7b-instruct" }
+  ]
+}
+```
+
+An agent selects one with its model, for example `@lmstudio/qwen2.5-7b-instruct`. A plain name such as `qwen2.5:7b` still means Ollama. `Fallback` is tried when the provider is unreachable or returns an error. Keys come from the named environment variable. Rules: [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md).
 
 ## Run profiles
 

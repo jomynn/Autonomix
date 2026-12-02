@@ -76,4 +76,6 @@ public sealed class ProviderConfig
     /// <summary>True for hosted services. Cloud providers also need <see cref="AutonomixOptions.AllowCloud"/>.</summary>
     public bool Cloud { get; set; }
     public bool Enabled { get; set; } = true;
+    /// <summary>Optional "@provider/model" to use when this provider is unreachable, rate-limited or erroring. It passes the same policy.</summary>
+    public string Fallback { get; set; } = "";
 }

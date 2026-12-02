@@ -3,6 +3,7 @@ import { Err, useLoad } from "../ui";
 
 export function Settings() {
   const { data, error } = useLoad(() => get("/settings"), []);
+  const { data: detected } = useLoad(() => get("/providers/detect"), []);
   return (
     <>
       <h2>Settings</h2>
@@ -10,7 +11,16 @@ export function Settings() {
       <div className="banner">Read-only here. These are the Owner's configuration (appsettings or environment variables). No agent can change them.</div>
       {data && (<>
         <div className="card"><b>Data folder</b><div className="mono">{data.dataDir}</div></div>
-        <div className="card"><b>Model provider</b><div className="mono">{data.ollama.baseUrl} · default {data.ollama.defaultModel} · context {data.ollama.numCtx}</div><div className="dim">Loopback only. Cloud-hosted models are refused.</div></div>
+        <div className="card"><b>Model provider</b><div className="mono">{data.ollama.baseUrl} · default {data.ollama.defaultModel} · context {data.ollama.numCtx}</div><div className="dim">Default provider. Ollama must be on this machine; Ollama cloud models are refused.</div></div>
+        <h3>Providers</h3>
+        <div className="banner">Cloud providers are {data.allowCloud ? "ALLOWED (AllowCloud is on): prompts for @cloud models leave this machine" : "off (AllowCloud is off)"}. Use a provider in an agent's model as @name/model.</div>
+        {data.providers.length === 0 && <div className="dim">No extra providers configured.</div>}
+        {data.providers.map((p: any) => (
+          <div className="card" key={p.name}><b>{p.name}</b> <span className="dim">{p.cloud ? "cloud" : "local"} · {p.enabled ? "enabled" : "disabled"}{p.fallback ? " · fallback " + p.fallback : ""}</span>
+            <div className="mono">{p.baseUrl}</div>
+            <div className="dim">{p.keyFrom ? `key from ${p.keyFrom}: ${p.keySet ? "set" : "NOT SET"}` : "no key"}</div></div>
+        ))}
+        <div className="card"><b>Detected on this computer</b>{detected?.length ? detected.map((d: any) => <div key={d.name} className="mono">{d.name} · {d.baseUrl} · {d.models.length} models</div>) : <div className="dim">LM Studio, llama.cpp and vLLM not found on their default ports.</div>}</div>
         <div className="card"><b>Repositories may only be registered under</b>{data.allowedRepositoryRoots.map((r: string) => <div key={r} className="mono">{r}</div>)}<div className="dim">Disposable areas only (decision Q10).</div></div>
         <h3>Run profiles</h3>
         {data.runProfiles.map((p: any) => (

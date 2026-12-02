@@ -98,7 +98,14 @@ The UI was type-checked, built and served, and its responses were checked with H
 so layout and interaction defects are possible.
 
 ### Models
-Only Ollama on a loopback address. Names ending `:cloud` and models the server marks as remote are refused, even if installed (`glm-5.2:cloud` is installed on this machine and is listed but blocked). *Tested.*
+The default provider is Ollama on a loopback address. Names ending `:cloud` and models the server marks as remote are refused, even if installed (`glm-5.2:cloud` is installed on this machine and is listed but blocked). *Tested.*
+
+**Additional providers (Owner decision, 2026-12-02: local plus opt-in cloud).** The Owner may configure OpenAI-compatible providers under `Autonomix:Providers` and address them as `@name/model`. Rules, enforced when an agent is saved and again on every call:
+- A provider marked local must resolve to a loopback or private-network address (10/8, 172.16/12, 192.168/16). A public host marked local is refused, so a cloud service cannot be mislabelled.
+- A cloud provider needs `AllowCloud: true` (off by default), must use https, and must be enabled. **When it is on, prompts, file excerpts and tool results for agents using that provider leave this machine.**
+- API keys are read from an environment variable named in configuration. They are not stored in configuration, settings output or the evidence log.
+- Each cloud call writes a `provider.cloud_call` evidence record (provider, model, message and tool counts; no content). Failover to a fallback provider writes `provider.failover` and the fallback passes the same policy.
+- Agents cannot change any of this. *Tested:* cloud off, http cloud, disabled and unknown providers, public address marked local, failover and disabled fallback.
 
 ## 3. LADCP findings, and where they stand
 | LADCP finding | In Autonomix |
@@ -117,4 +124,4 @@ LADCP itself was **not** modified, fixed or run, and its backup is intact. These
 - Concurrency is 1 task at a time.
 - Cancellation and restart recovery are tested with a scripted model and real containers; they were not tested through the browser UI.
 - Model quality: on a one-line bug the local 7B model fixed the work item in one of two live attempts. The first attempt failed because the prompt did not name the run profile (fixed). This is an anecdote, not a measurement.
-- No cloud providers (by decision), no network-enabled run profiles, no commits by agents, no push.
+- Cloud providers are opt-in and off by default, no network-enabled run profiles, no commits by agents, no push.

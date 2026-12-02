@@ -89,6 +89,26 @@ public static class Endpoints
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return Results.Ok(new { ok = false, native = false, ms = sw.ElapsedMilliseconds, preview = (string?)null, note = "timed out after 120 s" }); }
         });
 
+        // Finds local OpenAI-compatible servers on their usual loopback ports. Detection only; nothing is added automatically.
+        api.MapGet("/providers/detect", async (IHttpClientFactory f, CancellationToken ct) =>
+        {
+            var probes = new[] { ("LM Studio", "http://127.0.0.1:1234/v1"), ("llama.cpp", "http://127.0.0.1:8080/v1"), ("vLLM", "http://127.0.0.1:8000/v1") };
+            var found = new List<object>();
+            foreach (var (name, url) in probes)
+            {
+                try
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    cts.CancelAfter(TimeSpan.FromSeconds(2));
+                    var json = System.Text.Json.Nodes.JsonNode.Parse(await f.CreateClient("provider").GetStringAsync(url + "/models", cts.Token));
+                    var models = json?["data"]?.AsArray().Select(m => m?["id"]?.GetValue<string>()).Where(x => x != null).ToList() ?? [];
+                    found.Add(new { name, baseUrl = url, models });
+                }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+            }
+            return found;
+        });
+
         api.MapGet("/settings", (IOptions<AutonomixOptions> o) =>
         {
             var v = o.Value;
@@ -96,7 +116,8 @@ public static class Endpoints
             {
                 editable = false,
                 note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
-                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine,
+                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud,
+                providers = v.Providers.Select(x => new { x.Name, x.BaseUrl, x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = x.ApiKeyEnv.Length == 0 || Environment.GetEnvironmentVariable(x.ApiKeyEnv) is { Length: > 0 } }),
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
         });

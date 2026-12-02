@@ -10,7 +10,7 @@ A local-first agent platform. You describe a task, an agent works on it with a s
 - **Bounded developer workflow.** A Developer agent edits a git worktree on its own branch. The platform runs the tests in a container, a read-only Reviewer agent inspects the diff, and the result waits for the Owner to accept. Agents never commit, push or merge.
 - **Action-bound approvals.** An approval is a SHA-256 over task, workspace, tool and arguments. Single use, expiring, and decidable only through the Owner API.
 - **Evidence log.** Hash-chained, append-only records marked Claimed / Observed / Executed / Verified, with credential-shaped values redacted.
-- **Local only.** Loopback API, Owner-token auth, Ollama on loopback, cloud models refused.
+- **Local only.** Loopback API, Owner-token auth, Ollama on loopback by default; other OpenAI-compatible providers via config; cloud providers are off unless the Owner enables them.
 
 ## Requirements
 

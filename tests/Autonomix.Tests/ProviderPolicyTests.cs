@@ -80,3 +80,40 @@ public class ProviderPolicyTests
         Assert.Equal("Bearer sekret", stub.Auth);
     }
 }
+
+public class ProviderRouterTests
+{
+    private sealed class Factory(Func<HttpRequestMessage, HttpResponseMessage> f) : IHttpClientFactory
+    {
+        private sealed class H(Func<HttpRequestMessage, HttpResponseMessage> f) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => Task.FromResult(f(r));
+        }
+        public HttpClient CreateClient(string name) => new(new H(f));
+    }
+
+    private static HttpResponseMessage Sse(string text) => new(HttpStatusCode.OK)
+    { Content = new StringContent($"data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}}}}]}}\n\ndata: [DONE]\n\n", Encoding.UTF8, "text/event-stream") };
+
+    [Fact]
+    public async Task Falls_back_when_primary_fails_and_refuses_a_disabled_fallback()
+    {
+        var o = new AutonomixOptions
+        {
+            Providers =
+            {
+                new ProviderConfig { Name = "a", BaseUrl = "http://127.0.0.1:1/v1", Fallback = "@b/m2" },
+                new ProviderConfig { Name = "b", BaseUrl = "http://127.0.0.1:2/v1" },
+            },
+        };
+        using var host = new Autonomix.Tests.Support.TestHost();
+        var ev = host.Get<Autonomix.Platform.Evidence.EvidenceService>();
+        var router = new ProviderRouter(null!, new Factory(r => r.RequestUri!.Port == 1 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("down") } : Sse("ok")),
+            Microsoft.Extensions.Options.Options.Create(o), ev);
+        var res = await router.ChatAsync(new ChatRequest("@a/m1", [new("user", "x")], []), null, default);
+        Assert.Equal("ok", res.Content);
+
+        o.Providers[1].Enabled = false;
+        await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(new ChatRequest("@a/m1", [new("user", "x")], []), null, default));
+    }
+}
