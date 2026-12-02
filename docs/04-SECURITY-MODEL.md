@@ -143,3 +143,21 @@ LADCP itself was **not** modified, fixed or run, and its backup is intact. These
 Also tested and holding: cloud off means no request and no evidence; turning `AllowCloud` off applies on the very next call; a missing key stops the call before it is sent; provider names are case-insensitive but never bypass the gate; agents cannot be saved or switched to a cloud or unknown model while cloud is off; spoofed "local" addresses (metadata address, `0.0.0.0`, IPv4-in-IPv6, user-info trick, look-alike names, non-http schemes) are refused; failover to a cloud provider is refused while cloud is off and sends nothing; circular fallbacks stop after a few hops; cloud-call evidence never contains the prompt or the key; the settings, status, monitor, agents and evidence endpoints never show a key value; no HTTP route can change provider configuration.
 
 **Known and accepted:** a fallback that points at a cloud provider sends the prompt to the cloud when the local provider fails, if `AllowCloud` is on. It is logged (`provider.failover`, then `provider.cloud_call`) but not blocked. Only configure such a fallback if you want that. A host name that resolves to a private address at check time could be re-pointed by whoever controls its DNS before the connection is made (DNS rebinding); the risk is limited to names the Owner put in configuration.
+
+## MCP servers (added 2026-12-02, off by default)
+
+Tools from MCP servers are a new way for outside code and outside text to reach agents. The design keeps them inside the existing path: every MCP call goes through the same schema check, policy engine, approval and evidence as a built-in tool. Details and the Owner workflow: [12-MCP.md](12-MCP.md).
+
+- **Off unless the Owner turns it on** (`Mcp.Enabled`). Off means no MCP tool is listed, granted or run, and the MCP API refuses everything.
+- **Nothing is visible until the Owner approves.** A registered server is Pending. Approval pins the exact tool list (a SHA-256 over names, descriptions and schemas) and the image id the Owner reviewed. Approval is refused if the server changed between the review and the approval.
+- **Drift turns a server off.** Each container start re-reads the tool list and image. Any difference marks the server Drifted, hides its tools and fails the call, until the Owner approves again. Agents only ever see the pinned descriptions, never the server's live text.
+- **Approval on every call by default.** Only a tool the Owner marks Read can be set to run without approval.
+- **Role ceiling.** Reviewers can never hold or call MCP tools. Built-in tool names cannot be taken by an MCP tool.
+- **Container.** stdio servers only, run with no network, read-only root, all capabilities dropped, no new privileges, user nobody, memory/CPU/process limits, and nothing of the host mounted. The image is never pulled.
+- **Output.** Redacted, cut to the server's limit and wrapped as `<tool-output … trust="untrusted">`. Images and binary content are dropped. Server stderr is discarded.
+- **Server requests are refused.** A server cannot ask the platform to call a model (sampling), list roots or ask the Owner anything.
+- **No credentials.** Environment values that look like credentials are refused, so the database never stores one.
+
+*Tested* (`McpTests.cs`, with a scripted server, no Docker): off by default, pending servers expose nothing and cannot be granted, approval pins the reviewed list, approval by default, auto-allow only for Read, reviewer refused on save and on call, description drift and image drift turn the server off, disabled server denied, timeout restarts the server, container arguments, unsafe server definitions refused, manifest hash, and the stdio JSON-RPC client (handshake, paging, refusing a server's sampling request, oversized message).
+
+**Not tested yet:** a real MCP server in a real container. **Known limits:** argument checks cover the top level of a server's schema only (the server checks the rest); prompt injection in tool output is marked but cannot be prevented; remote (HTTP) servers and servers that need credentials are out of scope until a further Owner decision.

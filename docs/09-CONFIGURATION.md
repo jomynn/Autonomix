@@ -48,6 +48,9 @@ scripts/run.sh
 | `Engine.ApprovalTimeoutSeconds` | `600` | How long an approval waits before it expires. |
 | `Engine.MaxToolOutputChars` | `12000` | Cap on a tool result returned to the model. |
 | `Engine.MaxHistoryChars` | `24000` | Cap on conversation history sent to the model. |
+| `Mcp.Enabled` | `false` | Master switch for tools from MCP servers. Off: no MCP tool is listed, granted or run, and `/api/mcp/*` refuses every request. See [12-MCP.md](12-MCP.md). |
+| `Mcp.MaxServers` | `20` | Most MCP servers that can be registered. |
+| `Mcp.IdleStopSeconds` | `600` | An MCP server container with no call for this long is stopped. The next call starts it again. |
 
 Per-agent limits (`maxIterations`, `maxToolCalls`, `maxDurationSeconds`, `toolTimeoutSeconds`) are set on the agent, see [08-API-REFERENCE.md](08-API-REFERENCE.md).
 

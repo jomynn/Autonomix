@@ -3,6 +3,7 @@ using Autonomix.Platform.Agents;
 using Autonomix.Platform.Approvals;
 using Autonomix.Platform.Config;
 using Autonomix.Platform.Evidence;
+using Autonomix.Platform.Mcp;
 using Autonomix.Platform.Persistence;
 using Autonomix.Platform.Providers;
 using Autonomix.Platform.Tasks;
@@ -32,6 +33,13 @@ public sealed record TeamDto(string Name, string? Description, string DeveloperA
     public TeamInput ToInput() => new(Name, Description ?? "", DeveloperAgentId, ReviewerAgentIds ?? []);
 }
 public sealed record OwnerDecisionDto(bool Accept, string? Note);
+public sealed record McpServerDto(string Name, string? Description, string Image, string[]? Command, Dictionary<string, string>? Env,
+    McpTransport Transport = McpTransport.Stdio, int MemoryMb = 256, double Cpus = 0.5, int CallTimeoutSeconds = 30, int MaxResultChars = 12_000)
+{
+    public McpServerInput ToInput() => new(Name, Description, Image, Command, Env, Transport, MemoryMb, Cpus, CallTimeoutSeconds, MaxResultChars);
+}
+public sealed record McpApproveDto(string ManifestSha);
+public sealed record McpToolDto(McpRisk Risk, bool AutoAllow);
 
 /// <summary>
 /// REST surface for the Owner. Approvals and Owner decisions exist only here: no agent tool can reach them.
@@ -49,7 +57,7 @@ public static class Endpoints
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             var (status, msg) = e switch
             {
-                AgentValidationException or TaskValidationException or WorkItemException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                AgentValidationException or TaskValidationException or WorkItemException or McpException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -149,12 +157,36 @@ public static class Endpoints
         api.MapPost("/agents", async (AgentDto d, AgentService s, CancellationToken ct) => AgentView(await s.CreateAsync(d.ToInput(), ct)));
         api.MapPut("/agents/{id}", async (string id, AgentDto d, AgentService s, CancellationToken ct) =>
             await s.UpdateAsync(id, d.ToInput(), ct) is { } a ? Results.Ok(AgentView(a)) : Results.NotFound());
-        api.MapGet("/tools", () => ToolNames.Kinds.Select(k => new
+        api.MapGet("/tools", (McpService mcp) => ToolNames.Kinds.Select(k => new
         {
             name = k.Key, kind = k.Value.ToString(),
             // Which roles may hold the tool. Shown so the UI can guide drag-and-drop; the server still enforces it on save and on every call.
             roles = Enum.GetValues<AgentRole>().Where(r => ToolNames.RoleMayUse(r, k.Key)).Select(r => r.ToString()),
-        }));
+        }).Concat(mcp.Catalog.Values.Where(e => e.Server.Status == McpServerStatus.Approved).OrderBy(e => e.Pin.ToolName).Select(e => new
+        {
+            name = e.Pin.ToolName, kind = ToolKind.External.ToString(),
+            roles = Enum.GetValues<AgentRole>().Where(r => ToolNames.RoleMayUse(r, e.Pin.ToolName, ToolKind.External)).Select(r => r.ToString()),
+        })));
+
+        // MCP servers: registered, probed and approved by the Owner only. Every route refuses while Autonomix:Mcp:Enabled is false.
+        api.MapGet("/mcp/servers", async (McpService m, CancellationToken ct) => (await m.ListAsync(ct)).Select(McpView));
+        api.MapPost("/mcp/servers", async (McpServerDto d, McpService m, CancellationToken ct) => McpView(new McpServerView(await m.CreateAsync(d.ToInput(), ct), [])));
+        api.MapPost("/mcp/servers/{id}/probe", async (string id, McpService m, CancellationToken ct) =>
+        {
+            var p = await m.ProbeAsync(id, ct);
+            return new
+            {
+                p.ImageId, manifestSha = p.Manifest.Sha,
+                tools = p.Manifest.Tools.Select(t => new { t.RemoteName, t.ToolName, t.Description, schema = t.Schema }),
+            };
+        });
+        api.MapPost("/mcp/servers/{id}/approve", async (string id, McpApproveDto d, McpService m, CancellationToken ct) => McpView(await m.ApproveAsync(id, d.ManifestSha, ct)));
+        api.MapPost("/mcp/servers/{id}/disable", async (string id, McpService m, CancellationToken ct) =>
+            await m.DisableAsync(id, ct) is { } s ? Results.Ok(McpView(new McpServerView(s, []))) : Results.NotFound());
+        api.MapDelete("/mcp/servers/{id}", async (string id, McpService m, CancellationToken ct) =>
+            await m.DeleteAsync(id, ct) ? Results.Ok(new { deleted = true }) : Results.NotFound());
+        api.MapPut("/mcp/tools/{id}", async (string id, McpToolDto d, McpService m, CancellationToken ct) =>
+            await m.UpdateToolAsync(id, d.Risk, d.AutoAllow, ct) is { } p ? Results.Ok(p) : Results.NotFound());
 
         // workspaces (sandboxes are Owner-created; worktrees come with work items)
         api.MapGet("/workspaces", async (Autonomix.Platform.Workspaces.WorkspaceService s, CancellationToken ct) => await s.ListAsync(ct));
@@ -223,6 +255,16 @@ public static class Endpoints
     }
 
     private static object TeamView(Team t) => new { t.Id, t.Name, t.Description, t.DeveloperAgentId, reviewerAgentIds = t.GetReviewerIds(), t.CreatedAt };
+
+    private static object McpView(McpServerView v) => new
+    {
+        v.Server.Id, v.Server.Name, v.Server.Description, transport = v.Server.Transport.ToString(), v.Server.Image,
+        command = v.Server.GetCommand(),
+        envNames = v.Server.GetEnv().Keys.Order(),            // values are not sent back
+        v.Server.MemoryMb, v.Server.Cpus, v.Server.CallTimeoutSeconds, v.Server.MaxResultChars,
+        status = v.Server.Status.ToString(), v.Server.StatusReason, v.Server.ImageId, v.Server.ManifestSha, v.Server.ApprovedAt, v.Server.CreatedAt,
+        tools = v.Tools.Select(p => new { p.Id, p.ToolName, p.RemoteName, p.Description, risk = p.Risk.ToString(), p.AutoAllow }),
+    };
 
     private static object AgentView(AgentProfile a) => new
     {

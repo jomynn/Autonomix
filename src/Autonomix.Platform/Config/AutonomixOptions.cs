@@ -28,6 +28,18 @@ public sealed class AutonomixOptions
     public List<RunProfile> RunProfiles { get; set; } = new();
 
     public EngineOptions Engine { get; set; } = new();
+
+    /// <summary>Tools from MCP servers. Off unless the Owner turns it on in configuration.</summary>
+    public McpOptions Mcp { get; set; } = new();
+}
+
+public sealed class McpOptions
+{
+    /// <summary>Master switch. Off: no MCP tool is listed, granted or run, and the MCP endpoints refuse every request.</summary>
+    public bool Enabled { get; set; }
+    public int MaxServers { get; set; } = 20;
+    /// <summary>A server container with no call for this long is stopped; the next call starts it again.</summary>
+    public int IdleStopSeconds { get; set; } = 600;
 }
 
 public sealed class OllamaOptions
