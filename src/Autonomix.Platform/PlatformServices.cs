@@ -33,7 +33,9 @@ public static class PlatformServices
         });
         s.TryAddSingleton<IEventPublisher, NullEventPublisher>();
         s.AddHttpClient<OllamaProvider>();
-        s.AddHttpClient("provider");
+        // Redirects are never followed: .NET strips Authorization on a cross-host redirect but would forward a custom key header
+        // such as x-api-key. A 3xx from a provider is treated as an error.
+        s.AddHttpClient("provider").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         s.AddSingleton<IModelProvider, ProviderRouter>();
         s.AddSingleton<EvidenceService>();
         s.AddSingleton<AgentService>();

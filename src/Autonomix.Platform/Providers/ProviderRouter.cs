@@ -56,6 +56,11 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
             "gemini" => new GeminiProvider(client, baseUrl, key),
             _ => new OpenAiCompatibleProvider(client, baseUrl, key),
         };
-        return await inner.ChatAsync(request with { Model = r.Model }, onDelta, ct);
+        try { return await inner.ChatAsync(request with { Model = r.Model }, onDelta, ct); }
+        catch (ProviderException e) when (key != null && (e.Message.Contains(key, StringComparison.Ordinal) || e.InnerException?.Message.Contains(key, StringComparison.Ordinal) == true))
+        {
+            // A vendor can echo the key in an error body. The exception text ends up in task errors and logs, so remove it here.
+            throw new ProviderException(e.Message.Replace(key, "[REDACTED]", StringComparison.Ordinal));
+        }
     }
 }
