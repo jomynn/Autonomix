@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { connectEvents, get, getToken, setToken } from "./api";
 import { Err } from "./ui";
+import { TopBar } from "./TopBar";
 import { Dashboard } from "./pages/Dashboard";
 import { Agents } from "./pages/Agents";
 import { Monitor } from "./pages/Monitor";
@@ -75,6 +76,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const [page, setPage] = useState<Page>("Dashboard");
   const [live, setLive] = useState<Live>({ tick: 0, deltas: {} });
   const [pending, setPending] = useState(0);
+  const [intent, setIntent] = useState<{ openId?: string; compose?: boolean; n: number }>({ n: 0 });
 
   useEffect(() => {
     const stop = connectEvents((name, payload) =>
@@ -115,13 +117,17 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         </div>
       </nav>
       <main>
+        <TopBar pending={pending}
+          onBell={() => setPage("Approvals")}
+          onNew={() => { setPage("Developer"); setIntent((i) => ({ compose: true, n: i.n + 1 })); }}
+          onOpen={(h) => { setPage(h.page as Page); if (h.kind === "Work item") setIntent((i) => ({ openId: h.id, n: i.n + 1 })); }} />
         {page === "Dashboard" && <Dashboard live={live} go={(p) => setPage(p as Page)} />}
         {page === "Monitor" && <Monitor live={live} />}
         {page === "Agents" && <Agents />}
         {page === "Teams" && <Teams />}
         {page === "Schedules" && <Schedules />}
         {page === "Chat" && <Chat live={live} />}
-        {page === "Developer" && <Developer live={live} />}
+        {page === "Developer" && <Developer live={live} intent={intent} />}
         {page === "Approvals" && <Approvals live={live} />}
         {page === "Evidence" && <Evidence live={live} />}
         {page === "Settings" && <Settings />}
