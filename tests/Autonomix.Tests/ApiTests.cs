@@ -61,6 +61,25 @@ public class ApiTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public async Task Page_addresses_serve_the_app_and_unknown_api_paths_are_404_json()
+    {
+        using var c = _f.Client();
+        var api = await c.GetAsync("/api/no-such-thing");
+        Assert.Equal(HttpStatusCode.NotFound, api.StatusCode);
+        Assert.Contains("no such API endpoint", await api.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Client(auth: false).GetAsync("/api/no-such-thing")).StatusCode);   // still behind the token
+        var web = Path.Combine(_f.App.Environment.ContentRootPath, "wwwroot");
+        if (!Directory.Exists(web)) return;                                   // UI not built in this checkout
+        using var anon = _f.Client(auth: false);
+        foreach (var path in new[] { "/developer/abc123", "/agents/new", "/dashboard?period=24h", "/evidence?task=x" })
+        {
+            var res = await anon.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Contains("<div id=\"root\"", await res.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
     public async Task Token_file_is_private_and_the_API_needs_it()
     {
         var mode = File.GetUnixFileMode(Path.Combine(_f.DataDir, ApiApp.TokenFileName));
@@ -252,4 +271,5 @@ public class ListenAddressTests
     [Fact]
     public void Container_listen_still_refuses_a_specific_public_address() =>
         Assert.Throws<InvalidOperationException>(() => ApiApp.RequireLoopbackUrls("http://192.168.1.5:5199", allowAllInterfaces: true));
+
 }

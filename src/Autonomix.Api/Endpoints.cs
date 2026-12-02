@@ -253,13 +253,22 @@ public static class Endpoints
         api.MapPost("/work-items/{id}/owner-decision", async (string id, OwnerDecisionDto d, WorkItemService w, CancellationToken ct) =>
             await w.RecordOwnerDecisionAsync(id, d.Accept, d.Note ?? "", "owner", ct));
 
-        // the built web UI, if present (it never contains the token)
+        // An unknown API path is an error, not the web page (the UI fallback below used to answer it with HTML). Routing still
+        // answers a wrong method on a real endpoint with 405; only an empty 404 under /api is given a JSON body.
+        app.Use(async (ctx, next) =>
+        {
+            await next();
+            if (ctx.Response.StatusCode == 404 && !ctx.Response.HasStarted && ctx.Request.Path.StartsWithSegments("/api"))
+                await ctx.Response.WriteAsJsonAsync(new { error = "no such API endpoint: " + ctx.Request.Path });
+        });
+
+        // the built web UI, if present (it never contains the token). Every other path serves the app, which routes it.
         var web = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
         if (Directory.Exists(web))
         {
             app.UseDefaultFiles();
             app.UseStaticFiles();
-            app.MapFallbackToFile("index.html");
+            app.MapFallbackToFile("{*path:nonfile:regex(^(?!(api|hub)(/|$)))}", "index.html");
         }
     }
 

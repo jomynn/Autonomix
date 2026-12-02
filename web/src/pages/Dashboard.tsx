@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { get, post } from "../api";
 import { Err, Pill, useAction, useLoad, useStateChanges, when } from "../ui";
 import type { Live } from "../App";
+import { setQuery, type Route } from "../router";
 
 /* Colour roles (validated with the dataviz script against the panel surface): stage identity uses three categorical slots,
    success/failure uses the blue slot and the fixed critical status colour. Text never wears a series colour. */
@@ -242,7 +243,7 @@ function DecideDialog({ r, onClose, onDone, go }: { r: any; onClose: () => void;
         <b>{r.title}</b>
         <div className="dim">{r.team ? `Team ${r.team}` : "Solo run"} · status {r.status}</div>
         {!canAccept && <div className="callout bad gap">This item did not pass its checks, so it can only be rejected.</div>}
-        <p className="dim">Accepting records your decision; nothing is merged or pushed. You merge the branch yourself. <button className="linkbtn" onClick={() => go("Developer")}>Read the diff on the Developer page</button> before you decide.</p>
+        <p className="dim">Accepting records your decision; nothing is merged or pushed. You merge the branch yourself. <button className="linkbtn" onClick={() => go(`/developer/${r.id}`)}>Read the diff on the Developer page</button> before you decide.</p>
         <textarea placeholder="Note (optional): why you accept or reject" value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
         <Err e={act.error} />
         <div className="row gap"><button className="btn ghost" onClick={onClose}>Cancel</button><span className="grow" />
@@ -253,10 +254,9 @@ function DecideDialog({ r, onClose, onDone, go }: { r: any; onClose: () => void;
   );
 }
 
-function Pipeline({ rows, go, onChanged }: { rows: any[]; go: (p: string) => void; onChanged: () => void }) {
+function Pipeline({ rows, go, onChanged, sel, setSel }: { rows: any[]; go: (p: string) => void; onChanged: () => void; sel: string | null; setSel: (id: string | null) => void }) {
   const [filter, setFilter] = useState("all");
   const [team, setTeam] = useState<string>("");
-  const [sel, setSel] = useState<string | null>(null);
   const [drag, setDrag] = useState<any>(null);
   const [over, setOver] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
@@ -359,7 +359,7 @@ function Pipeline({ rows, go, onChanged }: { rows: any[]; go: (p: string) => voi
               ? <button key={c.key} className="btn ghost movebtn" style={{ ["--col" as any]: c.colour }} disabled={!!busy[picked.id]} onClick={() => void run(picked, m)}>{c.title} · {m.label}</button>
               : null; })}
             {!COLS.some((c) => isMove(moveFor(picked, c.key))) && <span className="dim">no moves right now</span>}
-            <span className="grow" /><button className="btn ghost" onClick={() => go("Developer")}>Open in Developer</button><button className="btn ghost" onClick={() => go("Evidence")}>Open Evidence</button>
+            <span className="grow" /><button className="btn ghost" onClick={() => go(`/developer/${picked.id}`)}>Open in Developer</button><button className="btn ghost" onClick={() => go("Evidence")}>Open Evidence</button>
           </div>
         </div>
       )}
@@ -382,8 +382,13 @@ function Policy({ policy }: { policy: any }) {
   );
 }
 
-export function Dashboard({ live, go }: { live: Live; go: (p: string) => void }) {
-  const [hours, setHours] = useState(168);
+const PERIODS: Record<string, number> = { "24h": 24, "7d": 168, "30d": 720 };
+
+export function Dashboard({ live, go, route }: { live: Live; go: (p: string) => void; route: Route }) {
+  // The address holds the view: /dashboard?period=24h|7d|30d&item=<workItemId>.
+  const hours = PERIODS[route.query.get("period") ?? ""] ?? 168;
+  const setHours = (h: number) => setQuery({ period: h === 168 ? null : Object.keys(PERIODS).find((k) => PERIODS[k] === h) });
+  const item = route.query.get("item");
   const [pulse, setPulse] = useState(0);
   useEffect(() => { const id = setInterval(() => setPulse((p) => p + 1), 15000); return () => clearInterval(id); }, []);
   // /insights is heavy (it checks Docker and scans evidence). Refresh it on the 15 s pulse and on events that change state,
@@ -421,7 +426,7 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
           </div>
 
           <h3>Pipeline</h3>
-          <Pipeline rows={d.timelines} go={go} onChanged={() => void ins.reload()} />
+          <Pipeline rows={d.timelines} go={go} onChanged={() => void ins.reload()} sel={item} setSel={(id) => setQuery({ item: id })} />
 
           <DailyChart daily={d.daily} />
 

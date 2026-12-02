@@ -2,23 +2,30 @@ import { useEffect, useRef, useState } from "react";
 import { get, post } from "../api";
 import { Err, Pill, useAction, useLoad, when } from "../ui";
 import type { Live } from "../App";
+import { href, navigate, type Route } from "../router";
+import { TeamFlow } from "./Teams";
 
-export function Developer({ live, intent }: { live: Live; intent?: { openId?: string; compose?: boolean; n: number } }) {
+export function Developer({ live, route }: { live: Live; route: Route }) {
   const titleBox = useRef<HTMLInputElement>(null);
   const projects = useLoad(() => get("/projects"), []);
   const items = useLoad(() => get("/work-items"), [live.tick]);
   const settings = useLoad(() => get("/settings"), []);
   const agents = useLoad(() => get("/agents"), []);
   const teams = useLoad(() => get("/teams"), []);
-  const [sel, setSel] = useState<string | null>(null);
+  // The address holds the selection: /developer/<workItemId>, or /developer/new for the new-item form.
+  const sub = route.sub[0] ?? null;
+  const sel = sub && sub !== "new" ? sub : null;
+  const setSel = (id: string | null) => navigate(href("Developer", [id]));
   const [p, setP] = useState({ name: "", repoPath: "", baseRef: "main", verifyProfile: "" });
   const [w, setW] = useState({ projectId: "", title: "", prompt: "", writeRoots: "src", developerAgentId: "", reviewerAgentId: "", teamId: "" });
   const act = useAction();
-  useEffect(() => {      // the header bar can open a work item or jump to the new-item form
-    if (!intent?.n) return;
-    if (intent.openId) setSel(intent.openId);
-    if (intent.compose) setTimeout(() => { titleBox.current?.scrollIntoView({ block: "center", behavior: "smooth" }); titleBox.current?.focus(); }, 50);
-  }, [intent?.n]);
+  const teamParam = route.query.get("team");
+  useEffect(() => {      // returning from the team designer: /developer/new?team=<id> selects that team
+    if (teamParam && (teams.data ?? []).some((t: any) => t.id === teamParam)) setW((x) => ({ ...x, teamId: teamParam, developerAgentId: "", reviewerAgentId: "" }));
+  }, [teamParam, teams.data]);
+  useEffect(() => {
+    if (sub === "new") setTimeout(() => { titleBox.current?.scrollIntoView({ block: "center", behavior: "smooth" }); titleBox.current?.focus(); }, 50);
+  }, [sub, route.path]);
 
   const devAgents = (agents.data ?? []).filter((a: any) => a.role === "Developer");
   const revAgents = (agents.data ?? []).filter((a: any) => a.role === "Reviewer");
@@ -50,7 +57,10 @@ export function Developer({ live, intent }: { live: Live; intent?: { openId?: st
             <div className="row gap">
               <label className="dim">Team <select value={w.teamId} onChange={(e) => setW({ ...w, teamId: e.target.value, developerAgentId: "", reviewerAgentId: "" })}>
                 <option value="">none: choose agents below</option>{(teams.data ?? []).map((t: any) => <option key={t.id} value={t.id}>{t.name} ({t.reviewerAgentIds.length} reviewer{t.reviewerAgentIds.length > 1 ? "s" : ""})</option>)}</select></label>
+              {w.teamId && <a className="small" href={href("Teams", [w.teamId], { return: "developer" })} onClick={(e) => { e.preventDefault(); navigate(href("Teams", [w.teamId], { return: "developer" })); }}>Edit this team</a>}
+              <a className="small" href={href("Teams", ["new"], { return: "developer" })} onClick={(e) => { e.preventDefault(); navigate(href("Teams", ["new"], { return: "developer" })); }}>+ Design a new team</a>
             </div>
+            {w.teamId && (teams.data ?? []).find((t: any) => t.id === w.teamId) && <TeamFlow team={(teams.data ?? []).find((t: any) => t.id === w.teamId)} agents={agents.data ?? []} />}
             {!w.teamId && <div className="row gap">
               <label className="dim">Developer <select value={w.developerAgentId} onChange={(e) => setW({ ...w, developerAgentId: e.target.value })}>
                 <option value="">default (agent named Developer)</option>{devAgents.map((a: any) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}</select></label>
