@@ -73,7 +73,7 @@ public static class Endpoints
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             var (status, msg) = e switch
             {
-                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -145,15 +145,16 @@ public static class Endpoints
 
         api.MapGet("/insights", async (InsightsService m, int? hours, CancellationToken ct) => await m.BuildAsync(hours ?? 168, ct));
 
-        api.MapGet("/settings", (IOptions<AutonomixOptions> o) =>
+        api.MapGet("/settings", (IProviderKeyStore keys, IOptions<AutonomixOptions> o) =>
         {
             var v = o.Value;
+            var stored = keys.List().Select(k => k.Provider).ToHashSet(StringComparer.OrdinalIgnoreCase);
             return new
             {
                 editable = false,
                 note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
                 v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud, v.Wiki,
-                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = x.ApiKeyEnv.Length == 0 || Environment.GetEnvironmentVariable(x.ApiKeyEnv) is { Length: > 0 } }),
+                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = x.ApiKeyEnv.Length == 0 || Environment.GetEnvironmentVariable(x.ApiKeyEnv) is { Length: > 0 } || stored.Contains(x.Name) }),
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
         });
@@ -362,7 +363,8 @@ public static class Endpoints
         app.Use(async (ctx, next) =>
         {
             await next();
-            if (ctx.Response.StatusCode == 404 && !ctx.Response.HasStarted && ctx.Request.Path.StartsWithSegments("/api"))
+            // Only when no endpoint matched: an endpoint's own NotFound (an unknown work item, say) keeps its meaning.
+            if (ctx.Response.StatusCode == 404 && !ctx.Response.HasStarted && ctx.GetEndpoint() == null && ctx.Request.Path.StartsWithSegments("/api"))
                 await ctx.Response.WriteAsJsonAsync(new { error = "no such API endpoint: " + ctx.Request.Path });
         });
 

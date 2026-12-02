@@ -45,7 +45,7 @@ public static class McpGatewayEndpoint
         catch (JsonException) { return Rpc(null, error: (-32700, "parse error")); }
 
         if (req is JsonArray) return Rpc(null, error: (-32600, "batches are not supported"));
-        if (req is not JsonObject o || (string?)o["jsonrpc"] != "2.0" || o["method"] is not JsonValue mv || !mv.TryGetValue<string>(out var method))
+        if (req is not JsonObject o || Str(o["jsonrpc"]) != "2.0" || Str(o["method"]) is not { } method)
             return Rpc(null, error: (-32600, "invalid request"));
         var id = o["id"]?.DeepClone();
         var p = o["params"] as JsonObject;
@@ -60,7 +60,7 @@ public static class McpGatewayEndpoint
             switch (method)
             {
                 case "initialize":
-                    var asked = (string?)p?["protocolVersion"];
+                    var asked = Str(p?["protocolVersion"]);
                     return Rpc(id, new JsonObject
                     {
                         ["protocolVersion"] = ProtocolVersions.Contains(asked) ? asked : ProtocolVersions[0],
@@ -75,9 +75,8 @@ public static class McpGatewayEndpoint
                     foreach (var t in await gw.VisibleToolsAsync(ctx.RequestAborted)) tools.Add(ToolJson(t));
                     return Rpc(id, new JsonObject { ["tools"] = tools });
                 case "tools/call":
-                    var name = (string?)p?["name"] ?? "";
-                    string? message = null;
-                    if (p?["arguments"] is JsonObject args && args["message"] is JsonValue m && m.TryGetValue<string>(out var s)) message = s;
+                    if (Str(p?["name"]) is not { } name) return Rpc(id, error: (-32602, "params.name must be a string"));
+                    var message = p?["arguments"] is JsonObject args ? Str(args["message"]) : null;
                     try
                     {
                         var text = await gw.CallAsync(name, message, new GatewayCaller(pat.Id, pat.Name), ctx.RequestAborted);
@@ -91,6 +90,9 @@ public static class McpGatewayEndpoint
         }
         catch (McpGatewayException e) { return Rpc(id, error: (-32603, e.Message)); }
     }
+
+    /// <summary>The node's value if it is a JSON string; null for anything else (a number, an object, missing). Never throws.</summary>
+    private static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     public static JsonObject ToolJson(PublishedAgent t) => new()
     {

@@ -169,12 +169,29 @@ public sealed partial class McpGatewayService
         RequireEnabled();
         await using (var db = await _factory.CreateDbContextAsync(ct))
         {
-            var p = await db.Set<PublishedAgent>().AsNoTracking().FirstOrDefaultAsync(x => x.ToolName == toolName && x.Enabled, ct)
-                ?? throw new FileNotFoundException($"no published tool named '{toolName}'");
-            var agent = await _agents.GetAsync(p.AgentId, ct) ?? throw new McpGatewayException("the agent behind this tool no longer exists");
+            var p = await db.Set<PublishedAgent>().AsNoTracking().FirstOrDefaultAsync(x => x.ToolName == toolName && x.Enabled, ct);
+            if (p == null)
+            {
+                await RecordRefusalAsync(toolName, message, caller, "no published tool with this name");
+                throw new FileNotFoundException($"no published tool named '{toolName}'");
+            }
+            var agent = await _agents.GetAsync(p.AgentId, ct);
+            if (agent == null)
+            {
+                await RecordRefusalAsync(toolName, message, caller, "the agent behind this tool no longer exists");
+                throw new McpGatewayException("the agent behind this tool no longer exists");
+            }
             return await RunAsync(p, agent, message ?? "", caller, ct);
         }
     }
+
+    /// <summary>A call refused before it reached an agent (unknown or disabled tool, deleted agent) is evidence too.</summary>
+    private Task RecordRefusalAsync(string toolName, string? message, GatewayCaller caller, string error) =>
+        _evidence.AppendAsync(EvidenceKind.Executed, "mcp_gateway.call", null, new
+        {
+            tool = toolName.Length <= 64 ? toolName : toolName[..64] + "…", via = caller.TokenId == null ? "owner" : "access token",
+            tokenId = caller.TokenId, tokenName = caller.TokenName, inputChars = message?.Length ?? 0, ok = false, error,
+        }, CancellationToken.None);
 
     private async Task<string> RunAsync(PublishedAgent p, AgentProfile agent, string message, GatewayCaller caller, CancellationToken ct)
     {
@@ -190,7 +207,10 @@ public sealed partial class McpGatewayService
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_opts.McpGateway.CallTimeoutSeconds, 1, 600)));
-            if (!await _slots.WaitAsync(TimeSpan.FromSeconds(10), cts.Token)) throw new McpGatewayException("the local model is busy; try again shortly");
+            bool got;
+            try { got = await _slots.WaitAsync(TimeSpan.FromSeconds(10), cts.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { got = false; }   // the call's own timeout ran out while waiting
+            if (!got) throw new McpGatewayException("the local model is busy; try again shortly");
             try
             {
                 var system = (agent.Instructions.Trim().Length > 0 ? agent.Instructions.Trim() + "\n\n" : "") + Preamble;

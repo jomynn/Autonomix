@@ -23,6 +23,9 @@ public sealed record StoredKeyInfo(string Provider, string? Hint, DateTime Updat
 /// provider's entry. The master key lives on the same disk: this keeps keys out of the database, backups of it, logs and casual
 /// reading of the file, but it does NOT protect them from someone who can read the whole data folder as this user.
 /// </summary>
+/// <summary>The key store's own files are unusable. A request error (400) with what to do, not an internal error.</summary>
+public sealed class ProviderKeyStoreException(string message) : Exception(message);
+
 public sealed class ProviderKeyStore : IProviderKeyStore
 {
     private sealed record Entry(string Nonce, string Cipher, string Tag, string? Hint, DateTime UpdatedAt);
@@ -112,15 +115,22 @@ public sealed class ProviderKeyStore : IProviderKeyStore
         if (File.Exists(_keyFile))
         {
             var k = File.ReadAllBytes(_keyFile);
-            if (k.Length != 32) throw new InvalidOperationException("secrets.key in the data folder is damaged; stored provider keys cannot be read");
-            return k;
+            if (k.Length == 32) return k;
+            // A key file left empty or short by an interrupted first write protects nothing yet: if no key is stored under it,
+            // replace it. If keys are stored, they cannot be decrypted any more and the Owner has to enter them again.
+            if (!create || Load().Keys.Count > 0)
+                throw new ProviderKeyStoreException("secrets.key in the data folder is damaged, so stored provider keys cannot be read. Move secrets.key and provider-keys.json out of the data folder, then enter the keys again in Access & keys.");
         }
-        if (!create) throw new InvalidOperationException("secrets.key is missing from the data folder; stored provider keys cannot be read");
+        else if (!create) throw new ProviderKeyStoreException("secrets.key is missing from the data folder, so stored provider keys cannot be read. Move provider-keys.json out of the data folder, then enter the keys again in Access & keys.");
         Directory.CreateDirectory(Path.GetDirectoryName(_keyFile)!);
         var key = RandomNumberGenerator.GetBytes(32);
-        using (var f = new FileStream(_keyFile, FileMode.CreateNew, FileAccess.Write)) { }
+        // Written to a private temporary file and moved into place, so secrets.key is either absent or complete.
+        var tmp = _keyFile + ".tmp";
+        File.WriteAllBytes(tmp, []);
+        Private(tmp);
+        File.WriteAllBytes(tmp, key);
+        File.Move(tmp, _keyFile, overwrite: true);
         Private(_keyFile);
-        File.WriteAllBytes(_keyFile, key);
         return key;
     }
 

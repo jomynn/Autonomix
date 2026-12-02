@@ -155,6 +155,74 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
         await s.CreateAsync("after a revoke", [AccessScopes.Read], 1);
     }
 
+    [Fact]
+    public async Task A_null_scope_is_a_clear_error_and_concurrent_creates_cannot_pass_the_limit()
+    {
+        using var h = new TestHost();
+        var s = h.Get<AccessTokenService>();
+        var e = await Assert.ThrowsAsync<AccessTokenException>(() => s.CreateAsync("x", [null!], 1));
+        Assert.Contains("empty", e.Message);
+
+        var tries = Enumerable.Range(0, 25).Select(i => Task.Run(async () =>
+        {
+            try { await s.CreateAsync("c" + i, [AccessScopes.Read], 1); return true; } catch (AccessTokenException) { return false; }
+        })).ToList();
+        Assert.Equal(AccessTokenService.MaxActive, (await Task.WhenAll(tries)).Count(ok => ok));
+        Assert.Equal(AccessTokenService.MaxActive, (await s.ListAsync()).Count);
+    }
+
+    [Fact]
+    public async Task A_null_scope_over_the_API_is_a_400()
+    {
+        using var owner = _f.Client();
+        var r = await owner.PostAsync("/api/access-tokens", new StringContent("{\"name\":\"ci\",\"scopes\":[null],\"expiresInDays\":7}", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+    }
+
+    [Fact]
+    public void An_empty_key_file_from_an_interrupted_first_write_is_replaced_and_a_damaged_one_is_a_clear_error()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var keyFile = Path.Combine(dir, "secrets.key");
+            File.WriteAllBytes(keyFile, []);                               // what a crash between create and write used to leave
+            var s = Store(dir);
+            s.Set("p", "first-key-abcdef123456");
+            Assert.Equal(32, new FileInfo(keyFile).Length);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(keyFile));
+            Assert.Equal("first-key-abcdef123456", Store(dir).Get("p"));
+            Assert.False(File.Exists(keyFile + ".tmp"));
+
+            File.WriteAllBytes(keyFile, [1, 2, 3]);                        // damaged with a key stored under it: not silently replaced
+            var e = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("q", "second-key-abcdef123456"));
+            Assert.Contains("Move secrets.key", e.Message);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task The_status_check_uses_a_stored_key_like_a_chat_call_does()
+    {
+        using var h = new TestHost();
+        var env = "AMX_TEST_STATUS_KEY_" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        var o = new AutonomixOptions { DataDir = h.DataDir, Ollama = new() { DefaultModel = "@lab/m" },
+            Providers = [new() { Name = "lab", BaseUrl = "http://127.0.0.1:9/v1", ApiKeyEnv = env }] };
+        var store = Store(h.DataDir);
+        var cap = new Capture();
+        var router = new ProviderRouter(null!, cap, Options.Create(o), h.Get<EvidenceService>(), store);
+
+        var none = await router.GetStatusAsync(default);
+        Assert.False(none.Reachable);
+        Assert.Contains("Access & keys", none.Error);
+        Assert.Empty(cap.Requests);
+
+        store.Set("lab", "stored-key-abcdef123456");
+        await router.GetStatusAsync(default);
+        Assert.Equal("stored-key-abcdef123456", Assert.Single(cap.Requests).Headers.Authorization!.Parameter);
+    }
+
     [Theory]
     [InlineData("GET", "/api/agents", "read")]
     [InlineData("HEAD", "/api/evidence", "read")]
