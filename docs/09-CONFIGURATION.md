@@ -39,7 +39,9 @@ scripts/run.sh
 | `Ollama.BaseUrl` | `http://127.0.0.1:11434` | Must be loopback, or startup fails. |
 | `AllowCloud` | `false` | Master switch. Cloud providers are refused while it is off. |
 | `ContainerListen` | `false` | Lets the API listen on all interfaces, but only inside a container. Used by the Docker image; publish the port on the host's loopback address only. |
+| `CloudScopes` | `["document-review"]` | Purposes for which cloud providers are allowed while `AllowCloud` is off. Only `document-review` exists (Q3 amendment). |
 | `Providers` | none | List of extra OpenAI-compatible providers (see below). |
+| `DocumentReview` | drafter `@openai/gpt-5`, reviewer `@claude/claude-sonnet-5-5`, 3 rounds | Defaults for kickoff reviews; each review can override the models. Also `MaxDocuments` (20), `MaxDocumentChars` (60000), `MaxTotalChars` (200000). |
 | `Ollama.DefaultModel` | `qwen2.5:7b` | Must support native tool calls. Names ending `:cloud` and remote-served models are refused. |
 | `Ollama.NumCtx` | `8192` | Context window requested from Ollama. |
 | `Ollama.KeepAlive` | `10m` | How long Ollama keeps the model loaded. |
@@ -70,7 +72,7 @@ Per-agent limits (`maxIterations`, `maxToolCalls`, `maxDurationSeconds`, `toolTi
 { "Name": "gemini", "Kind": "gemini", "Cloud": true, "ApiKeyEnv": "GEMINI_API_KEY" }
 ```
 
-For `anthropic`, `MaxOutputTokens` (default 4096, which every Claude model accepts) sets the reply limit; raise it only if your model allows more. A reply that reaches any provider's limit is reported as an error and does not trigger failover.
+For `openai`, `OmitTemperature: true` leaves out `temperature`, which reasoning models such as gpt-5 refuse. For `anthropic`, `MaxOutputTokens` (default 4096, which every Claude model accepts) sets the reply limit; raise it only if your model allows more. A reply that reaches any provider's limit is reported as an error and does not trigger failover.
 
 Use the vendor's own model id after the slash, for example `@claude/<model id>`. Keys are sent in request headers, never in URLs.
 

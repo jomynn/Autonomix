@@ -13,13 +13,14 @@ import { Approvals } from "./pages/Approvals";
 import { Evidence } from "./pages/Evidence";
 import { Settings } from "./pages/Settings";
 import { Access } from "./pages/Access";
+import { Kickoff } from "./pages/Kickoff";
 
 import { href, linkClick, navigate, useRoute, type Page } from "./router";
 
 const GROUPS: { title: string; items: Page[] }[] = [
   { title: "Operations", items: ["Dashboard", "Monitor"] },
   { title: "Build", items: ["Agents", "Teams", "Schedules"] },
-  { title: "Work", items: ["Chat", "Developer"] },
+  { title: "Work", items: ["Chat", "Developer", "Kickoff"] },
   { title: "Governance", items: ["Approvals", "Evidence", "Access"] },
 ];
 
@@ -32,6 +33,7 @@ const ICON: Record<string, string> = {
   Schedules: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
   Chat: "M4 5h16v11H9l-5 4z",
   Developer: "M9 7l-5 5 5 5M15 7l5 5-5 5",
+  Kickoff: "M6 3h9l4 4v14H6zM14 3v5h5M9 14l2 2 4-4",
   Approvals: "M5 12l4 4 10-10",
   Evidence: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
   Access: "M14 7a4 4 0 11-4 4M10 11l-7 7v3h3l1-1v-2h2v-2h2l1-1",
@@ -134,6 +136,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         {page === "Schedules" && <Schedules />}
         {page === "Chat" && <Chat live={live} route={route} />}
         {page === "Developer" && <Developer live={live} route={route} />}
+        {page === "Kickoff" && <Kickoff live={live} route={route} />}
         {page === "Approvals" && <Approvals live={live} />}
         {page === "Evidence" && <Evidence live={live} route={route} />}
         {page === "Access" && <Access />}

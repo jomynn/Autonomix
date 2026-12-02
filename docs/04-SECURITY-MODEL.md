@@ -163,3 +163,26 @@ A stored key does not enable cloud use: the cloud gate (`AllowCloud`, decision Q
 **Limit, stated plainly:** the master key sits next to the encrypted file, so this protects against keys showing up in the database, logs, backups
 of the database or a casual look at the file, NOT against someone who can read the whole data folder as this user. The Owner chose this over the
 macOS Keychain for portability. Copying the data folder copies the keys.
+
+## Document review before kickoff (added 2026-12-02, Owner decision: Q3 amendment)
+
+**What leaves the machine.** The Owner's brief and the kickoff documents (and the Owner's answers to open questions) are sent to the cloud
+providers configured as drafter and reviewer (by default OpenAI and Anthropic). Nothing else: the calls carry **no tools**, so neither model can
+read files, the repository, the database or run anything. The page says so before a review starts.
+
+**How the gate is scoped.** `CloudScopes: ["document-review"]` lets a cloud provider be used while `AllowCloud` stays off, but only by a model call
+whose `Purpose` is `document-review`. The purpose is set by platform code in `DocReviewService`; agent runs, chat, developer and code-review tasks
+never set one, so a cloud model on an agent is still refused when it is saved and on every call. Unknown purposes, and the right purpose in the
+wrong case, are refused. Cloud calls write `provider.cloud_call` evidence with the purpose. *Tested:* scope on/off, agent call refused with the
+scope on, agent save refused, unknown purpose refused, evidence carries the purpose.
+
+**Honesty checks.** Every "answered" question must carry a quote that the platform finds in the documents (whitespace, Markdown emphasis and
+quote styles ignored); otherwise it is moved back to a gap and flagged. The drafter is told never to invent business decisions and to leave
+`[OWNER DECISION NEEDED: …]` markers, which the platform turns into Owner questions even if the reviewer missed them. The final question table
+is built by the platform from checked data; only the overview and the readiness verdict are written by the model. *Tested.*
+
+**Limits.** Owner-only API (`/api/kickoff`, even for reading: no access token scope covers it). Up to 20 documents, 60,000 characters each,
+200,000 in total; 1 to 5 automatic rounds; a model reply that is not valid JSON twice fails the step (Retry continues from it). A review that was
+running when Autonomix stopped is marked failed at the next start and never resumes on its own. Evidence records counts and sizes, never text.
+**Not claimed:** what the providers do with the text (their retention policies apply); that the reviewer's questions are complete; that a quote
+which exists in the documents really answers the question (the Owner reviews the table before approving).

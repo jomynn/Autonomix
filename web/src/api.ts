@@ -27,7 +27,7 @@ export const del = <T = any>(p: string) => api<T>("DELETE", p);
 export const put = <T = any>(p: string, b: unknown) => api<T>("PUT", p, b);
 
 export type EventHandler = (name: string, payload: any) => void;
-const names = ["task", "workitem", "approval", "tool", "delta", "evidence"];
+const names = ["task", "workitem", "approval", "tool", "delta", "evidence", "docreview"];
 
 export function connectEvents(onEvent: EventHandler): () => void {
   const conn = new signalR.HubConnectionBuilder()

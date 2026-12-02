@@ -13,10 +13,13 @@ public sealed record ChatMessage(
 
 public sealed record ToolSpec(string Name, string Description, JsonObject Parameters);
 
+/// <param name="Purpose">Set only by platform features that the Owner allowed to use a cloud provider (see AutonomixOptions.CloudScopes).
+/// Agent runs never set it.</param>
 public sealed record ChatRequest(
     string Model,
     IReadOnlyList<ChatMessage> Messages,
-    IReadOnlyList<ToolSpec> Tools);
+    IReadOnlyList<ToolSpec> Tools,
+    string? Purpose = null);
 
 public sealed record ChatResult(string Content, IReadOnlyList<ToolCallRequest> ToolCalls, int? PromptTokens, int? CompletionTokens);
 

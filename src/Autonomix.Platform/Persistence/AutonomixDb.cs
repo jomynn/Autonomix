@@ -74,6 +74,9 @@ public sealed class AutonomixDb : DbContext
         b.Entity<Approval>().HasIndex(x => x.Status);
         b.Entity<AgentProfile>().HasIndex(x => x.Name).IsUnique();
         b.Entity<AccessTokens.AccessToken>().HasIndex(x => x.Hash).IsUnique();
+        b.Entity<Kickoff.DocReviewDocument>().HasIndex(x => new { x.ReviewId, x.Name, x.Version }).IsUnique();
+        b.Entity<Kickoff.DocReviewQuestion>().HasIndex(x => new { x.ReviewId, x.Round });
+        b.Entity<Kickoff.DocReviewStep>().HasIndex(x => x.ReviewId);
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder c)
