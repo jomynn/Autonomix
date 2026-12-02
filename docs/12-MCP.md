@@ -12,6 +12,10 @@ In `appsettings.json` (or the environment variable `Autonomix__Mcp__Enabled=true
 { "Autonomix": { "Mcp": { "Enabled": true } } }
 ```
 
+## In the web UI
+
+**Build → MCP servers** does everything below without curl: add a server (it stays off), **Review tool list** to see exactly what agents would be told, **Approve this exact list**, then set each tool's risk and whether it runs without approval. When you review a server again, tools whose description changed since your last approval are marked **description changed**, new ones **new**, and dropped ones are listed. A drifted server shows the reason in red and stays off until you review and approve again. While MCP is turned off, the page says so and shows how to turn it on. Approved MCP tools then appear in the Agents page's tool palette, and calls that need approval show up in Approvals like any other.
+
 ## Add a server
 
 The server must already exist as a local image; it is never pulled. It runs with **no network** and nothing of the host mounted, so it suits servers that work from their own image (documentation search, calculators, format converters), not ones that call web services.
