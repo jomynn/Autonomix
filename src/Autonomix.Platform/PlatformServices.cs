@@ -5,6 +5,7 @@ using Autonomix.Platform.Persistence;
 using Autonomix.Platform.Providers;
 using Autonomix.Platform.Tasks;
 using Autonomix.Platform.Tools;
+using Autonomix.Platform.Execution;
 using Autonomix.Platform.Policy;
 using Autonomix.Platform.Approvals;
 using Autonomix.Platform.Workspaces;
@@ -43,6 +44,8 @@ public static class PlatformServices
         s.AddSingleton<ITool, SearchFilesTool>();
         s.AddSingleton<ITool, WriteFileTool>();
         s.AddSingleton<ITool, ReplaceInFileTool>();
+        s.AddSingleton<ContainerRunner>();
+        s.AddSingleton<ITool, RunProfileTool>();
         s.AddSingleton<ToolRegistry>();
         s.AddSingleton<IToolExecutor, ToolExecutor>();
         s.AddSingleton<TaskEngine>();

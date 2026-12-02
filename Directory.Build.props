@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- File modes and process control use Unix APIs; the MVP targets macOS and Linux only. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+</Project>

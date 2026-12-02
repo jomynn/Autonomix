@@ -133,7 +133,7 @@ public sealed class AgentService
                 "Report exactly what you changed and what the test run returned. If you did not run something, say so.",
                 new Grants([ToolNames.ListFiles, ToolNames.ReadFile, ToolNames.SearchFiles, ToolNames.ReplaceInFile,
                     ToolNames.WriteFile, .. runTools], runProfiles, []),
-                MaxIterations: 16, MaxToolCalls: 60, MaxDurationSeconds: 900),
+                MaxIterations: 16, MaxToolCalls: 60, MaxDurationSeconds: 900, ToolTimeoutSeconds: 180),
             new AgentInput(ReviewerName, AgentRole.Reviewer, model,
                 "You are an independent code reviewer. You can only read. Check the diff against the task, look for " +
                 "missed cases, and compare the developer's claims with the platform's verification result. " +
