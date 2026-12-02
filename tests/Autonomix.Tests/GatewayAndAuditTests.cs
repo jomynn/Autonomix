@@ -244,18 +244,27 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
         Assert.Equal(HttpStatusCode.Forbidden, (await reader.PostAsync("/api/provider-keys/reset", null)).StatusCode);
 
         using var owner = _f.Client(_f.Token);
-        var keysFile = Path.Combine(_f.DataDir, "provider-keys.json");
-        var before = File.Exists(keysFile) ? File.ReadAllText(keysFile) : null;
-        File.WriteAllText(keysFile, "[]");
-        Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync("/api/provider-keys")).StatusCode);
-        var r = await owner.PostAsync("/api/provider-keys/reset", null);
-        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
-        Assert.Contains("provider-keys.json.reset-", await r.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/api/provider-keys")).StatusCode);
-        var ev = await _f.App.Services.GetRequiredService<EvidenceService>().ListAsync(null, 50);
-        Assert.Contains(ev, e => e.Type == "provider_key.reset");
-        foreach (var b in Directory.GetFiles(_f.DataDir, "*.reset-*")) File.Delete(b);
-        if (before != null) File.WriteAllText(keysFile, before);
+        // This fixture's data folder is shared: both key files are saved and put back exactly, whatever happens below.
+        var files = new[] { "provider-keys.json", "secrets.key" }.Select(n => Path.Combine(_f.DataDir, n)).ToArray();
+        var saved = files.ToDictionary(f => f, f => File.Exists(f) ? File.ReadAllBytes(f) : null);
+        try
+        {
+            File.WriteAllText(files[0], "[]");
+            var damaged = await owner.GetAsync("/api/provider-keys");
+            Assert.Equal(HttpStatusCode.BadRequest, damaged.StatusCode);
+            Assert.Contains("Reset stored keys", await damaged.Content.ReadAsStringAsync());
+            var r = await owner.PostAsync("/api/provider-keys/reset", null);
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            Assert.Contains("provider-keys.json.reset-", await r.Content.ReadAsStringAsync());
+            Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/api/provider-keys")).StatusCode);
+            var ev = await _f.App.Services.GetRequiredService<EvidenceService>().ListAsync(null, 50);
+            Assert.Contains(ev, e => e.Type == "provider_key.reset");
+        }
+        finally
+        {
+            foreach (var b in Directory.GetFiles(_f.DataDir, "*.reset-*")) File.Delete(b);
+            foreach (var (f, bytes) in saved) { if (bytes != null) File.WriteAllBytes(f, bytes); else if (File.Exists(f)) File.Delete(f); }
+        }
     }
 
     [Fact]

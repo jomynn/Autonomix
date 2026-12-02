@@ -197,7 +197,7 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
 
             File.WriteAllBytes(keyFile, [1, 2, 3]);                        // damaged with a key stored under it: not silently replaced
             var e = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("q", "second-key-abcdef123456"));
-            Assert.Contains("Move secrets.key", e.Message);
+            Assert.Contains("Reset stored keys", e.Message);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
@@ -398,6 +398,39 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public void A_reset_that_fails_partway_puts_back_what_it_moved()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var a = Path.Combine(dir, "provider-keys.json"); var b = Path.Combine(dir, "secrets.key");
+            File.WriteAllText(a, "A"); File.WriteAllText(b, "B");
+            var calls = 0;
+            void Move(string from, string to) { if (++calls == 2) throw new IOException("cannot move the second file"); File.Move(from, to); }
+            Assert.Throws<IOException>(() => ProviderKeyStore.MoveAllOrNothing([(a, a + ".bak"), (b, b + ".bak")], Move));
+            Assert.Equal("A", File.ReadAllText(a));                        // the first move was undone
+            Assert.Equal("B", File.ReadAllText(b));
+            Assert.False(File.Exists(a + ".bak"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Damage_messages_point_to_the_reset_on_the_Access_page()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Store(dir).Set("a", "key-a-abcdef123456");
+            File.WriteAllText(Path.Combine(dir, "provider-keys.json"), "[]");
+            Assert.Contains("Reset stored keys", Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List()).Message);
+            Assert.Contains("Reset stored keys", Assert.Throws<ProviderException>(() => Store(dir).Get("a")).Message);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
     public void Reset_moves_both_files_aside_as_backups_and_starts_empty()
     {
         var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
@@ -417,6 +450,11 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
             Store(dir).Set("a", "new-key-a-abcdef1234");
             Assert.Equal("new-key-a-abcdef1234", Store(dir).Get("a"));
             Assert.Empty(Store(Path.Combine(dir, "empty")).Reset());                 // nothing to move: nothing happens
+
+            // a temporary file left by an interrupted write is moved aside too
+            File.WriteAllBytes(Path.Combine(dir, "secrets.key.tmp"), [9, 9, 9]);
+            Assert.Contains(Store(dir).Reset(), b => Path.GetFileName(b).StartsWith("secrets.key.tmp.reset-"));
+            Assert.False(File.Exists(Path.Combine(dir, "secrets.key.tmp")));
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
