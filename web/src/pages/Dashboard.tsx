@@ -187,8 +187,8 @@ const colOf = (r: any) => (r.owner?.decision ? "done" : COLS.find((c) => c.statu
 
 /* Team identity: a categorical set kept apart from the stage hues (validated against the card surface, dark mode).
    Assigned by team name in a fixed order, so a filter never repaints a team. */
-const TEAM_COLOURS = ["#9a7cf0", "#e0609e", "#8a9a1e", "#c27ad8"];
-const SOLO_COLOUR = "#6b7686";
+const TEAM_COLOURS = ["#5b4b8a", "#a0466e", "#6b7a2a", "#2f6f80"];
+const SOLO_COLOUR = "#8a8170";
 
 type Move = { action: "start" | "verify" | "review" | "decide"; label: string };
 /** What dropping this card on a column would do, or why it cannot. Mirrors the server's own rules, conservatively. */
