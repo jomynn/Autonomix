@@ -28,6 +28,7 @@ public static class PlatformServices
             Directory.CreateDirectory(opts.DataDir);
             var db = Path.Combine(opts.DataDir, "autonomix.db");
             o.UseSqlite($"Data Source={db};Default Timeout=30;Pooling=True");
+            o.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, RegistryModelCacheKeyFactory>();
         });
         s.TryAddSingleton<IEventPublisher, NullEventPublisher>();
         s.AddHttpClient<IModelProvider, OllamaProvider>();

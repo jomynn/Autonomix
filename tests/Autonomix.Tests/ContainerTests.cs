@@ -134,6 +134,7 @@ public class TestResultParserTests
 }
 
 [Trait("Category", "Docker")]
+[Collection("docker")]
 public class ContainerIsolationTests : IDisposable
 {
     private readonly TestHost _h;

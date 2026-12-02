@@ -7,7 +7,7 @@ namespace Autonomix.Platform.Tasks;
 public sealed record CreateTaskRequest(
     string AgentId, string WorkspaceId, string Prompt,
     string? SessionId = null, TaskKind Kind = TaskKind.Chat,
-    IReadOnlyList<string>? WriteRoots = null, string? WorkItemId = null, string? SessionTitle = null);
+    IReadOnlyList<string>? WriteRoots = null, string? WorkItemId = null, string? SessionTitle = null, string? TaskId = null);
 
 public sealed class TaskValidationException(string message) : Exception(message);
 
@@ -59,6 +59,7 @@ public sealed class TaskService
 
         var task = new AgentTask
         {
+            Id = r.TaskId ?? Guid.NewGuid().ToString("N"),
             SessionId = session.Id, AgentId = agent.Id, WorkspaceId = ws.Id, Kind = r.Kind,
             Prompt = r.Prompt, WorkItemId = r.WorkItemId,
         };

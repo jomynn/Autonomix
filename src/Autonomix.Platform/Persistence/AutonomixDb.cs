@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace Autonomix.Platform.Persistence;
 
@@ -17,6 +18,16 @@ public sealed class ModelRegistry
     }
 }
 
+/// <summary>EF caches one model per context type by default. The model depends on which modules registered entities, so key it on them.</summary>
+public sealed class RegistryModelCacheKeyFactory : IModelCacheKeyFactory
+{
+    public object Create(DbContext context, bool designTime)
+    {
+        var types = context is AutonomixDb db ? string.Join("|", db.RegisteredTypeNames) : "";
+        return (context.GetType(), types, designTime);
+    }
+}
+
 public sealed class AutonomixDb : DbContext
 {
     private readonly ModelRegistry _registry;
@@ -25,6 +36,8 @@ public sealed class AutonomixDb : DbContext
     {
         _registry = registry;
     }
+
+    internal IEnumerable<string> RegisteredTypeNames => _registry.Types.Select(t => t.FullName ?? t.Name).OrderBy(n => n, StringComparer.Ordinal);
 
     public DbSet<AgentProfile> Agents => Set<AgentProfile>();
     public DbSet<Session> Sessions => Set<Session>();

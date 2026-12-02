@@ -1,0 +1,360 @@
+using System.Text;
+using System.Text.Json;
+using Autonomix.Platform.Agents;
+using Autonomix.Platform.Config;
+using Autonomix.Platform.Evidence;
+using Autonomix.Platform.Execution;
+using Autonomix.Platform.Persistence;
+using Autonomix.Platform.Tasks;
+using Autonomix.Platform.Workspaces;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Autonomix.Developer;
+
+public sealed class WorkItemException(string message) : Exception(message);
+
+/// <summary>
+/// The engineering workflow on top of the platform: project, work item (a git worktree on its own branch),
+/// developer task, platform-run verification, independent reviewer task, Owner decision.
+/// It reuses the platform's agent runtime, tools, policy, approvals and evidence; nothing here runs an agent itself.
+/// </summary>
+public sealed class WorkItemService : ITaskListener
+{
+    private readonly IDbContextFactory<AutonomixDb> _factory;
+    private readonly GitService _git;
+    private readonly WorkspaceService _workspaces;
+    private readonly AgentService _agents;
+    private readonly TaskService _tasks;
+    private readonly ContainerRunner _runner;
+    private readonly EvidenceService _evidence;
+    private readonly IEventPublisher _events;
+    private readonly AutonomixOptions _opts;
+    private readonly ILogger<WorkItemService> _log;
+
+    public WorkItemService(IDbContextFactory<AutonomixDb> factory, GitService git, WorkspaceService workspaces, AgentService agents,
+        TaskService tasks, ContainerRunner runner, EvidenceService evidence, IEventPublisher events, IOptions<AutonomixOptions> opts,
+        ILogger<WorkItemService> log)
+    {
+        _factory = factory; _git = git; _workspaces = workspaces; _agents = agents; _tasks = tasks;
+        _runner = runner; _evidence = evidence; _events = events; _opts = opts.Value; _log = log;
+    }
+
+    // ---------- projects ----------
+
+    public async Task<Project> CreateProjectAsync(string name, string repoPath, string baseRef, string verifyProfile, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 80) throw new WorkItemException("name must be 1-80 characters");
+        if (_runner.Find(verifyProfile) == null) throw new WorkItemException("unknown verification profile");
+        string canon, baseSha;
+        try
+        {
+            canon = await _git.ValidateRepositoryAsync(repoPath, ct);
+            baseSha = await _git.ResolveCommitAsync(canon, baseRef, ct);
+        }
+        catch (GitException e) { throw new WorkItemException(e.Message); }
+
+        var p = new Project { Name = name.Trim(), RepoPath = canon, BaseRef = baseRef, VerifyProfile = verifyProfile };
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        db.Set<Project>().Add(p);
+        await db.SaveChangesAsync(ct);
+        await _evidence.AppendAsync(EvidenceKind.Observed, "project_created", null, new { p.Id, p.Name, p.RepoPath, p.BaseRef, baseSha, p.VerifyProfile }, ct);
+        return p;
+    }
+
+    public async Task<List<Project>> ListProjectsAsync(CancellationToken ct = default)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        return await db.Set<Project>().AsNoTracking().OrderByDescending(p => p.CreatedAt).ToListAsync(ct);
+    }
+
+    // ---------- work items ----------
+
+    public async Task<WorkItem> CreateWorkItemAsync(string projectId, string title, string prompt, IReadOnlyList<string> writeRoots, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(title) || title.Length > 120) throw new WorkItemException("title must be 1-120 characters");
+        if (string.IsNullOrWhiteSpace(prompt)) throw new WorkItemException("prompt is empty");
+        var roots = writeRoots.Select(r => r.Trim().TrimEnd('/')).Distinct().ToList();
+        if (roots.Count == 0) throw new WorkItemException("at least one folder the developer may write is required");
+        foreach (var r in roots)
+        {
+            if (!PathGuard.TrySplit(r, out var segs, out var err) || segs.Length == 0) throw new WorkItemException($"write root '{r}': {(err.Length > 0 ? err : "must be a sub-folder")}");
+        }
+
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        var project = await db.Set<Project>().AsNoTracking().FirstOrDefaultAsync(p => p.Id == projectId, ct) ?? throw new WorkItemException("unknown project");
+
+        var wi = new WorkItem { ProjectId = project.Id, Title = title.Trim(), Prompt = prompt };
+        wi.SetWriteRoots(roots);
+        wi.Branch = "autonomix/wi-" + wi.Id[..10];
+        wi.WorktreePath = Path.Combine(PathGuard.Canonicalize(Directory.CreateDirectory(_workspaces.WorktreesRoot).FullName), wi.Id);
+        try
+        {
+            await _git.ValidateRepositoryAsync(project.RepoPath, ct);   // re-check: the repository may have changed since registration
+            wi.BaseCommit = await _git.ResolveCommitAsync(project.RepoPath, project.BaseRef, ct);
+            await _git.AddWorktreeAsync(project.RepoPath, wi.Branch, wi.WorktreePath, wi.BaseCommit, ct);
+        }
+        catch (GitException e) { throw new WorkItemException(e.Message); }
+
+        var dev = await _workspaces.RegisterWorktreeAsync($"{wi.Title} (developer)", wi.WorktreePath, readOnly: false, ct);
+        var rev = await _workspaces.RegisterWorktreeAsync($"{wi.Title} (reviewer, read-only)", wi.WorktreePath, readOnly: true, ct);
+        wi.DeveloperWorkspaceId = dev.Id;
+        wi.ReviewerWorkspaceId = rev.Id;
+        db.Set<WorkItem>().Add(wi);
+        await db.SaveChangesAsync(ct);
+        await _evidence.AppendAsync(EvidenceKind.Observed, "work_item_created", null,
+            new { wi.Id, wi.Title, project = project.Name, wi.Branch, wi.BaseCommit, writeRoots = roots }, ct);
+        return wi;
+    }
+
+    public async Task<WorkItem?> GetAsync(string id, CancellationToken ct = default)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        return await db.Set<WorkItem>().AsNoTracking().FirstOrDefaultAsync(w => w.Id == id, ct);
+    }
+
+    public async Task<List<WorkItem>> ListAsync(string? projectId = null, CancellationToken ct = default)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        var q = db.Set<WorkItem>().AsNoTracking().AsQueryable();
+        if (projectId != null) q = q.Where(w => w.ProjectId == projectId);
+        return await q.OrderByDescending(w => w.CreatedAt).Take(200).ToListAsync(ct);
+    }
+
+    private async Task UpdateAsync(string id, Action<WorkItem> change, CancellationToken ct = default)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        var w = await db.Set<WorkItem>().FirstAsync(x => x.Id == id, ct);
+        change(w);
+        w.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        await _events.PublishAsync("workitem", new { w.Id, status = w.Status.ToString() });
+    }
+
+    // ---------- developer ----------
+
+    public async Task<AgentTask> StartDeveloperAsync(string workItemId, CancellationToken ct = default)
+    {
+        var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
+        if (wi.Status is not (WorkItemStatus.Created or WorkItemStatus.NeedsWork or WorkItemStatus.Failed))
+            throw new WorkItemException($"work item is {wi.Status}; it cannot start a developer run now");
+        var agent = await _agents.GetByNameAsync(AgentService.DeveloperName, ct) ?? throw new WorkItemException("Developer agent is missing");
+
+        var roots = wi.GetWriteRoots();
+        var prompt = new StringBuilder()
+            .AppendLine($"Work item: {wi.Title}")
+            .AppendLine()
+            .AppendLine(wi.Prompt)
+            .AppendLine()
+            .AppendLine($"You may write only under: {string.Join(", ", roots)}. Everything else is read-only for you, including the tests.")
+            .AppendLine("Use run_profile to run the test profile and read the result before you finish.")
+            .AppendLine("Your final message must say what you changed and what the test run returned. State plainly anything you did not do.");
+        if (wi.Status == WorkItemStatus.NeedsWork && wi.ReviewFindings is { Length: > 0 })
+            prompt.AppendLine().AppendLine("A previous attempt was reviewed. Findings to address:").AppendLine(wi.ReviewFindings);
+
+        // The id and status are recorded BEFORE the task exists, so a fast task cannot finish ahead of them.
+        var taskId = Guid.NewGuid().ToString("N");
+        await UpdateAsync(wi.Id, w =>
+        {
+            w.DeveloperTaskId = taskId; w.Status = WorkItemStatus.Developing; w.Note = null;
+            w.VerificationJson = null; w.VerificationPassed = null; w.VerifiedDiffSha = null;
+            w.ReviewVerdict = null; w.ReviewSummary = null; w.ReviewFindings = wi.ReviewFindings; w.ReviewedDiffSha = null; w.ReviewerTaskId = null;
+        }, ct);
+        try
+        {
+            return await _tasks.CreateAsync(new CreateTaskRequest(agent.Id, wi.DeveloperWorkspaceId, prompt.ToString(),
+                Kind: TaskKind.Developer, WriteRoots: roots, WorkItemId: wi.Id, SessionTitle: "Dev: " + wi.Title, TaskId: taskId), ct);
+        }
+        catch
+        {
+            await UpdateAsync(wi.Id, w => { w.Status = wi.Status; w.DeveloperTaskId = wi.DeveloperTaskId; }, CancellationToken.None);
+            throw;
+        }
+    }
+
+    // ---------- verification (run by the platform, never by an agent) ----------
+
+    public async Task<VerificationReport> VerifyAsync(string workItemId, CancellationToken ct = default)
+    {
+        var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
+        Project project;
+        await using (var db = await _factory.CreateDbContextAsync(ct))
+            project = await db.Set<Project>().AsNoTracking().FirstAsync(p => p.Id == wi.ProjectId, ct);
+        await UpdateAsync(wi.Id, w => w.Status = WorkItemStatus.Verifying, ct);
+
+        var diff = await _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
+        var hidden = await _git.IgnoredFilesAsync(wi.WorktreePath, ct);
+        var roots = wi.GetWriteRoots();
+        var outOfScope = diff.Files.Where(f => !PathGuard.InsideWriteRoots(f, roots)).ToArray();
+
+        var profile = _runner.Find(project.VerifyProfile) ?? throw new WorkItemException("verification profile no longer exists");
+        ContainerRun run;
+        try { run = await _runner.RunAsync(profile, wi.WorktreePath, wi.DeveloperTaskId, ct); }
+        catch (ContainerException e)
+        {
+            await UpdateAsync(wi.Id, w => { w.Status = WorkItemStatus.Failed; w.Note = "verification could not run: " + e.Message; }, ct);
+            await _evidence.AppendAsync(EvidenceKind.Observed, "verification_unavailable", wi.DeveloperTaskId, new { wi.Id, error = e.Message }, ct);
+            throw new WorkItemException("verification could not run: " + e.Message);
+        }
+
+        var totals = TestResultParser.Parse(run.Combined);
+        var hasChanges = diff.Files.Length > 0;
+        var inScope = outOfScope.Length == 0;
+        var nothingHidden = hidden.Length == 0;
+        var testsClean = TestResultParser.IsCleanPass(run.ExitCode, run.TimedOut, totals);
+        var failures = new List<string>();
+        if (!hasChanges) failures.Add("the developer changed nothing");
+        if (!inScope) failures.Add("files changed outside the allowed folders: " + string.Join(", ", outOfScope.Take(10)));
+        if (!nothingHidden) failures.Add("ignored files exist in the worktree and are not visible in the diff: " + string.Join(", ", hidden.Take(10)));
+        if (!testsClean) failures.Add(run.TimedOut ? "the test run timed out"
+            : totals == null ? "no test totals could be read from the run"
+            : totals.Total == 0 ? "no tests ran"
+            : $"tests did not pass cleanly (exit {run.ExitCode}, {totals.Failed} failed, {totals.Skipped} skipped)");
+
+        var passed = failures.Count == 0;
+        var tail = Redactor.Redact(run.Combined);
+        var report = new VerificationReport(diff.Sha, diff.Files, outOfScope, hidden, run.ExitCode, run.TimedOut,
+            totals?.Passed, totals?.Failed, totals?.Skipped, totals?.Total, totals?.Framework ?? "unknown",
+            run.Ms, run.RunId, run.SnapshotSha, run.ImageId, hasChanges, inScope, nothingHidden, testsClean, passed,
+            failures.ToArray(), tail.Length <= 2500 ? tail : "…" + tail[^2500..]);
+
+        // "Verified" is written only here, by the platform, and only when every gate held.
+        await _evidence.AppendAsync(passed ? EvidenceKind.Verified : EvidenceKind.Observed,
+            passed ? "verification_passed" : "verification_failed", wi.DeveloperTaskId,
+            new { wi.Id, report.DiffSha, report.ChangedFiles, report.Passed, report.Failed, report.Total, report.RunId, report.SnapshotSha, failures }, ct);
+
+        await UpdateAsync(wi.Id, w =>
+        {
+            w.VerificationJson = JsonSerializer.Serialize(report, JsonOpts.Default);
+            w.VerificationPassed = passed;
+            w.VerifiedDiffSha = diff.Sha;
+            w.Status = passed ? WorkItemStatus.Verifying : WorkItemStatus.NeedsWork;
+            w.Note = passed ? null : string.Join("; ", failures);
+        }, ct);
+        return report;
+    }
+
+    // ---------- review ----------
+
+    public async Task<AgentTask> StartReviewAsync(string workItemId, CancellationToken ct = default)
+    {
+        var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
+        if (wi.VerificationJson == null) throw new WorkItemException("the work item has not been verified yet");
+        var reviewer = await _agents.GetByNameAsync(AgentService.ReviewerName, ct) ?? throw new WorkItemException("Reviewer agent is missing");
+
+        var diff = await _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
+        if (diff.Sha != wi.VerifiedDiffSha) throw new WorkItemException("the worktree changed after verification; verify again before review");
+        var report = JsonSerializer.Deserialize<VerificationReport>(wi.VerificationJson, JsonOpts.Default)!;
+
+        var devTask = wi.DeveloperTaskId == null ? null : await _tasks.GetAsync(wi.DeveloperTaskId, ct);
+        var prompt = new StringBuilder()
+            .AppendLine($"Review work item: {wi.Title}")
+            .AppendLine().AppendLine("## The task the developer was given").AppendLine(wi.Prompt)
+            .AppendLine().AppendLine($"Allowed write folders: {string.Join(", ", wi.GetWriteRoots())}")
+            .AppendLine().AppendLine("## Developer's own report (a CLAIM, not verified)").AppendLine(devTask?.Result ?? "(none)")
+            .AppendLine().AppendLine("## Platform verification (run by the platform in a container, not by the developer)")
+            .AppendLine(VerificationText(report))
+            .AppendLine().AppendLine("## Diff against the base commit").AppendLine(diff.Patch.Length <= 12_000 ? diff.Patch : diff.Patch[..12_000] + "\n... (use get_diff for the rest)")
+            .AppendLine().AppendLine("Check that the change does what the task asks, is minimal, and that the developer's claims match the verification. " +
+                "You can read files and the diff. You cannot change anything. Finish by calling submit_review once.");
+
+        var taskId = Guid.NewGuid().ToString("N");
+        await UpdateAsync(wi.Id, w => { w.ReviewerTaskId = taskId; w.Status = WorkItemStatus.Reviewing; }, ct);
+        try
+        {
+            return await _tasks.CreateAsync(new CreateTaskRequest(reviewer.Id, wi.ReviewerWorkspaceId, prompt.ToString(),
+                Kind: TaskKind.Review, WorkItemId: wi.Id, SessionTitle: "Review: " + wi.Title, TaskId: taskId), ct);
+        }
+        catch
+        {
+            await UpdateAsync(wi.Id, w => { w.Status = wi.Status; w.ReviewerTaskId = wi.ReviewerTaskId; }, CancellationToken.None);
+            throw;
+        }
+    }
+
+    public static string VerificationText(VerificationReport r) =>
+        $"result: {(r.Passed_ ? "PASSED" : "FAILED")}\n" +
+        $"tests (read by the platform): {r.Passed} passed, {r.Failed} failed, {r.Skipped} skipped, {r.Total} total ({r.Framework}), exit code {r.ExitCode}{(r.TimedOut ? ", timed out" : "")}\n" +
+        $"changed files: {string.Join(", ", r.ChangedFiles)}\n" +
+        $"out-of-scope files: {(r.OutOfScope.Length == 0 ? "none" : string.Join(", ", r.OutOfScope))}\n" +
+        $"hidden (ignored) files: {(r.HiddenFiles.Length == 0 ? "none" : string.Join(", ", r.HiddenFiles))}\n" +
+        $"failures: {(r.Failures.Length == 0 ? "none" : string.Join("; ", r.Failures))}\n" +
+        $"diff sha256: {r.DiffSha}";
+
+    /// <summary>Called by the submit_review tool. Records the reviewer's verdict against the diff it actually reviewed.</summary>
+    public async Task RecordReviewAsync(string workItemId, string taskId, string verdict, string summary, string findings, CancellationToken ct)
+    {
+        var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
+        if (wi.ReviewerTaskId != taskId) throw new WorkItemException("this review task is not the current review of the work item");
+        if (wi.ReviewVerdict != null) throw new WorkItemException("a review was already submitted");
+        var diff = await _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
+        await UpdateAsync(wi.Id, w => { w.ReviewVerdict = verdict; w.ReviewSummary = summary; w.ReviewFindings = findings; w.ReviewedDiffSha = diff.Sha; }, ct);
+        // The reviewer's verdict is its own statement: a claim, however careful.
+        await _evidence.AppendAsync(EvidenceKind.Claimed, "review_submitted", taskId, new { wi.Id, verdict, summary, findings, diff.Sha }, ct);
+    }
+
+    public Task<DiffResult> DiffAsync(WorkItem wi, CancellationToken ct) => _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
+
+    // ---------- pipeline ----------
+
+    public async Task OnFinishedAsync(AgentTask task, CancellationToken ct)
+    {
+        if (task.WorkItemId == null) return;
+        var wi = await GetAsync(task.WorkItemId, ct);
+        if (wi == null) return;
+
+        if (task.Kind == TaskKind.Developer && task.Id == wi.DeveloperTaskId)
+        {
+            if (task.Status != AgentTaskStatus.Succeeded)
+            {
+                await UpdateAsync(wi.Id, w => { w.Status = WorkItemStatus.Failed; w.Note = $"developer task {task.Status}: {task.Error}"; }, ct);
+                return;
+            }
+            try
+            {
+                var report = await VerifyAsync(wi.Id, ct);
+                if (report.Passed_) await StartReviewAsync(wi.Id, ct);
+            }
+            catch (WorkItemException e) { _log.LogWarning("pipeline stopped for {Id}: {Msg}", wi.Id, e.Message); }
+        }
+        else if (task.Kind == TaskKind.Review && task.Id == wi.ReviewerTaskId)
+        {
+            if (task.Status != AgentTaskStatus.Succeeded || wi.ReviewVerdict == null)
+            {
+                await UpdateAsync(wi.Id, w => { w.Status = WorkItemStatus.Failed; w.Note = $"the reviewer produced no verdict ({task.Status}: {task.Error})"; }, ct);
+                return;
+            }
+            await FinaliseAsync(wi.Id, ct);
+        }
+    }
+
+    /// <summary>
+    /// "Ready for the Owner" needs all of: platform verification passed, a reviewer verdict of pass, and both referring to the
+    /// diff that is in the worktree now. It is a recommendation to the Owner, who alone merges.
+    /// </summary>
+    private async Task FinaliseAsync(string id, CancellationToken ct)
+    {
+        var wi = (await GetAsync(id, ct))!;
+        var current = (await DiffAsync(wi, ct)).Sha;
+        var ready = wi.VerificationPassed == true && wi.ReviewVerdict == "pass" && wi.VerifiedDiffSha == current && wi.ReviewedDiffSha == current;
+        await UpdateAsync(id, w =>
+        {
+            w.Status = ready ? WorkItemStatus.ReadyForOwner : WorkItemStatus.NeedsWork;
+            w.Note = ready ? "verification passed and the reviewer found no blocking issue; waiting for the Owner"
+                : w.VerificationPassed != true ? "verification did not pass"
+                : w.ReviewVerdict != "pass" ? "the reviewer asked for changes"
+                : "the worktree changed after verification or review";
+        }, ct);
+        await _evidence.AppendAsync(EvidenceKind.Observed, ready ? "work_item_ready_for_owner" : "work_item_needs_work", wi.DeveloperTaskId, new { wi.Id, current }, ct);
+    }
+
+    public async Task<WorkItem> RecordOwnerDecisionAsync(string id, bool accept, string note, string by, CancellationToken ct = default)
+    {
+        var wi = await GetAsync(id, ct) ?? throw new WorkItemException("unknown work item");
+        if (accept && wi.Status != WorkItemStatus.ReadyForOwner) throw new WorkItemException("only a work item that is ready for the Owner can be accepted");
+        await UpdateAsync(id, w => { w.OwnerDecision = accept ? "accepted" : "rejected"; w.OwnerNote = note; }, ct);
+        await _evidence.AppendAsync(EvidenceKind.Observed, accept ? "owner_accepted_work_item" : "owner_rejected_work_item", wi.DeveloperTaskId, new { wi.Id, wi.Branch, note, by }, ct);
+        return (await GetAsync(id, ct))!;
+    }
+}
