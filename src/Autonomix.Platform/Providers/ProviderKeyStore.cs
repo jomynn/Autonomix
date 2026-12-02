@@ -59,7 +59,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             {
                 var m = Load();
                 if (!m.Keys.TryGetValue(provider, out var e)) return null;
-                if (e is not { Nonce: not null, Cipher: not null, Tag: not null })
+                if (!Usable(e))
                     throw new ProviderKeyStoreException($"the entry for '{provider}' in provider-keys.json is damaged. Enter the key again in Access & keys.");
                 var cipher = Convert.FromBase64String(e.Cipher);
                 var plain = new byte[cipher.Length];
@@ -69,7 +69,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             }
             // Everything here is about the stored key (bad base64, wrong nonce or tag length, failed decryption, an unreadable file),
             // so it is reported as the provider failing, which tasks, failover and the gateway all handle.
-            catch (Exception x) when (x is not ProviderException)
+            catch (Exception x) when (x is ProviderKeyStoreException or CryptographicException or FormatException or ArgumentException or IOException or UnauthorizedAccessException)
             {
                 throw new ProviderException(x is ProviderKeyStoreException
                     ? $"the stored key for provider '{provider}' cannot be read: {x.Message}"
@@ -129,25 +129,20 @@ public sealed class ProviderKeyStore : IProviderKeyStore
         // A folder in the file's place is not "no keys stored": the keys that were there are unreachable, and saying none are would hide it.
         if (Directory.Exists(_file)) throw new ProviderKeyStoreException("provider-keys.json in the data folder is a folder, not a file. Move it away, then enter the keys again in Access & keys.");
         if (!File.Exists(_file)) return new(1, new());
+        // Read whole or not at all. Anything this store did not write (not an object, Keys missing or not an object, a field of the
+        // wrong type, a provider listed twice) makes the file damaged, and a damaged file is never written back: rewriting what
+        // could not be read would lose it. Entries that are null or lack fields read fine and stay as they are until replaced.
         try
         {
-            if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(_file)) is not System.Text.Json.Nodes.JsonObject root) return new(1, new());
-            var keys = new Dictionary<string, Entry?>();
-            if (root["Keys"] is System.Text.Json.Nodes.JsonObject obj)
-                foreach (var (name, node) in obj)
-                {
-                    Entry? e = null;
-                    try { e = node?.Deserialize<Entry>(); } catch (JsonException) { /* this entry only is damaged */ }
-                    keys[name] = e;
-                }
-            else if (root["Keys"] is not null) throw new JsonException("Keys is not an object");
-            return new(1, keys);
+            if (JsonSerializer.Deserialize<FileModel>(File.ReadAllText(_file), Strict) is { Keys: not null } m) return m;
         }
-        catch (JsonException)
-        {
-            throw new ProviderKeyStoreException("provider-keys.json in the data folder is damaged, so stored provider keys cannot be read. Move it out of the data folder, then enter the keys again in Access & keys.");
-        }
+        catch (Exception x) when (x is JsonException or ArgumentException or NotSupportedException or InvalidOperationException) { /* damaged, below */ }
+        throw new ProviderKeyStoreException("provider-keys.json in the data folder is damaged, so stored provider keys cannot be read. Move it out of the data folder, then enter the keys again in Access & keys.");
     }
+
+    private static readonly JsonSerializerOptions Strict = new() { AllowDuplicateProperties = false };
+
+    private static bool Usable(Entry? e) => e is { Nonce: not null, Cipher: not null, Tag: not null };
 
     private void Save(FileModel m)
     {
@@ -156,8 +151,10 @@ public sealed class ProviderKeyStore : IProviderKeyStore
     }
 
     /// <summary>
-    /// Writes a private (0600) temporary file, flushes it to disk, then renames it over <paramref name="path"/>: after a crash, even a
-    /// power loss, the file is the old version or the new one, never empty or partial.
+    /// Writes a private (0600) temporary file, flushes it to disk, then renames it over <paramref name="path"/>: after a crash of the
+    /// process the file is the old version or the new one, never empty or partial. After a power loss the data is on disk, but the
+    /// rename itself may not be (the folder is not flushed), so the old version can come back; a new secrets.key lost that way
+    /// shows up as "the stored key cannot be read", never as a key silently missing.
     /// </summary>
     private static void WriteAtomically(string path, byte[] data)
     {
@@ -194,7 +191,8 @@ public sealed class ProviderKeyStore : IProviderKeyStore
         return key;
     }
 
-    private bool Orphans(string? replacing) => Load().Keys.Keys.Any(k => k != replacing);
+    /// <summary>Whether a new master key would leave another provider's usable key undecryptable. A damaged entry can never be decrypted, so it does not count.</summary>
+    private bool Orphans(string? replacing) => Load().Keys.Any(kv => kv.Key != replacing && Usable(kv.Value));
 
     private static void Private(string path)
     {

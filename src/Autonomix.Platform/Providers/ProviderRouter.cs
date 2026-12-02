@@ -30,17 +30,9 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(5));
-            string? key = null;
-            // Same order as a chat call: the environment variable, then a key stored in Access & keys.
-            if (cfg.ApiKeyEnv.Length > 0) key = Environment.GetEnvironmentVariable(cfg.ApiKeyEnv);
-            if (string.IsNullOrEmpty(key))
-            {
-                try { key = keys?.Get(cfg.Name); }
-                catch (ProviderException e) { return new ProviderStatus(false, null, e.Message, []); }
-            }
-            if (string.IsNullOrEmpty(key)) key = null;
-            if (key == null && cfg.ApiKeyEnv.Length > 0)
-                return new ProviderStatus(false, null, $"no API key for provider '{cfg.Name}': environment variable {cfg.ApiKeyEnv} is not set and no key is stored in Access & keys", []);
+            string? key;
+            try { key = KeyFor(cfg, keys); }
+            catch (ProviderException e) { return new ProviderStatus(false, null, e.Message, []); }
             using var req = new HttpRequestMessage(HttpMethod.Get, ProviderPolicy.EffectiveBaseUrl(cfg).TrimEnd('/') + "/models");
             if (key != null) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
             using var resp = await http.CreateClient("provider").SendAsync(req, cts.Token);
@@ -55,6 +47,25 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         {
             return new ProviderStatus(false, null, $"provider '{cfg.Name}' is not reachable: {e.Message}", []);
         }
+    }
+
+    /// <summary>
+    /// The key a call to this provider sends, or null for none; chat calls and the status check both use this. The environment
+    /// variable wins, then a key stored in Access & keys. A provider NEEDS a key when it names an environment variable or is Cloud:
+    /// then a stored key that cannot be read is an error, so the call never goes out without it. A local provider that needs no
+    /// key goes out without one, as it would with nothing stored (its unreadable stored key is shown on the Settings page).
+    /// </summary>
+    public static string? KeyFor(ProviderConfig cfg, IProviderKeyStore? keys)
+    {
+        var key = cfg.ApiKeyEnv.Length > 0 ? Environment.GetEnvironmentVariable(cfg.ApiKeyEnv) : null;
+        if (!string.IsNullOrEmpty(key)) return key;
+        var needsKey = cfg.ApiKeyEnv.Length > 0 || cfg.Cloud;
+        try { key = keys?.Get(cfg.Name); }
+        catch (ProviderException) when (!needsKey) { return null; }
+        if (!string.IsNullOrEmpty(key)) return key;
+        if (cfg.ApiKeyEnv.Length > 0)
+            throw new ProviderException($"no API key for provider '{cfg.Name}': set the environment variable {cfg.ApiKeyEnv} or add a key in Settings → Access & keys");
+        return null;
     }
 
     public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
@@ -83,13 +94,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
     {
 
         var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider!, model: r.Model);
-        string? key = null;
-        // The environment variable wins; otherwise a key the Owner stored in Settings. A provider with neither keeps working
-        // without a key (local servers), unless it names an environment variable, which means it needs one.
-        if (!string.IsNullOrEmpty(cfg.ApiKeyEnv)) key = Environment.GetEnvironmentVariable(cfg.ApiKeyEnv);
-        if (string.IsNullOrEmpty(key)) key = keys?.Get(cfg.Name);
-        if (string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(cfg.ApiKeyEnv))
-            throw new ProviderException($"no API key for provider '{cfg.Name}': set the environment variable {cfg.ApiKeyEnv} or add a key in Settings → Access & keys");
+        var key = KeyFor(cfg, keys);
 
         if (cfg.Cloud)
             await evidence.AppendAsync(EvidenceKind.Executed, "provider.cloud_call", null,

@@ -148,21 +148,21 @@ public static class Endpoints
         api.MapGet("/settings", (IProviderKeyStore keys, IOptions<AutonomixOptions> o) =>
         {
             var v = o.Value;
-            // A stored key counts only if it can be decrypted now, and each is read once. A damaged key file must not take the
-            // whole page down, and its error is shown only where a stored key is what the provider would use.
-            var keyState = v.Providers.DistinctBy(p => p.Name).ToDictionary(p => p.Name, p =>
+            // Worked out for each configuration entry on its own, with the router's own rule (ProviderRouter.KeyFor). A stored key
+            // that cannot be read is always shown: a provider that needs a key fails, one that does not goes out without it.
+            (bool set, string? error) KeyState(ProviderConfig p)
             {
-                var envSet = p.ApiKeyEnv.Length > 0 && Environment.GetEnvironmentVariable(p.ApiKeyEnv) is { Length: > 0 };
-                if (envSet) return (set: true, error: (string?)null);
-                try { return (set: keys.Get(p.Name) != null || p.ApiKeyEnv.Length == 0, error: null); }
-                catch (Exception e) { return (set: p.ApiKeyEnv.Length == 0, error: p.ApiKeyEnv.Length > 0 || p.Cloud ? e.Message : null); }
-            });
+                if (p.ApiKeyEnv.Length > 0 && Environment.GetEnvironmentVariable(p.ApiKeyEnv) is { Length: > 0 }) return (true, null);
+                var needsKey = p.ApiKeyEnv.Length > 0 || p.Cloud;
+                try { return (keys.Get(p.Name) != null || p.ApiKeyEnv.Length == 0, null); }
+                catch (ProviderException e) { return needsKey ? (false, e.Message) : (true, e.Message + " This provider needs no key, so calls go out without one."); }
+            }
             return new
             {
                 editable = false,
                 note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
                 v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud, v.Wiki,
-                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = keyState[x.Name].set, storedKeyError = keyState[x.Name].error }),
+                providers = v.Providers.Select(x => (x, k: KeyState(x))).Select(t => new { t.x.Name, t.x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(t.x), t.x.Cloud, t.x.Enabled, t.x.Fallback, keyFrom = t.x.ApiKeyEnv, keySet = t.k.set, storedKeyError = t.k.error }),
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
         });
