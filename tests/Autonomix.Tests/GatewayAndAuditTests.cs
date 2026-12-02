@@ -32,7 +32,9 @@ public sealed class GatewayApiFixture : IAsyncLifetime
             "--Autonomix:McpGateway:Enabled", "true", "--Autonomix:McpGateway:CallsPerMinutePerToken", "1000",
             // a local provider whose key comes from Access & keys, with a name that needs URL encoding
             "--Autonomix:Providers:0:Name", "lab#1", "--Autonomix:Providers:0:BaseUrl", "http://127.0.0.1:9/v1",
-            "--Autonomix:Providers:0:ApiKeyEnv", "AMX_TEST_NEVER_SET_" + Guid.NewGuid().ToString("N")[..6]]);
+            "--Autonomix:Providers:0:ApiKeyEnv", "AMX_TEST_NEVER_SET_" + Guid.NewGuid().ToString("N")[..6],
+            // a local provider that needs no key
+            "--Autonomix:Providers:1:Name", "lan", "--Autonomix:Providers:1:BaseUrl", "http://127.0.0.1:9/v1"]);
         await ApiApp.InitialiseAsync(App);
         await App.StartAsync();
         Base = $"http://127.0.0.1:{port}";
@@ -191,6 +193,15 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
             File.Move(secretFile + ".away", secretFile);
             Assert.True((await LabAsync(owner)).GetProperty("keySet").GetBoolean());
 
+            // a provider that needs no key, with a stored key that cannot be read: usable (no key sent), and the page says so
+            Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync("/api/provider-keys/lan", new { key = "lan-key-abcdef123456" })).StatusCode);
+            File.Move(secretFile, secretFile + ".away");
+            var lan = await ProviderAsync(owner, "lan");
+            Assert.True(lan.GetProperty("keySet").GetBoolean());
+            Assert.Contains("without one", lan.GetProperty("storedKeyError").GetString());
+            File.Move(secretFile + ".away", secretFile);
+            await owner.DeleteAsync("/api/provider-keys/lan");
+
             // an entry with its fields missing: the page loads, the key API lists it
             File.WriteAllText(keysFile, "{\"Version\":1,\"Keys\":{\"lab#1\":{}}}");
             Assert.Contains("damaged", (await LabAsync(owner)).GetProperty("storedKeyError").GetString());
@@ -215,12 +226,13 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
             await owner.DeleteAsync("/api/provider-keys/" + Uri.EscapeDataString("lab#1"));
         }
 
-        static async Task<JsonElement> LabAsync(HttpClient c)
+        static Task<JsonElement> LabAsync(HttpClient c) => ProviderAsync(c, "lab#1");
+        static async Task<JsonElement> ProviderAsync(HttpClient c, string name)
         {
             var r = await c.GetAsync("/api/settings");
             Assert.Equal(HttpStatusCode.OK, r.StatusCode);
             return JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement.GetProperty("providers").EnumerateArray()
-                .Single(p => p.GetProperty("name").GetString() == "lab#1").Clone();
+                .Single(p => p.GetProperty("name").GetString() == name).Clone();
         }
     }
 

@@ -313,38 +313,86 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
-    [Fact]
-    public void One_wrongly_typed_entry_damages_only_itself_and_unreadable_files_are_the_stores_error()
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("5")]
+    [InlineData("{\"Keys\":null}")]
+    [InlineData("{\"Keys\":5}")]
+    [InlineData("{\"Keys\":{\"good\":{\"Nonce\":5}}}")]                                   // a field of the wrong type
+    [InlineData("{\"Keys\":{\"good\":{\"UpdatedAt\":\"garbage\"}}}")]
+    [InlineData("{\"Keys\":{\"good\":{},\"good\":{}}}")]                                // a provider listed twice
+    [InlineData("")]
+    public void A_file_this_store_did_not_write_is_damaged_and_never_written_back(string content)
     {
         var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var s = Store(dir);
-            s.Set("good", "good-key-abcdef123456");
+            Store(dir).Set("good", "good-key-abcdef123456");
             var keysFile = Path.Combine(dir, "provider-keys.json");
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(keysFile))!;
-            root["Keys"]!["bad"] = System.Text.Json.Nodes.JsonNode.Parse("{\"Nonce\":5}");
-            File.WriteAllText(keysFile, root.ToJsonString());
+            File.WriteAllText(keysFile, content);
 
-            Assert.Equal("good-key-abcdef123456", Store(dir).Get("good"));
-            Assert.Contains("damaged", Assert.Throws<ProviderException>(() => Store(dir).Get("bad")).Message);
-            Assert.Equal(new[] { "bad", "good" }, Store(dir).List().Select(k => k.Provider));
-            Store(dir).Set("bad", "fixed-key-abcdef123456");                 // replacing the damaged entry works
-            Assert.Equal("fixed-key-abcdef123456", Store(dir).Get("bad"));
-            Assert.Equal("good-key-abcdef123456", Store(dir).Get("good"));
+            Assert.Contains("damaged", Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List()).Message);
+            Assert.Throws<ProviderException>(() => Store(dir).Get("good"));           // never "no key stored"
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("other", "other-key-abcdef123456"));
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Remove("good"));
+            Assert.Equal(content, File.ReadAllText(keysFile));                        // what could not be read is kept as it was
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
 
-            // Keys of the wrong type: the whole file is damaged (a clear error, not a crash)
-            File.WriteAllText(keysFile, "{\"Keys\":5}");
-            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
-
-            // a folder where the key file should be: the store's error (400), not a 500
-            File.Delete(keysFile);
+    [Fact]
+    public void Unreadable_files_are_the_stores_error_and_damaged_entries_do_not_block_a_new_master_key()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // a folder where the key file should be: the store's error (400), not a 500, and not "no keys stored"
+            var keysFile = Path.Combine(dir, "provider-keys.json");
             Directory.CreateDirectory(keysFile);
             Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
             Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("x", "some-key-abcdef123456"));
             Assert.Throws<ProviderException>(() => Store(dir).Get("good"));
+            Directory.Delete(keysFile);
+
+            // secrets.key lost; the only other entry is damaged (it could never be decrypted): setting a key is allowed
+            Store(dir).Set("a", "key-a-abcdef123456");
+            File.Delete(Path.Combine(dir, "secrets.key"));
+            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(keysFile))!;
+            root["Keys"]!["b"] = null;
+            File.WriteAllText(keysFile, root.ToJsonString());
+            Store(dir).Set("a", "new-key-a-abcdef1234");
+            Assert.Equal("new-key-a-abcdef1234", Store(dir).Get("a"));
+            Assert.Equal(new[] { "a", "b" }, Store(dir).List().Select(k => k.Provider));   // the damaged entry is kept, not rewritten away
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task An_unreadable_stored_key_stops_only_providers_that_need_a_key()
+    {
+        using var h = new TestHost();
+        var env = "AMX_TEST_UNSET_" + Guid.NewGuid().ToString("N")[..6];
+        var o = new AutonomixOptions { DataDir = h.DataDir, Ollama = new() { DefaultModel = "@lan/m" },
+            Providers = [new() { Name = "lan", BaseUrl = "http://127.0.0.1:9/v1" }, new() { Name = "keyed", BaseUrl = "http://127.0.0.1:8/v1", ApiKeyEnv = env }] };
+        var store = Store(h.DataDir);
+        store.Set("lan", "lan-key-abcdef123456");
+        store.Set("keyed", "keyed-key-abcdef123456");
+        var cap = new Capture();
+        var router = new ProviderRouter(null!, cap, Options.Create(o), h.Get<EvidenceService>(), store);
+        File.Delete(Path.Combine(h.DataDir, "secrets.key"));
+
+        // needs no key: goes out without one, as with nothing stored (chat and status alike)
+        await router.ChatAsync(new ChatRequest("@lan/m", [new("user", "hi")], []), null, default);
+        Assert.Null(cap.Requests[^1].Headers.Authorization);
+        await router.GetStatusAsync(default);
+        Assert.Null(cap.Requests[^1].Headers.Authorization);
+
+        // needs a key: stops with the reason, nothing sent
+        var n = cap.Requests.Count;
+        var e = await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(new ChatRequest("@keyed/m", [new("user", "hi")], []), null, default));
+        Assert.Contains("secrets.key is missing", e.Message);
+        Assert.Equal(n, cap.Requests.Count);
     }
 
     [Theory]
