@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, del, get, post, put } from "../api";
+import { del, get, post, put } from "../api";
 import { Err, Modal, useAction, useLoad, when } from "../ui";
 
 const SCOPE_TEXT: Record<string, string> = {
@@ -96,25 +96,33 @@ function ProviderKeys() {
   const act = useAction();
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState("");
-  const rows: any[] = data.data ?? [];
-  // Only the key store's own "damaged" refusal offers a reset. A permissions or disk error, a network failure or an expired sign-in
-  // says nothing is wrong with the files, and resetting healthy files would throw every stored key away.
-  const damaged = data.error instanceof ApiError && data.error.code === "provider_keys_damaged";
+  const rows: any[] = data.data?.keys ?? [];
+  const problem: { message: string; code: string | null } | null = data.data?.problem ?? null;
+  // The reset is offered strongly only for damaged key files. For a missing secrets.key, restoring it from a backup is the better
+  // fix, so that comes first. A problem with no code (permissions, a disk error) is shown with no reset: the files may be healthy.
+  const damaged = problem?.code === "provider_keys_damaged";
+  const secretMissing = problem?.code === "provider_keys_secret_missing";
+  const reset = (strong: boolean) => (
+    <button className={"btn " + (strong ? "bad" : "ghost")} disabled={act.busy} onClick={() => {
+      if (confirm("Reset stored provider keys? provider-keys.json and secrets.key are moved aside as backups in the data folder, and every stored key has to be entered again. Keys from environment variables are not affected."))
+        act.run(async () => { await post("/provider-keys/reset"); await data.reload(); });
+    }}>Reset stored keys…</button>
+  );
   return (
     <>
       <h3>Provider API keys</h3>
-      <Err e={(editing ? null : act.error) ?? (damaged ? null : data.error)} />
-      {(damaged || rows.length > 0) && (
-        <div className={damaged ? "card" : "dim"} style={{ marginBottom: 8 }}>
-          {damaged && <div style={{ marginBottom: 6 }}>The server says the stored key files cannot be used as they are: <i>{(data.error as ApiError).message}</i>. Resetting moves them aside as dated backups in the data folder (nothing is deleted); then enter the keys again.</div>}
-          <button className={"btn " + (damaged ? "bad" : "ghost")} disabled={act.busy} onClick={() => {
-            if (confirm("Reset stored provider keys? provider-keys.json and secrets.key are moved aside as backups in the data folder, and every stored key has to be entered again. Keys from environment variables are not affected."))
-              act.run(async () => { await post("/provider-keys/reset"); await data.reload(); });
-          }}>Reset stored keys…</button>
+      <Err e={(editing ? null : act.error) ?? data.error} />
+      {problem && (
+        <div className="card" style={{ marginBottom: 8 }}>
+          <div className="bad" style={{ marginBottom: 6 }}>{problem.message}</div>
+          {damaged && <div style={{ marginBottom: 6 }}>Resetting moves both key files aside as dated backups in the data folder (nothing is deleted); then enter the keys again.</div>}
+          {secretMissing && <div style={{ marginBottom: 6 }}>First, restore <code>secrets.key</code> from a backup of the data folder if you have one: the stored keys then work again as they are. Reset only if you cannot; it moves <code>provider-keys.json</code> aside too, so restoring <code>secrets.key</code> afterwards means renaming both files back by hand.</div>}
+          {(damaged || secretMissing) && reset(damaged)}
         </div>
       )}
+      {!problem && rows.some((r) => r.stored) && <div className="dim" style={{ marginBottom: 8 }}>{reset(false)}</div>}
       <div className="dim" style={{ marginBottom: 8 }}>Keys are stored encrypted in the data folder (<code>provider-keys.json</code>, with the encryption key in <code>secrets.key</code>). Anyone who can read the whole data folder as your user can decrypt them. An environment variable, when set, is used instead. A key never turns cloud use on: that stays with the cloud setting.</div>
-      {rows.length === 0 ? <div className="card dim">No provider here needs a key. Cloud providers and providers with an API key variable appear here once they are configured (see docs/09-CONFIGURATION.md).</div> : (
+      {rows.length === 0 ? (problem ? null : <div className="card dim">No provider here needs a key. Cloud providers and providers with an API key variable appear here once they are configured (see docs/09-CONFIGURATION.md).</div>) : (
         <table>
           <thead><tr><th>Provider</th><th>Kind</th><th>Key in use</th><th>Stored key</th><th>Updated</th><th /></tr></thead>
           <tbody>{rows.map((r) => (

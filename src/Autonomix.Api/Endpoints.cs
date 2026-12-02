@@ -72,7 +72,7 @@ public static class Endpoints
         {
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             // The key store's "damaged" refusal carries a code, so the UI offers a reset for that case and no other.
-            var code = e is Autonomix.Platform.Providers.ProviderKeyStoreException { Damaged: true } ? "provider_keys_damaged" : null;
+            var code = (e as Autonomix.Platform.Providers.ProviderKeyStoreException)?.Code;
             var (status, msg) = e switch
             {
                 Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Kickoff.DocReviewException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
@@ -190,14 +190,20 @@ public static class Endpoints
 
         api.MapGet("/provider-keys", (IOptions<AutonomixOptions> o, IProviderKeyStore keys) =>
         {
-            var stored = keys.List().ToDictionary(k => k.Provider);
-            return o.Value.Providers.Where(p => p.Cloud || p.ApiKeyEnv.Length > 0 || stored.ContainsKey(p.Name)).Select(p =>
+            // The providers are always listed, even when the key files have a problem: it is reported next to them, so the Owner
+            // still sees which keys come from environment variables and can remove a single stored key.
+            Dictionary<string, StoredKeyInfo> stored;
+            ProviderKeyStoreException? problem;
+            try { stored = keys.List().ToDictionary(k => k.Provider); problem = keys.Problem(); }
+            catch (ProviderKeyStoreException x) { stored = new(); problem = x; }
+            var rows = o.Value.Providers.Where(p => p.Cloud || p.ApiKeyEnv.Length > 0 || stored.ContainsKey(p.Name)).Select(p =>
             {
                 var envSet = p.ApiKeyEnv.Length > 0 && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(p.ApiKeyEnv));
                 stored.TryGetValue(p.Name, out var st);
                 return new { provider = p.Name, p.Kind, p.Cloud, p.Enabled, apiKeyEnv = p.ApiKeyEnv, envSet, stored = st != null, hint = st?.Hint, updatedAt = st?.UpdatedAt,
                              source = envSet ? "environment" : st != null ? "stored" : "none" };
-            });
+            }).ToList();
+            return new { keys = rows, problem = problem == null ? null : new { message = problem.Message, code = problem.Code } };
         });
         api.MapPut("/provider-keys/{name}", async (string name, ProviderKeyDto d, IOptions<AutonomixOptions> o, IProviderKeyStore keys, EvidenceService ev, CancellationToken ct) =>
         {

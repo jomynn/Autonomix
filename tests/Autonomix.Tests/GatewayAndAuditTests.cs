@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -190,6 +191,9 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
             var gone = await LabAsync(owner);
             Assert.False(gone.GetProperty("keySet").GetBoolean());
             Assert.Contains("secrets.key is missing", gone.GetProperty("storedKeyError").GetString());
+            var keysPage = JsonNode.Parse(await owner.GetStringAsync("/api/provider-keys"))!;
+            Assert.Contains(keysPage["keys"]!.AsArray(), k => (string?)k!["provider"] == "lab#1" && (bool)k["stored"]!);   // still listed, removable
+            Assert.Equal("provider_keys_secret_missing", (string?)keysPage["problem"]!["code"]);
             File.Move(secretFile + ".away", secretFile);
             Assert.True((await LabAsync(owner)).GetProperty("keySet").GetBoolean());
 
@@ -215,9 +219,9 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
             var lab = await LabAsync(owner);
             Assert.False(lab.GetProperty("keySet").GetBoolean());
             Assert.Contains("provider-keys.json", lab.GetProperty("storedKeyError").GetString());
-            var list = await owner.GetAsync("/api/provider-keys");
-            Assert.Equal(HttpStatusCode.BadRequest, list.StatusCode);
-            Assert.Contains("provider-keys.json", await list.Content.ReadAsStringAsync());
+            var list = JsonNode.Parse(await owner.GetStringAsync("/api/provider-keys"))!;
+            Assert.NotEmpty(list["keys"]!.AsArray());
+            Assert.Contains("provider-keys.json", (string)list["problem"]!["message"]!);
         }
         finally
         {
@@ -261,15 +265,19 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
         try
         {
             File.WriteAllText(files[0], "[]");
-            var damaged = await owner.GetAsync("/api/provider-keys");
-            Assert.Equal(HttpStatusCode.BadRequest, damaged.StatusCode);
-            var body = await damaged.Content.ReadAsStringAsync();
-            Assert.Contains("Reset stored keys", body);
-            Assert.Contains("\"code\":\"provider_keys_damaged\"", body);           // what the Access page offers the reset for
+            // the providers are still listed, with the problem next to them
+            var damaged = JsonNode.Parse(await owner.GetStringAsync("/api/provider-keys"))!;
+            Assert.NotEmpty(damaged["keys"]!.AsArray());
+            Assert.Contains("Reset stored keys", (string)damaged["problem"]!["message"]!);
+            Assert.Equal("provider_keys_damaged", (string?)damaged["problem"]!["code"]);  // what the Access page offers the reset for
+            // the same code on a 400 from a route that has to read the file
+            var put = await owner.PutAsJsonAsync("/api/provider-keys/lan", new { key = "lan-key-abcdef123456" });
+            Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+            Assert.Contains("\"code\":\"provider_keys_damaged\"", await put.Content.ReadAsStringAsync());
             var r = await owner.PostAsync("/api/provider-keys/reset", null);
             Assert.Equal(HttpStatusCode.OK, r.StatusCode);
             Assert.Contains("provider-keys.json.reset-", await r.Content.ReadAsStringAsync());
-            Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/api/provider-keys")).StatusCode);
+            Assert.Null(JsonNode.Parse(await owner.GetStringAsync("/api/provider-keys"))!["problem"]);
             var ev = await _f.App.Services.GetRequiredService<EvidenceService>().ListAsync(null, 50);
             Assert.Contains(ev, e => e.Type == "provider_key.reset");
         }

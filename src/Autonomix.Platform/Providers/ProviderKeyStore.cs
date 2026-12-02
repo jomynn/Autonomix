@@ -15,6 +15,8 @@ public interface IProviderKeyStore
     IReadOnlyList<StoredKeyInfo> List();
     /// <summary>Moves provider-keys.json and secrets.key aside as dated backups (never deletes them) and starts empty. Returns the backup paths.</summary>
     IReadOnlyList<string> Reset();
+    /// <summary>Why stored keys cannot be used now (for example secrets.key is missing while keys are stored), or null. Never throws.</summary>
+    ProviderKeyStoreException? Problem();
 }
 
 public sealed record StoredKeyInfo(string Provider, string? Hint, DateTime UpdatedAt);
@@ -22,12 +24,18 @@ public sealed record StoredKeyInfo(string Provider, string? Hint, DateTime Updat
 /// <summary>
 /// The key store's own files are unusable. From the key-management API it is a request error (400) saying what to do; where a key is
 /// read for a model call (<see cref="ProviderKeyStore.Get"/>) it becomes a <see cref="ProviderException"/> like any provider failure.
-/// <see cref="Damaged"/> is set only when one of the files is damaged, missing or a folder: the case that "Reset stored keys" fixes.
-/// A file that cannot be read (permissions, a disk error) is not damaged, and resetting would throw healthy keys away.
+/// <see cref="Code"/> says what the Owner can do about it:
+/// <list type="bullet">
+/// <item><see cref="DamagedCode"/>: provider-keys.json is damaged or a folder, or secrets.key is damaged or a folder. "Reset stored keys" fixes it.</item>
+/// <item><see cref="SecretMissingCode"/>: secrets.key is missing while keys are stored. Restoring it from a backup is the better fix; reset is the fallback.</item>
+/// <item>null: anything else, such as a file that cannot be read (permissions, a disk error). Resetting would throw healthy keys away.</item>
+/// </list>
 /// </summary>
-public sealed class ProviderKeyStoreException(string message, bool damaged = false) : Exception(message)
+public sealed class ProviderKeyStoreException(string message, string? code = null, Exception? inner = null) : Exception(message, inner)
 {
-    public bool Damaged { get; } = damaged;
+    public const string DamagedCode = "provider_keys_damaged";
+    public const string SecretMissingCode = "provider_keys_secret_missing";
+    public string? Code { get; } = code;
     /// <summary>Where the Owner manages stored keys. Every message that sends them there uses this.</summary>
     public const string Page = "Governance → Access → Provider API keys";
     internal const string ResetAdvice = "Use \"Reset stored keys\" in " + Page + " (it keeps both files as backups), then enter the keys again.";
@@ -119,14 +127,15 @@ public sealed class ProviderKeyStore : IProviderKeyStore
     public IReadOnlyList<StoredKeyInfo> List()
     {
         // A damaged entry (null, or missing fields) is still listed, so the Owner can see it and replace or remove it.
-        // If keys are stored, secrets.key must be there to read them: a missing or damaged one is reported here, so the page that
-        // lists the keys says what the model calls say, instead of looking healthy.
-        lock (_lock) return FileAccess(() =>
-        {
-            var m = Load();
-            if (m.Keys.Values.Any(Usable)) MasterKey(create: false);
-            return m.Keys.Select(kv => new StoredKeyInfo(kv.Key, kv.Value?.Hint, kv.Value?.UpdatedAt ?? default)).OrderBy(x => x.Provider).ToList();
-        });
+        lock (_lock) return FileAccess(() => Load().Keys.Select(kv => new StoredKeyInfo(kv.Key, kv.Value?.Hint, kv.Value?.UpdatedAt ?? default)).OrderBy(x => x.Provider).ToList());
+    }
+
+    public ProviderKeyStoreException? Problem()
+    {
+        // If keys are stored, secrets.key must be readable to use them: the page that lists the keys says what the model calls would.
+        lock (_lock)
+            try { FileAccess(() => { if (Load().Keys.Values.Any(Usable)) MasterKey(create: false); return 0; }); return null; }
+            catch (ProviderKeyStoreException x) { return x; }
     }
 
     public IReadOnlyList<string> Reset()
@@ -171,9 +180,10 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             var stuck = new List<(string From, string To)>();
             foreach (var (from, to) in Enumerable.Reverse(done))
                 try { move(to, from); } catch { stuck.Add((from, to)); }
-            if (stuck.Count == 0) throw;
+            if (stuck.Count == 0)
+                throw new ProviderKeyStoreException("the reset failed (" + first.GetType().Name + ": " + first.Message + ") and nothing was changed: every file is where it was.", inner: first);
             throw new ProviderKeyStoreException("the reset failed (" + first.GetType().Name + ": " + first.Message + ") and these files could not be put back. Move them back by hand: "
-                + string.Join("; ", stuck.Select(s => $"{s.To} → {s.From}")));
+                + string.Join("; ", stuck.Select(s => $"{s.To} → {s.From}")), inner: first);
         }
         return done.Select(m => m.To).ToList();
     }
@@ -193,7 +203,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
     private FileModel Load()
     {
         // A folder in the file's place is not "no keys stored": the keys that were there are unreachable, and saying none are would hide it.
-        if (Directory.Exists(_file)) throw new ProviderKeyStoreException("provider-keys.json in the data folder is a folder, not a file. " + ProviderKeyStoreException.ResetAdvice, damaged: true);
+        if (Directory.Exists(_file)) throw new ProviderKeyStoreException("provider-keys.json in the data folder is a folder, not a file. " + ProviderKeyStoreException.ResetAdvice, ProviderKeyStoreException.DamagedCode);
         if (!File.Exists(_file)) return new(1, new());
         // Read whole or not at all. Anything this store did not write (not an object, Keys missing or not an object, a field of the
         // wrong type, a provider listed twice) makes the file damaged, and a damaged file is never written back: rewriting what
@@ -203,7 +213,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             if (JsonSerializer.Deserialize<FileModel>(File.ReadAllText(_file), Strict) is { Keys: not null } m) return m;
         }
         catch (Exception x) when (x is JsonException or ArgumentException or NotSupportedException or InvalidOperationException) { /* damaged, below */ }
-        throw new ProviderKeyStoreException("provider-keys.json in the data folder is damaged, so stored provider keys cannot be read. " + ProviderKeyStoreException.ResetAdvice, damaged: true);
+        throw new ProviderKeyStoreException("provider-keys.json in the data folder is damaged, so stored provider keys cannot be read. " + ProviderKeyStoreException.ResetAdvice, ProviderKeyStoreException.DamagedCode);
     }
 
     private static readonly JsonSerializerOptions Strict = new() { AllowDuplicateProperties = false };
@@ -239,6 +249,9 @@ public sealed class ProviderKeyStore : IProviderKeyStore
     /// <param name="replacing">The provider whose key is being set: its own old entry does not count as a key that would be orphaned.</param>
     private byte[] MasterKey(bool create, string? replacing = null)
     {
+        // A folder in its place is damage, not "missing": a new key could not be written there anyway.
+        if (Directory.Exists(_keyFile))
+            throw new ProviderKeyStoreException("secrets.key in the data folder is a folder, not a file. " + ProviderKeyStoreException.ResetAdvice, ProviderKeyStoreException.DamagedCode);
         if (File.Exists(_keyFile))
         {
             var k = File.ReadAllBytes(_keyFile);
@@ -246,12 +259,12 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             // A key file left empty or short by an interrupted first write protects nothing yet: if no key is stored under it,
             // replace it. If keys are stored, they cannot be decrypted any more and the Owner has to enter them again.
             if (!create || Orphans(replacing))
-                throw new ProviderKeyStoreException("secrets.key in the data folder is damaged, so stored provider keys cannot be read. " + ProviderKeyStoreException.ResetAdvice, damaged: true);
+                throw new ProviderKeyStoreException("secrets.key in the data folder is damaged, so stored provider keys cannot be read. " + ProviderKeyStoreException.ResetAdvice, ProviderKeyStoreException.DamagedCode);
         }
         // A new master key would leave every other stored key undecryptable for good (and break this one if the old secrets.key
         // came back). So it is made only when no other key is stored under the old one.
         else if (!create || Orphans(replacing))
-            throw new ProviderKeyStoreException("secrets.key is missing from the data folder, so stored provider keys cannot be read. Put it back if you have it. Otherwise: " + ProviderKeyStoreException.ResetAdvice, damaged: true);
+            throw new ProviderKeyStoreException("secrets.key is missing from the data folder, so stored provider keys cannot be read. If a backup of the data folder has it, put it back and the stored keys work again. Otherwise: " + ProviderKeyStoreException.ResetAdvice, ProviderKeyStoreException.SecretMissingCode);
         var key = RandomNumberGenerator.GetBytes(32);
         WriteAtomically(_keyFile, key);
         return key;
