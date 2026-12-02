@@ -30,7 +30,12 @@ function Login({ onDone }: { onDone: () => void }) {
   return (
     <div className="login card">
       <h2>Autonomix</h2>
-      <p className="dim">Paste the Owner token. It is the contents of the <code>owner-token</code> file in the data folder. It stays in this tab only.</p>
+      <p className="dim">Paste the Owner token. It stays in this tab only and is never put in a URL.</p>
+      <ul className="dim" style={{ paddingLeft: 18, margin: "8px 0 12px" }}>
+        <li>Started with <code>scripts/run.sh</code> on a Mac: it is already on your clipboard, so press Cmd+V.</li>
+        <li>Otherwise it is the file <code>owner-token</code> in the data folder (default <code>data/owner-token</code>). Show it with <code>cat data/owner-token</code>.</li>
+        <li>The script prints the exact path when it starts.</li>
+      </ul>
       <Err e={err} />
       <input className="wide mono" type="password" value={t} onChange={(e) => setT(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} autoFocus />
       <div className="gap"><button className="btn" onClick={go} disabled={!t.trim()}>Sign in</button></div>
