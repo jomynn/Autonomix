@@ -110,14 +110,14 @@ function ProviderKeys() {
               <td>{editing === r.provider ? (
                 <div className="row">
                   <input type="password" autoComplete="off" className="mono" placeholder="paste the key" value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
-                  <button className="btn" disabled={act.busy || value.trim().length < 8} onClick={() => act.run(async () => { await put("/provider-keys/" + r.provider, { key: value }); setValue(""); setEditing(null); await data.reload(); })}>Save</button>
+                  <button className="btn" disabled={act.busy || value.trim().length < 8} onClick={() => act.run(async () => { await put("/provider-keys/" + encodeURIComponent(r.provider), { key: value }); setValue(""); setEditing(null); await data.reload(); })}>Save</button>
                   <button className="btn ghost" onClick={() => { setValue(""); setEditing(null); }}>Cancel</button>
                 </div>
               ) : (
                 <div className="row">
                   <button className="btn ghost" onClick={() => { setEditing(r.provider); setValue(""); }}>{r.stored ? "Replace" : "Add key"}</button>
                   {r.stored && <button className="btn ghost" disabled={act.busy} onClick={() => {
-                    if (confirm(`Remove the stored key for ${r.provider}?`)) act.run(async () => { await del("/provider-keys/" + r.provider); await data.reload(); });
+                    if (confirm(`Remove the stored key for ${r.provider}?`)) act.run(async () => { await del("/provider-keys/" + encodeURIComponent(r.provider)); await data.reload(); });
                   }}>Remove</button>}
                 </div>)}
               </td>

@@ -29,7 +29,10 @@ public sealed class GatewayApiFixture : IAsyncLifetime
         var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); l.Start();
         var port = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop();
         App = ApiApp.Build(["--urls", $"http://127.0.0.1:{port}", "--Autonomix:DataDir", DataDir, "--environment", "Production",
-            "--Autonomix:McpGateway:Enabled", "true", "--Autonomix:McpGateway:CallsPerMinutePerToken", "1000"]);
+            "--Autonomix:McpGateway:Enabled", "true", "--Autonomix:McpGateway:CallsPerMinutePerToken", "1000",
+            // a local provider whose key comes from Access & keys, with a name that needs URL encoding
+            "--Autonomix:Providers:0:Name", "lab#1", "--Autonomix:Providers:0:BaseUrl", "http://127.0.0.1:9/v1",
+            "--Autonomix:Providers:0:ApiKeyEnv", "AMX_TEST_NEVER_SET_" + Guid.NewGuid().ToString("N")[..6]]);
         await ApiApp.InitialiseAsync(App);
         await App.StartAsync();
         Base = $"http://127.0.0.1:{port}";
@@ -141,6 +144,48 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
     }
 
     [Fact]
+    public async Task Wrongly_typed_fields_get_JSON_RPC_errors_not_a_500()
+    {
+        using var mcp = _f.Client(await TokenAsync(AccessScopes.McpInvoke));
+        var (s1, b1) = await RpcAsync(mcp, new { jsonrpc = 2, id = 1, method = "ping" });
+        Assert.Equal((HttpStatusCode.OK, -32600), (s1, b1.GetProperty("error").GetProperty("code").GetInt32()));
+        var (s2, b2) = await RpcAsync(mcp, new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name = 5, arguments = new { message = "hi" } } });
+        Assert.Equal((HttpStatusCode.OK, -32602), (s2, b2.GetProperty("error").GetProperty("code").GetInt32()));
+        var (s3, b3) = await RpcAsync(mcp, new { jsonrpc = "2.0", id = 3, method = "initialize", @params = new { protocolVersion = 1 } });
+        Assert.Equal(HttpStatusCode.OK, s3);
+        Assert.Equal(McpGatewayEndpoint.ProtocolVersions[0], b3.GetProperty("result").GetProperty("protocolVersion").GetString());
+        var (_, b4) = await RpcAsync(mcp, new { jsonrpc = "2.0", id = 4, method = "tools/call", @params = new { name = "npc", arguments = new { message = 42 } } });
+        Assert.Equal(-32602, b4.GetProperty("error").GetProperty("code").GetInt32());   // unknown tool; the message type is never cast
+    }
+
+    [Fact]
+    public async Task A_stored_key_shows_as_set_and_a_provider_name_needing_encoding_works()
+    {
+        using var owner = _f.Client(_f.Token);
+        Assert.False(await KeySetAsync(owner));
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync("/api/provider-keys/" + Uri.EscapeDataString("lab#1"), new { key = "stored-key-abcdef123456" })).StatusCode);
+        Assert.True(await KeySetAsync(owner));
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync("/api/provider-keys/" + Uri.EscapeDataString("lab#1"))).StatusCode);
+        Assert.False(await KeySetAsync(owner));
+
+        static async Task<bool> KeySetAsync(HttpClient c) =>
+            JsonDocument.Parse(await c.GetStringAsync("/api/settings")).RootElement.GetProperty("providers").EnumerateArray()
+                .Single(p => p.GetProperty("name").GetString() == "lab#1").GetProperty("keySet").GetBoolean();
+    }
+
+    [Fact]
+    public async Task Only_an_unknown_path_says_no_such_endpoint()
+    {
+        using var owner = _f.Client(_f.Token);
+        var missing = await owner.GetAsync("/api/work-items/doesnotexist");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.DoesNotContain("no such API endpoint", await missing.Content.ReadAsStringAsync());
+        var unknown = await owner.GetAsync("/api/no-such-thing");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Contains("no such API endpoint", await unknown.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task The_gateway_is_off_by_default()
     {
         var gw = new McpGatewayService(null!, null!, null!, null!, Microsoft.Extensions.Options.Options.Create(new AutonomixOptions()));
@@ -233,6 +278,40 @@ public class GatewayServiceTests
         gw.CountRequest("tokA"); gw.CountRequest("tokA"); gw.CountRequest("tokA");
         Assert.Throws<GatewayRateLimitException>(() => gw.CountRequest("tokA"));
         gw.CountRequest("tokB");                                                                          // per token
+    }
+
+    [Fact]
+    public async Task Waiting_for_a_busy_model_past_the_call_timeout_is_a_tool_error()
+    {
+        var gate = new TaskCompletionSource();
+        var p = new FakeProvider().Step(async (_, _) => { await gate.Task; return new ChatResult("late", [], 1, 1); }).Say("second");
+        using var h = Host(p, o => { o.McpGateway.MaxConcurrentCalls = 1; o.McpGateway.CallTimeoutSeconds = 1; });
+        var a = await AgentAsync(h, "qwen2.5:7b");
+        var gw = h.Get<McpGatewayService>();
+        await gw.PublishAsync(new("npc", "d", a.Id));
+
+        var first = gw.CallAsync("npc", "one", new("t", "x"));       // holds the only slot, ignoring its own timeout
+        while (p.Requests.Count == 0) await Task.Delay(10);
+        var e = await Assert.ThrowsAsync<McpGatewayException>(() => gw.CallAsync("npc", "two", new("t", "x")));
+        Assert.Contains("busy", e.Message);
+        gate.SetResult();
+        Assert.Equal("late", await first);                           // this fake model ignores cancellation, so the first call still finishes
+    }
+
+    [Fact]
+    public async Task A_call_to_an_unknown_or_disabled_tool_is_recorded()
+    {
+        using var h = Host(new FakeProvider().Say("x"));
+        var a = await AgentAsync(h, "qwen2.5:7b");
+        var gw = h.Get<McpGatewayService>();
+        var pub = await gw.PublishAsync(new("npc", "d", a.Id));
+        await gw.UpdateAsync(pub.Id, new("npc", "d", a.Id, Enabled: false));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => gw.CallAsync("npc", "hi", new("tok", "probe")));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => gw.CallAsync("guess_name", "hi", new("tok", "probe")));
+        var calls = (await h.Get<EvidenceService>().ListActivityAsync(50)).Where(e => e.Type == "mcp_gateway.call").ToList();
+        Assert.Equal(2, calls.Count);
+        Assert.All(calls, c => { Assert.Contains("\"ok\":false", c.DataJson); Assert.Contains("no published tool", c.DataJson); });
+        Assert.Contains(calls, c => c.DataJson.Contains("guess_name"));
     }
 
     [Fact]
