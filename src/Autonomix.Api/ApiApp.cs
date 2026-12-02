@@ -62,6 +62,7 @@ public static class ApiApp
         builder.Services.AddSingleton(new OwnerToken(opts.DataDir));
         builder.Services.AddSingleton<ApiProbe>();
 
+        builder.Services.AddSingleton<InsightsService>();
         var app = builder.Build();
         Security.Use(app);
         Endpoints.Map(app);

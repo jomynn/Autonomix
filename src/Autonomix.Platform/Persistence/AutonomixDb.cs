@@ -141,7 +141,7 @@ public static class DbBootstrap
     {
         var file = conn.DataSource;
         if (string.IsNullOrEmpty(file) || !File.Exists(file)) return;
-        var bak = $"{file}.before-upgrade-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
+        var bak = $"{file}.before-upgrade-{DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture)}";
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = $"VACUUM INTO '{bak.Replace("'", "''")}'";
         await cmd.ExecuteNonQueryAsync(ct);

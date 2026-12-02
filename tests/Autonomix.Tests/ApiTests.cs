@@ -214,4 +214,42 @@ public class ApiTests : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/models/check", new { model = "" })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Client(false).PostAsJsonAsync("/api/models/check", new { model = "x" })).StatusCode);
     }
+
+    [Fact]
+    public async Task Insights_need_the_token_and_return_every_section()
+    {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Client(false).GetAsync("/api/insights")).StatusCode);
+        using var c = _f.Client();
+        var m = await c.GetFromJsonAsync<JsonElement>("/api/insights?hours=24");
+        foreach (var k in new[] { "totals", "daily", "models", "policy", "timelines", "queue", "alerts", "health" })
+            Assert.True(m.TryGetProperty(k, out _), k);
+        Assert.Equal(1, m.GetProperty("daily").GetArrayLength());
+        // dates leave the API as UTC (with a Z), so a browser in any time zone reads them correctly
+        Assert.EndsWith("Z", m.GetProperty("generatedAt").GetString());
+    }
+}
+
+public class ListenAddressTests
+{
+    [Theory]
+    [InlineData("http://127.0.0.1:5199")]
+    [InlineData("http://localhost:5199")]
+    public void Loopback_is_always_allowed(string url) => ApiApp.RequireLoopbackUrls(url);
+
+    [Theory]
+    [InlineData("http://0.0.0.0:5199")]
+    [InlineData("http://+:5199")]
+    [InlineData("http://192.168.1.5:5199")]
+    [InlineData("http://127.0.0.1:5199;http://0.0.0.0:5199")]
+    public void All_interfaces_are_refused_unless_container_listen_is_on(string url) =>
+        Assert.Throws<InvalidOperationException>(() => ApiApp.RequireLoopbackUrls(url));
+
+    [Theory]
+    [InlineData("http://0.0.0.0:5199")]
+    [InlineData("http://+:5199")]
+    public void Container_listen_allows_all_interfaces(string url) => ApiApp.RequireLoopbackUrls(url, allowAllInterfaces: true);
+
+    [Fact]
+    public void Container_listen_still_refuses_a_specific_public_address() =>
+        Assert.Throws<InvalidOperationException>(() => ApiApp.RequireLoopbackUrls("http://192.168.1.5:5199", allowAllInterfaces: true));
 }

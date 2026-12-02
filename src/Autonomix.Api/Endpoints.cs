@@ -116,6 +116,8 @@ public static class Endpoints
             return found;
         });
 
+        api.MapGet("/insights", async (InsightsService m, int? hours, CancellationToken ct) => await m.BuildAsync(hours ?? 168, ct));
+
         api.MapGet("/settings", (IOptions<AutonomixOptions> o) =>
         {
             var v = o.Value;
