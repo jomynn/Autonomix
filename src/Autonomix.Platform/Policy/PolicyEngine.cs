@@ -69,7 +69,8 @@ public sealed class PolicyEngine
         var call = new AuthorizedCall(ctx, args, resolved, profile?.Id);
 
         // 7. Approval.
-        var needs = grants.ApprovalRequired.Contains(tool.Name) || profile?.RequiresApproval == true;
+        // A hand-off starts work for another agent, so the Owner always approves it, whatever the grants say.
+        var needs = grants.ApprovalRequired.Contains(tool.Name) || profile?.RequiresApproval == true || tool.Kind == ToolKind.Delegate;
         return needs
             ? new PolicyDecision(PolicyOutcome.RequireApproval, "the Owner must approve this call", call)
             : new PolicyDecision(PolicyOutcome.Allow, "allowed", call);

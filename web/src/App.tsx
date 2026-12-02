@@ -4,6 +4,7 @@ import { Err } from "./ui";
 import { Dashboard } from "./pages/Dashboard";
 import { Agents } from "./pages/Agents";
 import { Monitor } from "./pages/Monitor";
+import { Schedules } from "./pages/Schedules";
 import { Teams } from "./pages/Teams";
 import { Chat } from "./pages/Chat";
 import { Developer } from "./pages/Developer";
@@ -11,7 +12,7 @@ import { Approvals } from "./pages/Approvals";
 import { Evidence } from "./pages/Evidence";
 import { Settings } from "./pages/Settings";
 
-const pages = ["Dashboard", "Monitor", "Agents", "Teams", "Chat", "Developer", "Approvals", "Evidence", "Settings"] as const;
+const pages = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "Chat", "Developer", "Approvals", "Evidence", "Settings"] as const;
 type Page = (typeof pages)[number];
 
 export type Live = { tick: number; deltas: Record<string, string>; last?: { name: string; payload: any } };
@@ -84,6 +85,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         {page === "Monitor" && <Monitor live={live} />}
         {page === "Agents" && <Agents />}
         {page === "Teams" && <Teams />}
+        {page === "Schedules" && <Schedules />}
         {page === "Chat" && <Chat live={live} />}
         {page === "Developer" && <Developer live={live} />}
         {page === "Approvals" && <Approvals live={live} />}

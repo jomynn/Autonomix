@@ -11,6 +11,11 @@ using Microsoft.Extensions.Options;
 
 namespace Autonomix.Api;
 
+public sealed record ScheduleDto(string Name, string AgentId, string Prompt, int IntervalMinutes, bool Enabled = true)
+{
+    public Autonomix.Platform.Schedules.ScheduleInput ToInput() => new(Name, AgentId, Prompt, IntervalMinutes, Enabled);
+}
+
 public sealed record AgentDto(string Name, AgentRole Role, string Model, string Instructions, Grants Grants,
     int MaxIterations = 12, int MaxToolCalls = 40, int MaxDurationSeconds = 600, int ToolTimeoutSeconds = 60)
 {
@@ -41,7 +46,7 @@ public static class Endpoints
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             var (status, msg) = e switch
             {
-                AgentValidationException or TaskValidationException or WorkItemException or ArgumentException => (400, e.Message),
+                AgentValidationException or TaskValidationException or WorkItemException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -123,6 +128,16 @@ public static class Endpoints
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
         });
+
+        // schedules (Owner only: agents cannot create or change them)
+        api.MapGet("/schedules", async (Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) => await s.ListAsync(ct));
+        api.MapPost("/schedules", async (ScheduleDto d, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) => await s.CreateAsync(d.ToInput(), ct));
+        api.MapPut("/schedules/{id}", async (string id, ScheduleDto d, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) =>
+            await s.UpdateAsync(id, d.ToInput(), ct) is { } x ? Results.Ok(x) : Results.NotFound());
+        api.MapDelete("/schedules/{id}", async (string id, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) =>
+            await s.DeleteAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+        api.MapPost("/schedules/{id}/run", async (string id, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) =>
+            Results.Ok(new { started = await s.RunAsync(id, DateTime.UtcNow, onlyIfIdle: true, ct) }));
 
         // agents
         api.MapGet("/agents", async (AgentService s, CancellationToken ct) => (await s.ListAsync(ct)).Select(AgentView));

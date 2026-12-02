@@ -125,3 +125,10 @@ LADCP itself was **not** modified, fixed or run, and its backup is intact. These
 - Cancellation and restart recovery are tested with a scripted model and real containers; they were not tested through the browser UI.
 - Model quality: on a one-line bug the local 7B model fixed the work item in one of two live attempts. The first attempt failed because the prompt did not name the run profile (fixed). This is an anecdote, not a measurement.
 - Cloud providers are opt-in and off by default, no network-enabled run profiles, no commits by agents, no push.
+
+
+## Hand-off and schedules (added 2026-12-02)
+
+- **`hand_off` tool.** A General agent can ask another General agent to do a task. The role ceiling excludes Developer and Reviewer agents from holding it and from being its target, so the work-item pipeline cannot be bypassed. The policy engine forces **Owner approval on every call**, whatever the agent's grants say, and the approval is bound to the exact target and message. The new task gets its own empty sandbox with no write roots and runs under the target's own grants and approvals. An agent cannot hand a task to itself. Because each hop needs approval, a chain of hand-offs cannot run away unattended. *Tested:* approval is required and nothing starts before it, role ceiling, self, Developer and unknown targets.
+- **Schedules.** Only the Owner (through the authenticated API) can create, change, run or delete them; no tool exists for agents to do so. Only General agents can be scheduled. Each schedule has its own sandbox with no write access, a 5-minute minimum interval and a cap of 20. A schedule is skipped while its previous task is unfinished, and after downtime it runs once rather than once per missed slot. Calls that need approval wait for the Owner like any other. Evidence records: `schedule_created/updated/deleted/fired/skipped/failed`. *Tested:* role and interval validation, firing, skipping, paused schedules.
+- **Not included:** inbound webhooks. They would add a network entry point that starts agent work and need their own design (secrets, signature checks, rate limits).

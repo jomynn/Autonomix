@@ -4,6 +4,7 @@ using Autonomix.Platform.Evidence;
 using Autonomix.Platform.Persistence;
 using Autonomix.Platform.Providers;
 using Autonomix.Platform.Tasks;
+using Autonomix.Platform.Schedules;
 using Autonomix.Platform.Tools;
 using Autonomix.Platform.Execution;
 using Autonomix.Platform.Policy;
@@ -49,6 +50,9 @@ public static class PlatformServices
         s.AddSingleton<ITool, ReplaceInFileTool>();
         s.AddSingleton<ContainerRunner>();
         s.AddSingleton<ITool, RunProfileTool>();
+        s.AddSingleton<ITool, HandOffTool>();
+        s.AddSingleton<ScheduleService>();
+        s.AddHostedService<ScheduleRunner>();
         s.AddSingleton<ToolRegistry>();
         s.AddSingleton<IToolExecutor, ToolExecutor>();
         s.AddSingleton<TaskEngine>();

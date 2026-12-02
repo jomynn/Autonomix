@@ -74,4 +74,23 @@ public class EvidenceTests
         Assert.DoesNotContain("MIIabc", rec.DataJson);
         Assert.DoesNotContain("AKIAABCDEFGHIJKLMNOP", rec.DataJson);
     }
+
+    [Fact]
+    public async Task Timestamps_read_back_are_marked_UTC_so_the_API_writes_a_Z_and_the_chain_still_verifies()
+    {
+        using var h = new TestHost();
+        await h.Get<EvidenceService>().AppendAsync(EvidenceKind.Observed, "x", null, new { a = 1 });
+        await h.Get<EvidenceService>().AppendAsync(EvidenceKind.Observed, "y", null, new { a = 2 });
+        await using var db = await h.Get<Microsoft.EntityFrameworkCore.IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
+        var rec = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(db.Evidence);
+        Assert.Equal(DateTimeKind.Utc, rec.At.Kind);
+        Assert.EndsWith("Z", System.Text.Json.JsonSerializer.Serialize(rec.At).Trim('"'));
+        var task = new AgentTask { StartedAt = DateTime.UtcNow };
+        db.Tasks.Add(task); await db.SaveChangesAsync();
+        await using var db2 = await h.Get<Microsoft.EntityFrameworkCore.IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
+        var back = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(db2.Tasks);
+        Assert.Equal(DateTimeKind.Utc, back.StartedAt!.Value.Kind);      // nullable columns too
+        Assert.Null(back.FinishedAt);
+        Assert.True((await h.Get<EvidenceService>().VerifyChainAsync()).Ok);
+    }
 }
