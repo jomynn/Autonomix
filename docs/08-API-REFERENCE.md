@@ -191,6 +191,26 @@ Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
 
 States and meaning: [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md).
 
+## Kickoff document review (Owner token only)
+
+| Method and path | Body | Purpose |
+|---|---|---|
+| `GET /kickoff/config` | | default models, rounds, limits, whether cloud is allowed for document review, providers and whether each has a key |
+| `GET /kickoff` | | list reviews with question counts for the latest round |
+| `POST /kickoff` | `{ "title", "brief"?, "documents"?: [{ "name", "content" }], "drafterModel"?, "reviewerModel"?, "maxRounds"? }` | start a review (brief, documents, or both) |
+| `GET /kickoff/{id}` | | the review, current documents with their versions, every round's questions, the steps |
+| `GET /kickoff/{id}/documents/{name}/{version}` | | one document version (for comparing) |
+| `POST /kickoff/{id}/answers` | `{ "answers": [{ "questionId", "answer" }], "finish"? }` | save the Owner's answers; resumes when all are answered or `finish` is true |
+| `POST /kickoff/{id}/summarise` | | write the summary now; unanswered Owner questions are listed as open |
+| `POST /kickoff/{id}/retry` | | continue a failed review from the step that failed |
+| `POST /kickoff/{id}/cancel` | | stop a review |
+| `POST /kickoff/{id}/approve` | | approve a ready review for kickoff (recorded as evidence) |
+| `GET /kickoff/{id}/export` | | one Markdown file: summary, question table, documents |
+| `DELETE /kickoff/{id}` | | delete a review that is not running |
+
+Statuses: `Running`, `NeedsOwner`, `Ready`, `Approved`, `Failed`, `Cancelled`. Question statuses: `Answered` (quote found in the documents),
+`DrafterGap`, `OwnerDecision`. Security rules: [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md).
+
 ## Live events (SignalR)
 
 Connect to `/hub` with the `@microsoft/signalr` client and `accessTokenFactory` returning the token. The server broadcasts to all clients:
@@ -203,5 +223,6 @@ Connect to `/hub` with the `@microsoft/signalr` client and `accessTokenFactory` 
 | `approval` | an approval is requested or decided |
 | `evidence` | a record is appended |
 | `workitem` | a work item changes state |
+| `docreview` | a kickoff review changes status or step (id, status, phase, round only) |
 
 Payload shapes follow the corresponding API objects; the web UI in `web/src` is the reference consumer.

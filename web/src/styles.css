@@ -272,6 +272,55 @@ nav a.navlink .badge { margin-left:auto; float:none; min-width:20px; text-align:
 .tiny { font-size:11.5px; }
 @media (max-width: 1000px) { .dg { grid-template-columns:1fr; } .dg-arrow.right { display:none; } }
 
+/* ---- Kickoff: document review (colours come from the theme variables, so the theme below applies) ---- */
+a.btn { display:inline-block; background:var(--accent); color:#fff; border-radius:var(--radius, 4px); padding:7px 14px; font-weight:600; text-decoration:none; }
+.field { display:flex; flex-direction:column; gap:4px; margin-bottom:12px; } .field > span { font-size:13px; }
+.kick-new { display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:28px; align-items:start; }
+.kick-side .wide-btn { width:100%; margin-top:8px; padding:10px; }
+.kick-doc { border-top:1px solid var(--line); padding:10px 0 0; margin-top:10px; } .kick-doc textarea { margin-top:6px; }
+.kick-how { padding-left:18px; margin:6px 0 10px; } .kick-how li { margin-bottom:4px; }
+.filebtn { position:relative; overflow:hidden; display:inline-block; cursor:pointer; background:transparent; color:var(--text); border:1px solid var(--line); padding:7px 14px; font-weight:600; font-size:12.5px; }
+.filebtn:hover { border-color:var(--text); }
+.filebtn input { position:absolute; inset:0; opacity:0; cursor:pointer; }
+.kick-head { margin-bottom:12px; align-items:baseline; } .kick-head h2 { margin:0; }
+.kick-steps { list-style:none; display:flex; padding:0; margin:0 0 16px; border-top:1px solid var(--text); border-bottom:1px solid var(--line); }
+.ks { flex:1; position:relative; padding:9px 10px 9px 24px; font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); display:flex; align-items:center; gap:8px; }
+.ks + .ks { border-left:1px solid var(--line); }
+.ks-dot { position:absolute; left:9px; width:8px; height:8px; border-radius:50%; background:var(--line); }
+.ks.who-drafter .ks-dot { background:var(--s1); } .ks.who-reviewer .ks-dot { background:var(--s3); } .ks.who-you .ks-dot { background:var(--warn); }
+.ks-done { color:var(--text); } .ks-done::after { content:"✓"; margin-left:auto; color:var(--ok); }
+.ks-now { color:var(--text); font-weight:700; box-shadow:inset 0 -3px 0 var(--accent); }
+.ks-failed { color:var(--bad); box-shadow:inset 0 -3px 0 var(--bad); } .ks-stopped { color:var(--dim); text-decoration:line-through; }
+.ks-next { opacity:.65; }
+.kick-actions { margin-bottom:14px; }
+.kick-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:28px; align-items:start; }
+.kick-grid > .card { min-width:0; }
+.doc-tabs { display:flex; flex-wrap:wrap; gap:0 14px; margin:6px 0 8px; border-bottom:1px solid var(--line); }
+.doc-tabs button { background:none; border:0; border-bottom:2px solid transparent; color:var(--dim); padding:5px 0; font:inherit; font-size:13px; cursor:pointer; margin-bottom:-1px; }
+.doc-tabs button.on { color:var(--text); border-bottom-color:var(--accent); }
+.doc-body { max-height:640px; }
+.diff .add { color:var(--ok); background:color-mix(in srgb, var(--ok) 10%, transparent); } .diff .del { color:var(--bad); background:color-mix(in srgb, var(--bad) 8%, transparent); text-decoration:line-through; } .diff .same { color:var(--dim); }
+.add-text { color:var(--ok); } .del-text { color:var(--bad); } .bad-text { color:var(--bad); } .warn-text { color:var(--warn); }
+.qlist { list-style:none; padding:0; margin:10px 0 0; }
+.q { border-top:1px solid var(--line); padding:10px 0; } .q .row { flex-wrap:nowrap; align-items:baseline; }
+.qchip { flex:none; font-size:10.5px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; min-width:68px; }
+.qc-Answered { color:var(--ok); } .qc-DrafterGap { color:var(--warn); } .qc-OwnerDecision { color:var(--accent); }
+.q > div:not(.row) { margin:4px 0 0 78px; }
+.q > blockquote { margin-left:78px; }
+.quote { margin:6px 0 0; padding:2px 12px; border-left:2px solid var(--s3); color:var(--dim); font-style:italic; font-size:13.5px; }
+.qcount { display:inline-flex; flex-direction:column; gap:3px; min-width:160px; }
+.qbar { display:flex; gap:2px; height:5px; width:160px; } .qbar i { display:block; }
+.qbar-ok { background:var(--ok); } .qbar-gap { background:var(--warn); } .qbar-you { background:var(--accent); }
+.trend { display:flex; flex-direction:column; gap:4px; margin:8px 0 0; } .trend-row { display:flex; gap:8px; align-items:center; }
+.owner-panel { border-left:2px solid var(--accent) !important; padding-left:16px !important; margin-bottom:16px !important; } .owner-panel textarea { min-height:52px; }
+.kick-summary .md h3.md-h { border:0; padding:0; margin:8px 0 4px; }
+.md p { margin:4px 0 8px; } .md ul { margin:4px 0 10px; padding-left:20px; }
+.kick-timeline summary { cursor:pointer; }
+@media (max-width: 1100px) { .kick-new, .kick-grid { grid-template-columns:1fr; } .kick-steps { flex-wrap:wrap; } }
+
+   Classic print typography with a modern grid: serif display type, warm paper, ink text, hairline rules
+   instead of boxes, small-caps labels instead of pills, one oxblood accent. Loaded last on purpose. */
+=======
 /* ================= Dashboard theme =================
    Light admin layout: white sidebar and header bar, page title with breadcrumb, white bordered cards
    with header rows, filled status badges, blue primary buttons, kanban columns as cards. Loaded last on purpose. */

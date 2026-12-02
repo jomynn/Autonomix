@@ -74,6 +74,9 @@ public sealed class AutonomixDb : DbContext
         b.Entity<Approval>().HasIndex(x => x.Status);
         b.Entity<AgentProfile>().HasIndex(x => x.Name).IsUnique();
         b.Entity<AccessTokens.AccessToken>().HasIndex(x => x.Hash).IsUnique();
+        b.Entity<Kickoff.DocReviewDocument>().HasIndex(x => new { x.ReviewId, x.Name, x.Version }).IsUnique();
+        b.Entity<Kickoff.DocReviewQuestion>().HasIndex(x => new { x.ReviewId, x.Round });
+        b.Entity<Kickoff.DocReviewStep>().HasIndex(x => x.ReviewId);
         b.Entity<Gateway.PublishedAgent>().HasIndex(x => x.ToolName).IsUnique();
         b.Entity<Wiki.WikiPage>().HasIndex(x => new { x.AgentId, x.Path }).IsUnique();
         b.Entity<Wiki.WikiRevision>().HasIndex(x => new { x.PageId, x.Version });

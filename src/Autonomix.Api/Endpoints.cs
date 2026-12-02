@@ -75,7 +75,7 @@ public static class Endpoints
             var code = e is Autonomix.Platform.Providers.ProviderKeyStoreException { Damaged: true } ? "provider_keys_damaged" : null;
             var (status, msg) = e switch
             {
-                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Kickoff.DocReviewException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -168,7 +168,7 @@ public static class Endpoints
             {
                 editable = false,
                 note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
-                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud, v.Wiki,
+                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud, v.CloudScopes, v.DocumentReview, v.Wiki,
                 providers = v.Providers.Select(x => (x, k: KeyState(x))).Select(t => new { t.x.Name, t.x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(t.x), t.x.Cloud, t.x.Enabled, t.x.Fallback, keyFrom = t.x.ApiKeyEnv, keySet = t.k.set, storedKeyError = t.k.error }),
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
@@ -382,6 +382,8 @@ public static class Endpoints
 
         // An unknown API path is an error, not the web page (the UI fallback below used to answer it with HTML). Routing still
         // answers a wrong method on a real endpoint with 405; only an empty 404 under /api is given a JSON body.
+        KickoffEndpoints.Map(api);
+
         app.Use(async (ctx, next) =>
         {
             await next();

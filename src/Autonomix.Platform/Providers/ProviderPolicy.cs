@@ -30,7 +30,8 @@ public static class ProviderPolicy
     /// <param name="resolveNames">False when saving an agent: host names are then checked only on each call, so startup does not depend on the provider being reachable.</param>
     /// <param name="model">The model part of "@name/model". A provider that is not marked Cloud may still be an Ollama server that forwards
     /// ":cloud" models to a remote service, so such names are refused there; they are only allowed on a Cloud provider, behind AllowCloud.</param>
-    public static ProviderConfig Resolve(AutonomixOptions o, string name, bool resolveNames = true, string? model = null)
+    /// <param name="purpose">The feature making the call. A cloud provider is allowed when AllowCloud is on, or when this purpose is listed in CloudScopes.</param>
+    public static ProviderConfig Resolve(AutonomixOptions o, string name, bool resolveNames = true, string? model = null, string? purpose = null)
     {
         var p = o.Providers.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))
             ?? throw new ProviderException($"provider '{name}' is not configured");
@@ -44,13 +45,20 @@ public static class ProviderPolicy
             throw new ProviderException($"provider '{name}' has an invalid BaseUrl");
         if (p.Cloud)
         {
-            if (!o.AllowCloud) throw new ProviderException($"provider '{name}' is a cloud provider and AllowCloud is off");
+            if (!o.AllowCloud && !CloudAllowedFor(o, purpose))
+                throw new ProviderException(o.CloudScopes.Count == 0
+                    ? $"provider '{name}' is a cloud provider and AllowCloud is off"
+                    : $"provider '{name}' is a cloud provider and AllowCloud is off; cloud is allowed only for: {string.Join(", ", o.CloudScopes)}");
             if (uri.Scheme != "https") throw new ProviderException($"cloud provider '{name}' must use https");
         }
         else if (!IsPrivateHost(uri, resolveNames))
             throw new ProviderException($"provider '{name}' is marked local but '{uri.Host}' is not a loopback or private-network address; mark it Cloud");
         return p;
     }
+
+    /// <summary>True when the Owner allowed cloud providers for this purpose. Unknown purposes are never allowed.</summary>
+    public static bool CloudAllowedFor(AutonomixOptions o, string? purpose) =>
+        purpose != null && CloudPurpose.All.Contains(purpose, StringComparer.Ordinal) && o.CloudScopes.Contains(purpose, StringComparer.Ordinal);
 
     /// <summary>
     /// Null when every model this reference could reach stays on this machine or private network: Ollama without a ":cloud" model, or a

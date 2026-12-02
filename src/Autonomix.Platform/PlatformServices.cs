@@ -72,6 +72,8 @@ public static class PlatformServices
         s.AddSingleton<Autonomix.Platform.Gateway.McpGatewayService>();
         s.AddSingleton<ToolRegistry>();
         s.AddSingleton<IToolExecutor, ToolExecutor>();
+        s.AddSingleton<Kickoff.DocReviewService>();
+        s.AddHostedService<Kickoff.DocReviewRunner>();
         s.AddSingleton<TaskEngine>();
         s.AddHostedService(sp => sp.GetRequiredService<TaskEngine>());
         return s;

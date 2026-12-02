@@ -74,6 +74,8 @@ public static class Security
         // The MCP gateway is its own scope, and mcp:invoke reaches nothing else.
         if (path.StartsWithSegments("/mcp")) return AccessScopes.McpInvoke;     // GET and DELETE then get 405 from the endpoint
         if (p.StartsWith("/api/access-tokens", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/provider-keys", StringComparison.OrdinalIgnoreCase)) return null;
+        // Kickoff documents may be confidential and are sent to the cloud providers the Owner allowed for document review: Owner only, even to read.
+        if (p.Equals("/api/kickoff", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/kickoff/", StringComparison.OrdinalIgnoreCase)) return null;
         if (path.StartsWithSegments("/hub")) return AccessScopes.Read;                 // live events (negotiate is a POST)
         if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) return AccessScopes.Read;
         if (!HttpMethods.IsPost(method)) return null;
