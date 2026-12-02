@@ -141,6 +141,9 @@ public sealed class WorkItemService : ITaskListener
             throw new WorkItemException($"work item is {wi.Status}; it cannot start a developer run now");
         var agent = await _agents.GetByNameAsync(AgentService.DeveloperName, ct) ?? throw new WorkItemException("Developer agent is missing");
 
+        string verifyProfile;
+        await using (var pdb = await _factory.CreateDbContextAsync(ct))
+            verifyProfile = (await pdb.Set<Project>().AsNoTracking().FirstOrDefaultAsync(p => p.Id == wi.ProjectId, ct))?.VerifyProfile ?? "";
         var roots = wi.GetWriteRoots();
         var prompt = new StringBuilder()
             .AppendLine($"Work item: {wi.Title}")
@@ -148,7 +151,11 @@ public sealed class WorkItemService : ITaskListener
             .AppendLine(wi.Prompt)
             .AppendLine()
             .AppendLine($"You may write only under: {string.Join(", ", roots)}. Everything else is read-only for you, including the tests.")
-            .AppendLine("Use run_profile to run the test profile and read the result before you finish.")
+            .AppendLine("Work in this order:")
+            .AppendLine("1. Read the relevant source file(s) and the tests with read_file. Do not guess their contents.")
+            .AppendLine("2. Make the smallest change that fixes the problem, using replace_in_file (old_text must match the file exactly).")
+            .AppendLine($"3. Call run_profile with profile \"{verifyProfile}\" (exactly that id) and read the result.")
+            .AppendLine("If the tests still fail, read the output, fix the code, and run it again.")
             .AppendLine("Your final message must say what you changed and what the test run returned. State plainly anything you did not do.");
         if (wi.Status == WorkItemStatus.NeedsWork && wi.ReviewFindings is { Length: > 0 })
             prompt.AppendLine().AppendLine("A previous attempt was reviewed. Findings to address:").AppendLine(wi.ReviewFindings);

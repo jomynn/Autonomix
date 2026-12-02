@@ -1,0 +1,160 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Autonomix.Api;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Autonomix.Tests;
+
+public sealed class ApiFixture : IAsyncLifetime
+{
+    public string DataDir { get; } = Path.Combine(Path.GetTempPath(), "autonomix-api-" + Guid.NewGuid().ToString("N"));
+    public WebApplication App { get; private set; } = null!;
+    public string Base { get; private set; } = "";
+    public string Token { get; private set; } = "";
+
+    public async Task InitializeAsync()
+    {
+        var port = FreePort();
+        App = ApiApp.Build(["--urls", $"http://127.0.0.1:{port}", "--Autonomix:DataDir", DataDir, "--environment", "Production"]);
+        await ApiApp.InitialiseAsync(App);
+        await App.StartAsync();
+        Base = $"http://127.0.0.1:{port}";
+        Token = File.ReadAllText(Path.Combine(DataDir, ApiApp.TokenFileName)).Trim();
+    }
+
+    public async Task DisposeAsync() { await App.StopAsync(); await App.DisposeAsync(); try { Directory.Delete(DataDir, true); } catch { } }
+
+    private static int FreePort()
+    {
+        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); l.Start();
+        var p = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return p;
+    }
+
+    public HttpClient Client(bool auth = true)
+    {
+        var c = new HttpClient { BaseAddress = new Uri(Base) };
+        if (auth) c.DefaultRequestHeaders.Authorization = new("Bearer", Token);
+        return c;
+    }
+}
+
+public class ApiTests : IClassFixture<ApiFixture>
+{
+    private readonly ApiFixture _f;
+    public ApiTests(ApiFixture f) => _f = f;
+
+    [Fact]
+    public async Task Token_file_is_private_and_the_API_needs_it()
+    {
+        var mode = File.GetUnixFileMode(Path.Combine(_f.DataDir, ApiApp.TokenFileName));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
+
+        using var anon = _f.Client(auth: false);
+        Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync("/api/health")).StatusCode);
+        foreach (var path in new[] { "/api/agents", "/api/approvals", "/api/evidence", "/api/work-items", "/api/settings", "/api/status" })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync(path)).StatusCode);
+
+        using var wrong = _f.Client(auth: false);
+        wrong.DefaultRequestHeaders.Authorization = new("Bearer", "not-the-token");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await wrong.GetAsync("/api/agents")).StatusCode);
+        // the token is not accepted in the query string for REST calls
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync("/api/agents?access_token=" + _f.Token)).StatusCode);
+
+        using var ok = _f.Client();
+        Assert.Equal(HttpStatusCode.OK, (await ok.GetAsync("/api/agents")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Unexpected_host_and_foreign_origin_are_refused_even_with_the_token()
+    {
+        using var c = _f.Client();
+        var r1 = new HttpRequestMessage(HttpMethod.Get, "/api/agents"); r1.Headers.Host = "evil.example";
+        Assert.Equal((HttpStatusCode)421, (await c.SendAsync(r1)).StatusCode);
+
+        foreach (var origin in new[] { "http://evil.example", "https://127.0.0.1", "http://127.0.0.1:9", "http://localhost.evil.example" })
+        {
+            var r = new HttpRequestMessage(HttpMethod.Post, "/api/approvals/x/decide") { Content = JsonContent.Create(new { approve = true }) };
+            r.Headers.Add("Origin", origin);
+            Assert.Equal(HttpStatusCode.Forbidden, (await c.SendAsync(r)).StatusCode);
+        }
+        var same = new HttpRequestMessage(HttpMethod.Get, "/api/agents"); same.Headers.Add("Origin", _f.Base);
+        Assert.Equal(HttpStatusCode.OK, (await c.SendAsync(same)).StatusCode);
+    }
+
+    [Fact]
+    public void The_API_refuses_to_listen_on_a_non_loopback_address()
+    {
+        var e = Assert.Throws<InvalidOperationException>(() => ApiApp.Build(["--urls", "http://0.0.0.0:5999", "--Autonomix:DataDir", Path.Combine(Path.GetTempPath(), "ax-x-" + Guid.NewGuid().ToString("N"))]));
+        Assert.Contains("loopback", e.Message);
+    }
+
+    [Fact]
+    public async Task Default_agents_are_seeded_and_role_ceilings_are_enforced_on_save()
+    {
+        using var c = _f.Client();
+        var agents = await c.GetFromJsonAsync<JsonElement>("/api/agents");
+        var names = agents.EnumerateArray().Select(a => a.GetProperty("name").GetString()).ToHashSet();
+        Assert.Superset(new HashSet<string?> { "Assistant", "Developer", "Reviewer" }, names);
+
+        var reviewer = agents.EnumerateArray().First(a => a.GetProperty("name").GetString() == "Reviewer");
+        var body = new
+        {
+            name = "Reviewer", role = "Reviewer", model = "qwen2.5:7b", instructions = "x",
+            grants = new { tools = new[] { "list_files", "write_file" }, runProfiles = Array.Empty<string>(), approvalRequired = Array.Empty<string>() },
+        };
+        var r = await c.PutAsJsonAsync("/api/agents/" + reviewer.GetProperty("id").GetString(), body);
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Contains("may not hold", await r.Content.ReadAsStringAsync());
+
+        var cloud = await c.PostAsJsonAsync("/api/agents", new { name = "Cloudy", role = "General", model = "gpt-oss:120b-cloud", instructions = "x", grants = new { tools = Array.Empty<string>(), runProfiles = Array.Empty<string>(), approvalRequired = Array.Empty<string>() } });
+        Assert.Equal(HttpStatusCode.BadRequest, cloud.StatusCode);
+    }
+
+    [Fact]
+    public async Task Chat_tasks_cannot_target_repository_worktrees_and_unknown_things_are_clean_errors()
+    {
+        using var c = _f.Client();
+        var agents = await c.GetFromJsonAsync<JsonElement>("/api/agents");
+        var dev = agents.EnumerateArray().First(a => a.GetProperty("name").GetString() == "Developer").GetProperty("id").GetString();
+        var ws = await (await c.PostAsJsonAsync("/api/workspaces", new { name = "play" })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Sandbox", ws.GetProperty("kind").GetString());
+
+        // a task for a missing workspace is a 400 with a message, not a 500
+        var bad = await c.PostAsJsonAsync("/api/tasks", new { agentId = dev, workspaceId = "nope", prompt = "hi" });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/tasks/none")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/workspaces/none/files")).StatusCode);
+
+        // path traversal through the file viewer is refused
+        var wid = ws.GetProperty("id").GetString();
+        var trav = await c.GetAsync($"/api/workspaces/{wid}/file?path=../../owner-token");
+        Assert.Equal(HttpStatusCode.Forbidden, trav.StatusCode);
+        Assert.DoesNotContain(_f.Token, await trav.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Settings_are_read_only_and_never_contain_the_token()
+    {
+        using var c = _f.Client();
+        var text = await c.GetStringAsync("/api/settings");
+        Assert.DoesNotContain(_f.Token, text);
+        Assert.Contains("\"editable\":false", text.Replace(" ", ""));
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, (await c.PutAsJsonAsync("/api/settings", new { })).StatusCode);
+
+        var status = await c.GetFromJsonAsync<JsonElement>("/api/status");
+        Assert.True(status.GetProperty("evidenceChain").GetProperty("ok").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Approving_something_that_does_not_exist_decides_nothing()
+    {
+        using var c = _f.Client();
+        var r = await c.PostAsJsonAsync("/api/approvals/nope/decide", new { approve = true });
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.False((await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("decided").GetBoolean());
+    }
+}

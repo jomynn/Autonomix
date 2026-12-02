@@ -1,0 +1,116 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Autonomix.Developer;
+using Autonomix.Platform;
+using Autonomix.Platform.Agents;
+using Autonomix.Platform.Config;
+using Autonomix.Platform.Evidence;
+using Autonomix.Platform.Persistence;
+using Autonomix.Platform.Providers;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Autonomix.Api;
+
+public sealed class EventsHub : Hub;
+
+/// <summary>Pushes platform events to the Owner's browser. Payloads come from services that already redact.</summary>
+public sealed class HubEventPublisher(IHubContext<EventsHub> hub) : IEventPublisher
+{
+    public Task PublishAsync(string name, object payload) => hub.Clients.All.SendAsync(name, payload);
+}
+
+public static class ApiApp
+{
+    public const string TokenFileName = "owner-token";
+
+    public static WebApplication Build(string[] args, Action<AutonomixOptions>? configure = null)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        builder.Services.Configure<AutonomixOptions>(builder.Configuration.GetSection(AutonomixOptions.Section));
+
+        // Resolve folders once so the options every service sees are final.
+        var opts = new AutonomixOptions();
+        builder.Configuration.GetSection(AutonomixOptions.Section).Bind(opts);
+        if (string.IsNullOrWhiteSpace(opts.DataDir)) opts.DataDir = Path.Combine(builder.Environment.ContentRootPath, "data");
+        opts.DataDir = Path.GetFullPath(opts.DataDir);
+        if (opts.AllowedRepositoryRoots.Count == 0) opts.AllowedRepositoryRoots.Add(Path.Combine(opts.DataDir, "repos"));
+        opts.AllowedRepositoryRoots = opts.AllowedRepositoryRoots.Select(Path.GetFullPath).ToList();
+        configure?.Invoke(opts);
+        builder.Services.AddSingleton(Options.Create(opts));
+        OllamaGuard.RequireLoopback(opts.Ollama.BaseUrl);
+
+        RequireLoopbackUrls(builder.Configuration["Urls"] ?? builder.Configuration["urls"] ?? "http://127.0.0.1:5199");
+
+        builder.Services.ConfigureHttpJsonOptions(o =>
+        {
+            o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+            o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+        });
+        builder.Services.AddSignalR().AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+        builder.Services.AddSingleton<IEventPublisher, HubEventPublisher>();
+
+        var registry = new ModelRegistry();
+        registry.AddAssembly(DeveloperServices.Assembly);
+        builder.Services.AddAutonomixCore(registry);
+        builder.Services.AddAutonomixDeveloper();
+        builder.Services.AddSingleton(new OwnerToken(opts.DataDir));
+        builder.Services.AddSingleton<ApiProbe>();
+
+        var app = builder.Build();
+        Security.Use(app);
+        Endpoints.Map(app);
+        return app;
+    }
+
+    public static async Task InitialiseAsync(WebApplication app)
+    {
+        var opts = app.Services.GetRequiredService<IOptions<AutonomixOptions>>().Value;
+        Directory.CreateDirectory(opts.DataDir);
+        foreach (var r in opts.AllowedRepositoryRoots) Directory.CreateDirectory(r);
+        await DbBootstrap.EnsureCreatedAsync(app.Services.GetRequiredService<IDbContextFactory<AutonomixDb>>());
+        await app.Services.GetRequiredService<AgentService>().SeedDefaultsAsync();
+        app.Logger.LogInformation("Autonomix data folder: {Dir}", opts.DataDir);
+        app.Logger.LogInformation("Owner token file: {File} (paste its contents into the UI; it is never shown in a page)",
+            Path.Combine(opts.DataDir, TokenFileName));
+    }
+
+    private static void RequireLoopbackUrls(string urls)
+    {
+        foreach (var u in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!Uri.TryCreate(u.Replace("*", "x").Replace("+", "x"), UriKind.Absolute, out var uri) ||
+                !(uri.Host is "127.0.0.1" or "localhost" or "[::1]" or "::1"))
+                throw new InvalidOperationException($"The API only listens on loopback addresses; '{u}' is not allowed.");
+        }
+    }
+}
+
+/// <summary>The Owner's credential. A random value in a 0600 file inside the data folder (never inside a workspace).</summary>
+public sealed class OwnerToken
+{
+    private readonly byte[] _hash;
+    public string FilePath { get; }
+
+    public OwnerToken(string dataDir)
+    {
+        Directory.CreateDirectory(dataDir);
+        FilePath = Path.Combine(dataDir, ApiApp.TokenFileName);
+        if (!File.Exists(FilePath))
+        {
+            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            File.WriteAllText(FilePath, token);
+            File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        _hash = SHA256.HashData(Encoding.UTF8.GetBytes(File.ReadAllText(FilePath).Trim()));
+    }
+
+    public bool Matches(string? presented)
+    {
+        if (string.IsNullOrEmpty(presented)) return false;
+        return CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(presented.Trim())), _hash);
+    }
+}

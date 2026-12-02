@@ -1,6 +1,8 @@
-var builder = WebApplication.CreateBuilder(args);
-var app = builder.Build();
+using Autonomix.Api;
 
-app.MapGet("/", () => "Hello World!");
+var app = ApiApp.Build(args);
+await ApiApp.InitialiseAsync(app);
+await app.RunAsync();
 
-app.Run();
+/// <summary>Lets tests start the real application in-process.</summary>
+public partial class Program;

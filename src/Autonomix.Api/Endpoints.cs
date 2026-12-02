@@ -1,0 +1,144 @@
+using Autonomix.Developer;
+using Autonomix.Platform.Agents;
+using Autonomix.Platform.Approvals;
+using Autonomix.Platform.Config;
+using Autonomix.Platform.Evidence;
+using Autonomix.Platform.Persistence;
+using Autonomix.Platform.Providers;
+using Autonomix.Platform.Tasks;
+using Autonomix.Platform.Workspaces;
+using Microsoft.Extensions.Options;
+
+namespace Autonomix.Api;
+
+public sealed record AgentDto(string Name, AgentRole Role, string Model, string Instructions, Grants Grants,
+    int MaxIterations = 12, int MaxToolCalls = 40, int MaxDurationSeconds = 600, int ToolTimeoutSeconds = 60)
+{
+    public AgentInput ToInput() => new(Name, Role, Model, Instructions, Grants, MaxIterations, MaxToolCalls, MaxDurationSeconds, ToolTimeoutSeconds);
+}
+public sealed record SandboxDto(string Name);
+public sealed record ChatTaskDto(string AgentId, string WorkspaceId, string Prompt, string? SessionId, string[]? WriteRoots);
+public sealed record DecideDto(bool Approve);
+public sealed record ProjectDto(string Name, string RepoPath, string BaseRef, string VerifyProfile);
+public sealed record WorkItemDto(string ProjectId, string Title, string Prompt, string[] WriteRoots);
+public sealed record OwnerDecisionDto(bool Accept, string? Note);
+
+/// <summary>
+/// REST surface for the Owner. Approvals and Owner decisions exist only here: no agent tool can reach them.
+/// Chat tasks may only target sandbox workspaces; developer and review tasks are created by the work item workflow.
+/// </summary>
+public static class Endpoints
+{
+    public static void Map(WebApplication app)
+    {
+        app.UseExceptionHandler(b => b.Run(async ctx =>
+        {
+            var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+            var (status, msg) = e switch
+            {
+                AgentValidationException or TaskValidationException or WorkItemException or ArgumentException => (400, e.Message),
+                UnauthorizedAccessException => (403, e.Message),
+                FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
+                _ => (500, "internal error"),
+            };
+            if (status == 500) app.Logger.LogError(e, "unhandled");
+            ctx.Response.StatusCode = status;
+            await ctx.Response.WriteAsJsonAsync(new { error = msg });
+        }));
+
+        app.MapHub<EventsHub>("/hub");
+        var api = app.MapGroup("/api");
+
+        api.MapGet("/health", () => new { ok = true });
+
+        api.MapGet("/status", async (IModelProvider models, EvidenceService ev, IOptions<AutonomixOptions> o, ApiProbe probe, CancellationToken ct) =>
+        {
+            var m = await models.GetStatusAsync(ct);
+            var chain = await ev.VerifyChainAsync(ct);
+            return new { ollama = m, docker = await probe.DockerAsync(ct), evidenceChain = chain, runProfiles = o.Value.RunProfiles.Select(p => p.Id) };
+        });
+
+        api.MapGet("/settings", (IOptions<AutonomixOptions> o) =>
+        {
+            var v = o.Value;
+            return new
+            {
+                editable = false,
+                note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
+                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine,
+                runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
+            };
+        });
+
+        // agents
+        api.MapGet("/agents", async (AgentService s, CancellationToken ct) => (await s.ListAsync(ct)).Select(AgentView));
+        api.MapPost("/agents", async (AgentDto d, AgentService s, CancellationToken ct) => AgentView(await s.CreateAsync(d.ToInput(), ct)));
+        api.MapPut("/agents/{id}", async (string id, AgentDto d, AgentService s, CancellationToken ct) =>
+            await s.UpdateAsync(id, d.ToInput(), ct) is { } a ? Results.Ok(AgentView(a)) : Results.NotFound());
+        api.MapGet("/tools", () => ToolNames.Kinds.Select(k => new { name = k.Key, kind = k.Value.ToString() }));
+
+        // workspaces (sandboxes are Owner-created; worktrees come with work items)
+        api.MapGet("/workspaces", async (Autonomix.Platform.Workspaces.WorkspaceService s, CancellationToken ct) => await s.ListAsync(ct));
+        api.MapPost("/workspaces", async (SandboxDto d, Autonomix.Platform.Workspaces.WorkspaceService s, CancellationToken ct) => await s.CreateSandboxAsync(d.Name, ct));
+        api.MapGet("/workspaces/{id}/files", async (string id, string? path, Autonomix.Platform.Workspaces.WorkspaceService s, CancellationToken ct) =>
+            await s.GetAsync(id, ct) is { } ws ? Results.Ok(s.List(ws, path)) : Results.NotFound());
+        api.MapGet("/workspaces/{id}/file", async (string id, string path, Autonomix.Platform.Workspaces.WorkspaceService s, CancellationToken ct) =>
+            await s.GetAsync(id, ct) is { } ws ? Results.Ok(s.View(ws, path)) : Results.NotFound());
+
+        // tasks and sessions
+        api.MapPost("/tasks", async (ChatTaskDto d, TaskService t, Autonomix.Platform.Workspaces.WorkspaceService w, CancellationToken ct) =>
+        {
+            var ws = await w.GetAsync(d.WorkspaceId, ct) ?? throw new TaskValidationException("unknown workspace");
+            if (ws.Kind != WorkspaceKind.Sandbox)
+                throw new TaskValidationException("chat tasks run in sandbox workspaces only; repository work goes through work items");
+            return await t.CreateAsync(new CreateTaskRequest(d.AgentId, d.WorkspaceId, d.Prompt, d.SessionId, TaskKind.Chat, d.WriteRoots), ct);
+        });
+        api.MapGet("/tasks", async (TaskService t, AgentTaskStatus? status, string? sessionId, int? take, CancellationToken ct) =>
+            await t.ListAsync(Math.Clamp(take ?? 50, 1, 200), status, sessionId, ct));
+        api.MapGet("/tasks/{id}", async (string id, TaskService t, CancellationToken ct) => await t.GetAsync(id, ct) is { } x ? Results.Ok(x) : Results.NotFound());
+        api.MapPost("/tasks/{id}/cancel", async (string id, TaskService t, CancellationToken ct) => new { cancelled = await t.CancelAsync(id, ct) });
+        api.MapGet("/sessions", async (TaskService t, string? agentId, CancellationToken ct) => await t.SessionsAsync(agentId, 50, ct));
+        api.MapGet("/sessions/{id}/messages", async (string id, TaskService t, CancellationToken ct) => await t.MessagesAsync(id, null, ct));
+
+        // approvals: decided here and nowhere else
+        api.MapGet("/approvals", async (ApprovalService a, ApprovalStatus? status, CancellationToken ct) => await a.ListAsync(status, 100, ct));
+        api.MapPost("/approvals/{id}/decide", async (string id, DecideDto d, ApprovalService a, CancellationToken ct) =>
+            new { decided = await a.DecideAsync(id, d.Approve, "owner", ct) });
+
+        // evidence
+        api.MapGet("/evidence", async (EvidenceService e, string? taskId, int? take, long? before, CancellationToken ct) =>
+            await e.ListAsync(taskId, Math.Clamp(take ?? 100, 1, 500), before, ct));
+        api.MapGet("/evidence/verify", async (EvidenceService e, CancellationToken ct) => await e.VerifyChainAsync(ct));
+
+        // developer plane
+        api.MapGet("/projects", async (WorkItemService w, CancellationToken ct) => await w.ListProjectsAsync(ct));
+        api.MapPost("/projects", async (ProjectDto d, WorkItemService w, CancellationToken ct) =>
+            await w.CreateProjectAsync(d.Name, d.RepoPath, d.BaseRef, d.VerifyProfile, ct));
+        api.MapGet("/work-items", async (WorkItemService w, string? projectId, CancellationToken ct) => await w.ListAsync(projectId, ct));
+        api.MapPost("/work-items", async (WorkItemDto d, WorkItemService w, CancellationToken ct) =>
+            await w.CreateWorkItemAsync(d.ProjectId, d.Title, d.Prompt, d.WriteRoots ?? [], ct));
+        api.MapGet("/work-items/{id}", async (string id, WorkItemService w, CancellationToken ct) => await w.GetAsync(id, ct) is { } x ? Results.Ok(x) : Results.NotFound());
+        api.MapGet("/work-items/{id}/diff", async (string id, WorkItemService w, CancellationToken ct) =>
+            await w.GetAsync(id, ct) is { } x ? Results.Ok(await w.DiffAsync(x, ct)) : Results.NotFound());
+        api.MapPost("/work-items/{id}/start", async (string id, WorkItemService w, CancellationToken ct) => await w.StartDeveloperAsync(id, ct));
+        api.MapPost("/work-items/{id}/verify", async (string id, WorkItemService w, CancellationToken ct) => await w.VerifyAsync(id, ct));
+        api.MapPost("/work-items/{id}/review", async (string id, WorkItemService w, CancellationToken ct) => await w.StartReviewAsync(id, ct));
+        api.MapPost("/work-items/{id}/owner-decision", async (string id, OwnerDecisionDto d, WorkItemService w, CancellationToken ct) =>
+            await w.RecordOwnerDecisionAsync(id, d.Accept, d.Note ?? "", "owner", ct));
+
+        // the built web UI, if present (it never contains the token)
+        var web = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+        if (Directory.Exists(web))
+        {
+            app.UseDefaultFiles();
+            app.UseStaticFiles();
+            app.MapFallbackToFile("index.html");
+        }
+    }
+
+    private static object AgentView(AgentProfile a) => new
+    {
+        a.Id, a.Name, a.Role, a.Model, a.Instructions, grants = a.GetGrants(),
+        a.MaxIterations, a.MaxToolCalls, a.MaxDurationSeconds, a.ToolTimeoutSeconds, a.CreatedAt,
+    };
+}
