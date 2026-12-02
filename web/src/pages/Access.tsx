@@ -101,6 +101,15 @@ function ProviderKeys() {
     <>
       <h3>Provider API keys</h3>
       <Err e={(editing ? null : act.error) ?? data.error} />
+      {(!!data.error || rows.length > 0) && (
+        <div className={data.error ? "card" : "dim"} style={{ marginBottom: 8 }}>
+          {!!data.error && <div style={{ marginBottom: 6 }}>The stored key files cannot be used as they are. Resetting moves them aside as dated backups in the data folder (nothing is deleted); then enter the keys again.</div>}
+          <button className={"btn " + (data.error ? "bad" : "ghost")} disabled={act.busy} onClick={() => {
+            if (confirm("Reset stored provider keys? provider-keys.json and secrets.key are moved aside as backups in the data folder, and every stored key has to be entered again. Keys from environment variables are not affected."))
+              act.run(async () => { await post("/provider-keys/reset"); await data.reload(); });
+          }}>Reset stored keys…</button>
+        </div>
+      )}
       <div className="dim" style={{ marginBottom: 8 }}>Keys are stored encrypted in the data folder (<code>provider-keys.json</code>, with the encryption key in <code>secrets.key</code>). Anyone who can read the whole data folder as your user can decrypt them. An environment variable, when set, is used instead. A key never turns cloud use on: that stays with the cloud setting.</div>
       {rows.length === 0 ? <div className="card dim">No provider here needs a key. Cloud providers and providers with an API key variable appear here once they are configured (see docs/09-CONFIGURATION.md).</div> : (
         <table>

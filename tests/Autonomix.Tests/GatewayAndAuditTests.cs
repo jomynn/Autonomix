@@ -193,12 +193,13 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
             File.Move(secretFile + ".away", secretFile);
             Assert.True((await LabAsync(owner)).GetProperty("keySet").GetBoolean());
 
-            // a provider that needs no key, with a stored key that cannot be read: usable (no key sent), and the page says so
+            // a provider with no variable named, whose stored key cannot be read: calls stop, and the page says why
+            Assert.True((await ProviderAsync(owner, "lan")).GetProperty("keySet").GetBoolean());          // nothing stored: needs none
             Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync("/api/provider-keys/lan", new { key = "lan-key-abcdef123456" })).StatusCode);
             File.Move(secretFile, secretFile + ".away");
             var lan = await ProviderAsync(owner, "lan");
-            Assert.True(lan.GetProperty("keySet").GetBoolean());
-            Assert.Contains("without one", lan.GetProperty("storedKeyError").GetString());
+            Assert.False(lan.GetProperty("keySet").GetBoolean());
+            Assert.Contains("secrets.key is missing", lan.GetProperty("storedKeyError").GetString());
             File.Move(secretFile + ".away", secretFile);
             await owner.DeleteAsync("/api/provider-keys/lan");
 
@@ -234,6 +235,27 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
             return JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement.GetProperty("providers").EnumerateArray()
                 .Single(p => p.GetProperty("name").GetString() == name).Clone();
         }
+    }
+
+    [Fact]
+    public async Task Reset_over_the_API_is_Owner_only_recorded_and_recovers_a_damaged_store()
+    {
+        using var reader = _f.Client(await TokenAsync(AccessScopes.Read));
+        Assert.Equal(HttpStatusCode.Forbidden, (await reader.PostAsync("/api/provider-keys/reset", null)).StatusCode);
+
+        using var owner = _f.Client(_f.Token);
+        var keysFile = Path.Combine(_f.DataDir, "provider-keys.json");
+        var before = File.Exists(keysFile) ? File.ReadAllText(keysFile) : null;
+        File.WriteAllText(keysFile, "[]");
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync("/api/provider-keys")).StatusCode);
+        var r = await owner.PostAsync("/api/provider-keys/reset", null);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Contains("provider-keys.json.reset-", await r.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/api/provider-keys")).StatusCode);
+        var ev = await _f.App.Services.GetRequiredService<EvidenceService>().ListAsync(null, 50);
+        Assert.Contains(ev, e => e.Type == "provider_key.reset");
+        foreach (var b in Directory.GetFiles(_f.DataDir, "*.reset-*")) File.Delete(b);
+        if (before != null) File.WriteAllText(keysFile, before);
     }
 
     [Fact]

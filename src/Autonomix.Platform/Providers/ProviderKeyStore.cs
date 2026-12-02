@@ -13,6 +13,8 @@ public interface IProviderKeyStore
     void Set(string provider, string key);
     bool Remove(string provider);
     IReadOnlyList<StoredKeyInfo> List();
+    /// <summary>Moves provider-keys.json and secrets.key aside as dated backups (never deletes them) and starts empty. Returns the backup paths.</summary>
+    IReadOnlyList<string> Reset();
 }
 
 public sealed record StoredKeyInfo(string Provider, string? Hint, DateTime UpdatedAt);
@@ -112,6 +114,24 @@ public sealed class ProviderKeyStore : IProviderKeyStore
         lock (_lock) return FileAccess(() => Load().Keys.Select(kv => new StoredKeyInfo(kv.Key, kv.Value?.Hint, kv.Value?.UpdatedAt ?? default)).OrderBy(x => x.Provider).ToList());
     }
 
+    public IReadOnlyList<string> Reset()
+    {
+        lock (_lock) return FileAccess(() =>
+        {
+            // Both files together: a damaged provider-keys.json may still be repaired by hand with the secrets.key it was written under.
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture);
+            var moved = new List<string>();
+            foreach (var f in new[] { _file, _keyFile })
+            {
+                if (!File.Exists(f) && !Directory.Exists(f)) continue;
+                var bak = $"{f}.reset-{stamp}";
+                if (Directory.Exists(f)) Directory.Move(f, bak); else File.Move(f, bak);
+                moved.Add(bak);
+            }
+            return (IReadOnlyList<string>)moved;
+        });
+    }
+
     /// <summary>A file that cannot be read or written (permissions, a folder in its place, a disk error) is the store's error, not a 403 or 500.</summary>
     private static T FileAccess<T>(Func<T> f)
     {
@@ -142,7 +162,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
 
     private static readonly JsonSerializerOptions Strict = new() { AllowDuplicateProperties = false };
 
-    private static bool Usable(Entry? e) => e is { Nonce: not null, Cipher: not null, Tag: not null };
+    private static bool Usable([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Entry? e) => e is { Nonce: not null, Cipher: not null, Tag: not null };
 
     private void Save(FileModel m)
     {

@@ -148,14 +148,12 @@ public static class Endpoints
         api.MapGet("/settings", (IProviderKeyStore keys, IOptions<AutonomixOptions> o) =>
         {
             var v = o.Value;
-            // Worked out for each configuration entry on its own, with the router's own rule (ProviderRouter.KeyFor). A stored key
-            // that cannot be read is always shown: a provider that needs a key fails, one that does not goes out without it.
+            // For each configuration entry, the router's own rule (ProviderRouter.KeyFor), so the page and the calls cannot disagree.
+            // Any failure is shown on the page, never a 500 for the whole page.
             (bool set, string? error) KeyState(ProviderConfig p)
             {
-                if (p.ApiKeyEnv.Length > 0 && Environment.GetEnvironmentVariable(p.ApiKeyEnv) is { Length: > 0 }) return (true, null);
-                var needsKey = p.ApiKeyEnv.Length > 0 || p.Cloud;
-                try { return (keys.Get(p.Name) != null || p.ApiKeyEnv.Length == 0, null); }
-                catch (ProviderException e) { return needsKey ? (false, e.Message) : (true, e.Message + " This provider needs no key, so calls go out without one."); }
+                try { return (ProviderRouter.KeyFor(p, keys) != null || p.ApiKeyEnv.Length == 0, null); }
+                catch (Exception e) { return (false, e is ProviderException ? e.Message : "the stored key could not be checked: " + e.GetType().Name); }
             }
             return new
             {
@@ -201,6 +199,13 @@ public static class Endpoints
             keys.Set(name, key);
             await ev.AppendAsync(EvidenceKind.Executed, "provider_key.set", null, new { provider = name, hint = ProviderKeyStore.HintOf(key) }, ct);
             return Results.Ok(new { provider = name, hint = ProviderKeyStore.HintOf(key) });
+        });
+        // Recovery from damaged key files without touching the data folder: both files are moved aside as backups, never deleted.
+        api.MapPost("/provider-keys/reset", async (IProviderKeyStore keys, EvidenceService ev, CancellationToken ct) =>
+        {
+            var moved = keys.Reset();
+            await ev.AppendAsync(EvidenceKind.Executed, "provider_key.reset", null, new { backups = moved.Select(Path.GetFileName) }, ct);
+            return Results.Ok(new { backups = moved.Select(Path.GetFileName) });
         });
         api.MapDelete("/provider-keys/{name}", async (string name, IProviderKeyStore keys, EvidenceService ev, CancellationToken ct) =>
         {
