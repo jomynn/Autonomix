@@ -52,7 +52,9 @@ public sealed class AgentService
         return await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Name == name, ct);
     }
 
-    public void Validate(AgentInput i)
+    /// <param name="alreadyHeld">Tools the agent holds now. A held wiki tool may be kept while the wiki is turned off, so editing an agent
+    /// never fails because of a switch the Owner turned off; a new one may not be added.</param>
+    public void Validate(AgentInput i, IReadOnlyCollection<string>? alreadyHeld = null)
     {
         if (string.IsNullOrWhiteSpace(i.Name) || i.Name.Length > 60) throw new AgentValidationException("name must be 1-60 characters");
         if (string.IsNullOrWhiteSpace(i.Model)) throw new AgentValidationException("model is required");
@@ -85,6 +87,8 @@ public sealed class AgentService
                 continue;
             }
             if (!ToolNames.Kinds.ContainsKey(t)) throw new AgentValidationException($"unknown tool '{t}'");
+            if (ToolNames.IsWikiTool(t) && !_opts.Wiki.Enabled && alreadyHeld?.Contains(t) != true)
+                throw new AgentValidationException($"tool '{t}' cannot be granted while the agent wiki is turned off");
             if (!ToolNames.RoleMayUse(i.Role, t)) throw new AgentValidationException($"role {i.Role} may not hold tool '{t}'");
         }
         foreach (var t in i.Grants.ApprovalRequired)
@@ -110,10 +114,10 @@ public sealed class AgentService
 
     public async Task<AgentProfile?> UpdateAsync(string id, AgentInput i, CancellationToken ct = default)
     {
-        Validate(i);
         await using var db = await _factory.CreateDbContextAsync(ct);
         var a = await db.Agents.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (a == null) return null;
+        Validate(i, a.GetGrants().Tools);
         if (a.Role != i.Role) throw new AgentValidationException("role cannot be changed after creation");
         if (await db.Agents.AnyAsync(x => x.Name == i.Name && x.Id != id, ct)) throw new AgentValidationException("an agent with this name exists");
         Apply(a, i);

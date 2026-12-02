@@ -64,6 +64,21 @@ public class ApiTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public async Task Wiki_routes_refuse_while_the_wiki_is_off_and_its_tools_are_not_offered()
+    {
+        using var c = _f.Client();
+        var agents = await c.GetFromJsonAsync<JsonElement>("/api/agents");
+        var id = agents[0].GetProperty("id").GetString();
+        var list = await c.GetAsync($"/api/agents/{id}/wiki");
+        Assert.Equal(HttpStatusCode.BadRequest, list.StatusCode);
+        Assert.Contains("turned off", await list.Content.ReadAsStringAsync());
+        var write = await c.PutAsJsonAsync($"/api/agents/{id}/wiki", new { path = "a", title = "a", content = "a" });
+        Assert.Equal(HttpStatusCode.BadRequest, write.StatusCode);
+        var tools = await c.GetFromJsonAsync<JsonElement>("/api/tools");
+        Assert.DoesNotContain(tools.EnumerateArray(), t => t.GetProperty("name").GetString()!.StartsWith("wiki_"));
+    }
+
+    [Fact]
     public async Task Monitor_lists_agents_without_prompts_or_instructions()
     {
         using var c = _f.Client();
