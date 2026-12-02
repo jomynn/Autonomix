@@ -144,3 +144,11 @@ nav button.on .badge { background:#06121f; color:var(--warn); }
 .topbar .btn { border-radius:12px; padding:9px 16px; }
 
 main { min-width:0; }
+
+/* Access & keys */
+.secret-once { border-color:var(--warn); } .secret { font-size:13px; background:#0f1217; padding:8px 10px; border-radius:8px; word-break:break-all; user-select:all; }
+.scopes { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px; }
+.scope { display:flex; gap:10px; align-items:flex-start; border:1px solid var(--line); border-radius:10px; padding:10px; cursor:pointer; } .scope.on { border-color:var(--accent); background:#18222f; }
+.scope > span { display:flex; flex-direction:column; gap:2px; } .scope .dim { font-size:12.5px; }
+tr.faded td { opacity:.55; }
+td .pill + .pill { margin-left:4px; }

@@ -143,3 +143,23 @@ LADCP itself was **not** modified, fixed or run, and its backup is intact. These
 Also tested and holding: cloud off means no request and no evidence; turning `AllowCloud` off applies on the very next call; a missing key stops the call before it is sent; provider names are case-insensitive but never bypass the gate; agents cannot be saved or switched to a cloud or unknown model while cloud is off; spoofed "local" addresses (metadata address, `0.0.0.0`, IPv4-in-IPv6, user-info trick, look-alike names, non-http schemes) are refused; failover to a cloud provider is refused while cloud is off and sends nothing; circular fallbacks stop after a few hops; cloud-call evidence never contains the prompt or the key; the settings, status, monitor, agents and evidence endpoints never show a key value; no HTTP route can change provider configuration.
 
 **Known and accepted:** a fallback that points at a cloud provider sends the prompt to the cloud when the local provider fails, if `AllowCloud` is on. It is logged (`provider.failover`, then `provider.cloud_call`) but not blocked. Only configure such a fallback if you want that. A host name that resolves to a private address at check time could be re-pointed by whoever controls its DNS before the connection is made (DNS rebinding); the risk is limited to names the Owner put in configuration.
+
+## Access tokens and provider keys (added 2026-12-02, Owner-approved)
+
+**Access tokens** let scripts and tools call the API without the Owner token. A token is `amx_pat_` followed by 48 hex characters (192 random bits).
+Only its SHA-256 hash and a short prefix are stored; the secret is returned once, at creation. Every token has an expiry (1 to 90 days); at most 10 are active.
+Scopes are `read`, `tasks:create` and `work-items:run` (route map in 08-API-REFERENCE.md). Everything not mapped is Owner-only, and that list is a
+deny-by-default rule in `Security.RequiredScope`: approvals, Owner decisions, configuration, agents, teams, projects, schedules, model checks and
+token and key management can never be done with a token, so a script cannot approve its own actions or mint a broader token. Creation, revocation
+and every non-GET use are recorded as evidence (with the token id and name, never the secret). Reads update "last used" at most once a minute.
+The UI sign-in refuses an access token. *Tested:* the scope map (including case and `..` tricks), read vs write scopes, owner-only routes, revoked,
+expired and altered tokens, the 10-token cap, the secret absent from lists and evidence.
+**Limits:** tokens work on loopback only, like everything else; a token is a bearer secret, so anything that can read it can use it until it expires or is revoked.
+
+**Provider keys** can be entered in the UI (Access & keys) instead of only environment variables. They are encrypted with AES-256-GCM in
+`<data>/provider-keys.json` under a random master key in `<data>/secrets.key`, both mode 0600, with the provider name bound in as associated data.
+The API never returns a key, only a last-4 hint; evidence records set/remove without the value. An environment variable, when set, is used instead.
+A stored key does not enable cloud use: the cloud gate (`AllowCloud`, decision Q3) is checked before any key is read.
+**Limit, stated plainly:** the master key sits next to the encrypted file, so this protects against keys showing up in the database, logs, backups
+of the database or a casual look at the file, NOT against someone who can read the whole data folder as this user. The Owner chose this over the
+macOS Keychain for portability. Copying the data folder copies the keys.

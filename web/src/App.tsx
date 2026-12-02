@@ -12,15 +12,16 @@ import { Developer } from "./pages/Developer";
 import { Approvals } from "./pages/Approvals";
 import { Evidence } from "./pages/Evidence";
 import { Settings } from "./pages/Settings";
+import { Access } from "./pages/Access";
 
-const pages = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "Chat", "Developer", "Approvals", "Evidence", "Settings"] as const;
+const pages = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "Chat", "Developer", "Approvals", "Evidence", "Access", "Settings"] as const;
 type Page = (typeof pages)[number];
 
 const GROUPS: { title: string; items: Page[] }[] = [
   { title: "Operations", items: ["Dashboard", "Monitor"] },
   { title: "Build", items: ["Agents", "Teams", "Schedules"] },
   { title: "Work", items: ["Chat", "Developer"] },
-  { title: "Governance", items: ["Approvals", "Evidence"] },
+  { title: "Governance", items: ["Approvals", "Evidence", "Access"] },
 ];
 
 /* 18px line icons, drawn with currentColor so they follow the active/hover state. */
@@ -34,6 +35,7 @@ const ICON: Record<string, string> = {
   Developer: "M9 7l-5 5 5 5M15 7l5 5-5 5",
   Approvals: "M5 12l4 4 10-10",
   Evidence: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
+  Access: "M14 7a4 4 0 11-4 4M10 11l-7 7v3h3l1-1v-2h2v-2h2l1-1",
   Settings: "M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-2-4-2 1-2-1-1-2h-4l-1 2-2 1-2-1-2 4 2 1v2l-2 1 2 4 2-1 2 1 1 2h4l1-2 2-1 2 1 2-4-2-1z",
   "Sign out": "M10 4H5v16h5M15 8l4 4-4 4M19 12H9",
 };
@@ -53,6 +55,7 @@ function Login({ onDone }: { onDone: () => void }) {
   const [t, setT] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const go = async () => {
+    if (t.trim().startsWith("amx_pat_")) { setErr(new Error("That is an access token, which is for scripts and tools. Sign in here with the Owner token.")); return; }
     setToken(t);
     try { await get("/agents"); onDone(); } catch (e) { setToken(""); setErr(e); }
   };
@@ -130,6 +133,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         {page === "Developer" && <Developer live={live} intent={intent} />}
         {page === "Approvals" && <Approvals live={live} />}
         {page === "Evidence" && <Evidence live={live} />}
+        {page === "Access" && <Access />}
         {page === "Settings" && <Settings />}
       </main>
     </div>

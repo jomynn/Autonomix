@@ -73,6 +73,7 @@ public sealed class AutonomixDb : DbContext
         b.Entity<AgentTask>().HasIndex(x => x.SessionId);
         b.Entity<Approval>().HasIndex(x => x.Status);
         b.Entity<AgentProfile>().HasIndex(x => x.Name).IsUnique();
+        b.Entity<AccessTokens.AccessToken>().HasIndex(x => x.Hash).IsUnique();
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder c)

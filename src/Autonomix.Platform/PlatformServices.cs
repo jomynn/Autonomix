@@ -38,6 +38,8 @@ public static class PlatformServices
         s.AddHttpClient("provider").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         s.AddSingleton<IModelProvider, ProviderRouter>();
         s.AddSingleton<EvidenceService>();
+        s.AddSingleton<Autonomix.Platform.AccessTokens.AccessTokenService>();
+        s.AddSingleton<IProviderKeyStore, ProviderKeyStore>();
         s.AddSingleton<AgentService>();
         s.AddSingleton<TaskQueue>();
         s.AddSingleton<TaskService>();
