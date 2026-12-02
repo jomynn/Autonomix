@@ -19,7 +19,6 @@ public readonly record struct ModelRef(string? Provider, string Model)
 /// <summary>Decides whether a provider may be used. Used both when an agent is saved and on every call.</summary>
 public static class ProviderPolicy
 {
-    /// <param name="resolveNames">False when saving an agent: host names are then checked only on each call, so startup does not depend on the provider being reachable.</param>
     public static readonly HashSet<string> Kinds = new(StringComparer.Ordinal) { "openai", "anthropic", "gemini" };
 
     public static string EffectiveBaseUrl(ProviderConfig p) =>
@@ -28,11 +27,18 @@ public static class ProviderPolicy
         : p.Kind == "gemini" ? "https://generativelanguage.googleapis.com/v1beta"
         : "";
 
-    public static ProviderConfig Resolve(AutonomixOptions o, string name, bool resolveNames = true)
+    /// <param name="resolveNames">False when saving an agent: host names are then checked only on each call, so startup does not depend on the provider being reachable.</param>
+    /// <param name="model">The model part of "@name/model". A provider that is not marked Cloud may still be an Ollama server that forwards
+    /// ":cloud" models to a remote service, so such names are refused there; they are only allowed on a Cloud provider, behind AllowCloud.</param>
+    public static ProviderConfig Resolve(AutonomixOptions o, string name, bool resolveNames = true, string? model = null)
     {
         var p = o.Providers.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))
             ?? throw new ProviderException($"provider '{name}' is not configured");
         if (!p.Enabled) throw new ProviderException($"provider '{name}' is disabled");
+        if (!p.Cloud && model != null && OllamaGuard.LooksRemote(model))
+            throw new ProviderException($"model '{model}' is served from the cloud; provider '{name}' is not marked Cloud");
+        if (p.Kind == "anthropic" && p.MaxOutputTokens is < 1 or > 1_000_000)
+            throw new ProviderException($"provider '{name}' has MaxOutputTokens {p.MaxOutputTokens}; it must be a positive number the model allows");
         if (!Kinds.Contains(p.Kind)) throw new ProviderException($"provider '{name}' has an unknown Kind '{p.Kind}' (use openai, anthropic or gemini)");
         if (!Uri.TryCreate(EffectiveBaseUrl(p), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new ProviderException($"provider '{name}' has an invalid BaseUrl");

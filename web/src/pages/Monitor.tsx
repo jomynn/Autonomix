@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { get } from "../api";
 import type { Live } from "../App";
-import { Err, Pill, when } from "../ui";
+import { Err, Pill, useStateChanges, when } from "../ui";
 
 const stateClass = (s: string) => (s === "Running" ? "warn" : s === "WaitingApproval" ? "bad" : s === "Queued" ? "info" : "ok");
 
@@ -9,14 +9,19 @@ export function Monitor({ live }: { live: Live }) {
   const [snap, setSnap] = useState<any>(null);
   const [err, setErr] = useState<unknown>(null);
 
-  // Refresh on every live event (coalesced) and every 5 s as a fallback if the hub is down.
+  // Fallback poll every 5 s, plus a reload for each batch of state-changing events (streamed text is ignored).
+  const [pulse, setPulse] = useState(0);
+  useEffect(() => { const id = setInterval(() => setPulse((p) => p + 1), 5000); return () => clearInterval(id); }, []);
+  const changes = useStateChanges(live, 1000);
+
+  // Every response is accepted unless a newer request has already answered, so a slow /monitor still updates the page.
+  const seq = useRef(0), shown = useRef(0);
   useEffect(() => {
-    let stop = false;
-    const load = () => get("/monitor").then((d) => { if (!stop) { setSnap(d); setErr(null); } }, (e) => { if (!stop) setErr(e); });
-    const t = setTimeout(load, 250);
-    const id = setInterval(load, 5000);
-    return () => { stop = true; clearTimeout(t); clearInterval(id); };
-  }, [live.tick]);
+    const n = ++seq.current;
+    get("/monitor").then(
+      (d) => { if (n > shown.current) { shown.current = n; setSnap(d); setErr(null); } },
+      (e) => { if (n > shown.current) setErr(e); });
+  }, [changes, pulse]);
 
   const agents: any[] = snap?.agents ?? [];
   const items: any[] = snap?.workItems ?? [];

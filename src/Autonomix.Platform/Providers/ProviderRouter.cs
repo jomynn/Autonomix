@@ -12,7 +12,45 @@ namespace Autonomix.Platform.Providers;
 /// </summary>
 public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory http, IOptions<AutonomixOptions> opts, EvidenceService evidence) : IModelProvider
 {
-    public Task<ProviderStatus> GetStatusAsync(CancellationToken ct) => ollama.GetStatusAsync(ct);
+    /// <summary>
+    /// Status of the default model's provider. When the default is "@name/model" (as in the Docker setup), the built-in Ollama
+    /// address is not used, so it is not what should be reported. Cloud providers are never contacted for a status check.
+    /// </summary>
+    public async Task<ProviderStatus> GetStatusAsync(CancellationToken ct)
+    {
+        ModelRef d;
+        try { d = ModelRef.Parse(opts.Value.Ollama.DefaultModel); } catch (ProviderException e) { return new ProviderStatus(false, null, e.Message, []); }
+        if (d.Provider == null) return await ollama.GetStatusAsync(ct);
+
+        ProviderConfig cfg;
+        try { cfg = ProviderPolicy.Resolve(opts.Value, d.Provider, model: d.Model); }
+        catch (ProviderException e) { return new ProviderStatus(false, null, e.Message, []); }
+        if (cfg.Cloud || cfg.Kind != "openai") return new ProviderStatus(true, $"{cfg.Name} ({cfg.Kind}, not probed)", null, []);
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            string? key = null;
+            if (cfg.ApiKeyEnv.Length > 0)
+            {
+                key = Environment.GetEnvironmentVariable(cfg.ApiKeyEnv);
+                if (string.IsNullOrEmpty(key)) return new ProviderStatus(false, null, $"environment variable {cfg.ApiKeyEnv} for provider '{cfg.Name}' is not set", []);
+            }
+            using var req = new HttpRequestMessage(HttpMethod.Get, ProviderPolicy.EffectiveBaseUrl(cfg).TrimEnd('/') + "/models");
+            if (key != null) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
+            using var resp = await http.CreateClient("provider").SendAsync(req, cts.Token);
+            if (!resp.IsSuccessStatusCode) return new ProviderStatus(false, null, $"provider '{cfg.Name}' answered {(int)resp.StatusCode} to the model list request", []);
+            var ids = ModelList.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            // Names carry the provider prefix, so a model picked from this list routes back to the same provider.
+            return ids == null
+                ? new ProviderStatus(false, null, $"provider '{cfg.Name}' did not return a model list", [])
+                : new ProviderStatus(true, cfg.Name, null, ids.Select(i => new LocalModel($"@{cfg.Name}/{i}", 0, OllamaGuard.LooksRemote(i))).ToList());
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
+        {
+            return new ProviderStatus(false, null, $"provider '{cfg.Name}' is not reachable: {e.Message}", []);
+        }
+    }
 
     public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
     {
@@ -23,9 +61,13 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
     {
         var r = ModelRef.Parse(request.Model);
         if (r.Provider == null) return await ollama.ChatAsync(request, onDelta, ct);
-        var cfg0 = ProviderPolicy.Resolve(opts.Value, r.Provider);
-        try { return await CallAsync(request, r, onDelta, ct); }
-        catch (ProviderException) when (cfg0.Fallback.Length > 0 && depth < 2 && !ct.IsCancellationRequested)
+        var cfg0 = ProviderPolicy.Resolve(opts.Value, r.Provider, model: r.Model);
+        // Fail over only if nothing has been streamed yet: otherwise the viewer would see the start of one model's
+        // answer followed by a second model's answer.
+        var streamed = false;
+        Func<string, Task>? tracked = onDelta == null ? null : piece => { streamed = true; return onDelta(piece); };
+        try { return await CallAsync(request, r, tracked, ct); }
+        catch (ProviderException e) when (e is not OutputLimitException && cfg0.Fallback.Length > 0 && depth < 2 && !streamed && !ct.IsCancellationRequested)
         {
             await evidence.AppendAsync(EvidenceKind.Observed, "provider.failover", null, new { from = cfg0.Name, to = cfg0.Fallback }, ct);
             return await ChatAsync(request with { Model = cfg0.Fallback }, onDelta, ct, depth + 1);
@@ -35,7 +77,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
     private async Task<ChatResult> CallAsync(ChatRequest request, ModelRef r, Func<string, Task>? onDelta, CancellationToken ct)
     {
 
-        var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider!);
+        var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider!, model: r.Model);
         string? key = null;
         if (!string.IsNullOrEmpty(cfg.ApiKeyEnv))
         {
@@ -52,15 +94,25 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         var baseUrl = ProviderPolicy.EffectiveBaseUrl(cfg);
         IChatBackend inner = cfg.Kind switch
         {
-            "anthropic" => new AnthropicProvider(client, baseUrl, key),
+            "anthropic" => new AnthropicProvider(client, baseUrl, key, cfg.MaxOutputTokens),
             "gemini" => new GeminiProvider(client, baseUrl, key),
             _ => new OpenAiCompatibleProvider(client, baseUrl, key),
         };
-        try { return await inner.ChatAsync(request with { Model = r.Model }, onDelta, ct); }
+        try
+        {
+            try { return await inner.ChatAsync(request with { Model = r.Model }, onDelta, ct); }
+            // A connection that drops while the reply is streaming surfaces from the read loop, not from SendAsync.
+            // Turning it into a ProviderException lets failover and key scrubbing handle it like any other provider failure.
+            catch (Exception e) when (e is IOException or HttpRequestException && !ct.IsCancellationRequested)
+            {
+                throw new ProviderException("the connection to the provider failed while reading the reply: " + e.Message, e);
+            }
+        }
         catch (ProviderException e) when (key != null && (e.Message.Contains(key, StringComparison.Ordinal) || e.InnerException?.Message.Contains(key, StringComparison.Ordinal) == true))
         {
             // A vendor can echo the key in an error body. The exception text ends up in task errors and logs, so remove it here.
-            throw new ProviderException(e.Message.Replace(key, "[REDACTED]", StringComparison.Ordinal));
+            var clean = e.Message.Replace(key, "[REDACTED]", StringComparison.Ordinal);
+            throw e is OutputLimitException ? new OutputLimitException(clean) : new ProviderException(clean);
         }
     }
 }

@@ -47,7 +47,10 @@ public sealed class OpenAiCompatibleProvider(HttpClient http, string baseUrl, st
                     pt = u["prompt_tokens"]?.GetValue<int>();
                     ctok = u["completion_tokens"]?.GetValue<int>();
                 }
-                var delta = node?["choices"]?.AsArray().FirstOrDefault()?["delta"];
+                var choice = node?["choices"]?.AsArray().FirstOrDefault();
+                if (choice?["finish_reason"]?.GetValue<string>() == "length")
+                    throw new OutputLimitException("the reply was cut off at the provider's output limit");
+                var delta = choice?["delta"];
                 if (delta?["content"]?.GetValue<string>() is { Length: > 0 } piece)
                 {
                     content.Append(piece);

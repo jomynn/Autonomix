@@ -26,6 +26,9 @@ public sealed record LocalModel(string Name, long SizeBytes, bool Remote);
 
 public class ProviderException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>The reply stopped at the output limit. A request/size problem, not an outage, so it never triggers failover.</summary>
+public sealed class OutputLimitException(string message) : ProviderException(message);
+
 /// <summary>A model backend. The MVP has one implementation, Ollama on this machine.</summary>
 public interface IModelProvider
 {

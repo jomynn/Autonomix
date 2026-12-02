@@ -39,6 +39,9 @@ public sealed record OwnerDecisionDto(bool Accept, string? Note);
 /// </summary>
 public static class Endpoints
 {
+    /// <summary>Reads an OpenAI-style model list. Returns null for anything that is not that shape.</summary>
+    public static List<string>? ParseModelList(string text) => Autonomix.Platform.Providers.ModelList.Parse(text);
+
     public static void Map(WebApplication app)
     {
         app.UseExceptionHandler(b => b.Run(async ctx =>
@@ -107,11 +110,11 @@ public static class Endpoints
                 {
                     using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     cts.CancelAfter(TimeSpan.FromSeconds(2));
-                    var json = System.Text.Json.Nodes.JsonNode.Parse(await f.CreateClient("provider").GetStringAsync(url + "/models", cts.Token));
-                    var models = json?["data"]?.AsArray().Select(m => m?["id"]?.GetValue<string>()).Where(x => x != null).ToList() ?? [];
-                    found.Add(new { name, baseUrl = url, models });
+                    // Anything else on these common ports (a dev server, another API) is skipped rather than failing the whole request.
+                    var models = ParseModelList(await f.CreateClient("provider").GetStringAsync(url + "/models", cts.Token));
+                    if (models != null) found.Add(new { name, baseUrl = url, models });
                 }
-                catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
             }
             return found;
         });

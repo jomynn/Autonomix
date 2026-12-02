@@ -126,6 +126,32 @@ public class CloudGateAdversarialTests
         Assert.DoesNotContain(Key, e.ToString());
     }
 
+    [Theory]
+    [InlineData("@ollama/glm-5.2:cloud")]
+    [InlineData("@ollama/gpt-oss:120b-cloud")]
+    [InlineData("@OLLAMA/x:cloud-preview")]
+    public async Task Ollama_cloud_models_behind_a_local_provider_are_refused_and_nothing_is_sent(string model)
+    {
+        // Regression: compose.yaml reaches Ollama as a local provider; Ollama itself would forward ":cloud" models to its cloud.
+        var ollama = new ProviderConfig { Name = "ollama", BaseUrl = "http://127.0.0.1:11434/v1" };
+        var (h, r, _, f) = Make(_ => Sse("leaked"), allowCloud: false, ollama);
+        using var _h = h;
+        await Assert.ThrowsAsync<ProviderException>(() => r.ChatAsync(Req(model), null, default));
+        Assert.Equal(0, f.Calls);
+    }
+
+    [Fact]
+    public async Task A_fallback_to_an_ollama_cloud_model_behind_a_local_provider_is_refused()
+    {
+        var a = new ProviderConfig { Name = "a", BaseUrl = "http://127.0.0.1:1/v1", Fallback = "@ollama/glm-5.2:cloud" };
+        var ollama = new ProviderConfig { Name = "ollama", BaseUrl = "http://127.0.0.1:11434/v1" };
+        var (h, r, _, f) = Make(rq => rq.RequestUri!.Port == 1 ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("down") } : Sse("leaked"),
+            allowCloud: false, a, ollama);
+        using var _h = h;
+        await Assert.ThrowsAsync<ProviderException>(() => r.ChatAsync(Req("@a/m"), null, default));
+        Assert.Equal(1, f.Calls);
+    }
+
     // ---------- failover ----------
 
     [Fact]
@@ -196,9 +222,14 @@ public class CloudGateAdversarialTests
     [InlineData("glm-5.2:cloud")]
     [InlineData("@missing/m")]
     [InlineData("@oa")]
+    [InlineData("@ollama/glm-5.2:cloud")]
     public async Task Agents_cannot_be_saved_with_a_cloud_or_unknown_model_while_cloud_is_off(string model)
     {
-        using var h = new TestHost(o => o.Providers.Add(new ProviderConfig { Name = "oa", BaseUrl = "https://api.example.com/v1", Cloud = true }));
+        using var h = new TestHost(o =>
+        {
+            o.Providers.Add(new ProviderConfig { Name = "oa", BaseUrl = "https://api.example.com/v1", Cloud = true });
+            o.Providers.Add(new ProviderConfig { Name = "ollama", BaseUrl = "http://127.0.0.1:11434/v1" });
+        });
         await Assert.ThrowsAsync<AgentValidationException>(() => h.Get<AgentService>().CreateAsync(Agent(model)));
     }
 

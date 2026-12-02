@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { get } from "../api";
-import { Err, Pill, useLoad, when } from "../ui";
+import { Err, Pill, useLoad, useStateChanges, when } from "../ui";
 import type { Live } from "../App";
 
 /* Colour roles (validated with the dataviz script against the panel surface): stage identity uses three categorical slots,
@@ -40,9 +40,11 @@ function Stat({ label, value, note, hero }: { label: string; value: string; note
 const SEV: Record<string, { icon: string; word: string }> = { critical: { icon: "✖", word: "Critical" }, warning: { icon: "▲", word: "Warning" }, info: { icon: "●", word: "Info" } };
 
 function Alerts({ alerts, go }: { alerts: any[]; go: (p: string) => void }) {
-  if (alerts.length === 0) return <div className="card alert-ok">● All clear: Ollama, Docker and the evidence chain are healthy, nothing is waiting for you.</div>;
-  return (
-    <div className="card" style={{ padding: 0 }}>
+  // Info notes (known limits, advice) do not need action, so they never hide the all-clear state.
+  const clear = alerts.every((a) => a.severity === "info");
+  return (<>
+    {clear && <div className="card alert-ok">● All clear: the model provider and the evidence chain are healthy, nothing is waiting for you.</div>}
+    {alerts.length > 0 && <div className="card" style={{ padding: 0 }}>
       {alerts.map((a) => (
         <div className={"alert " + a.severity} key={a.id}>
           <span className="alert-sev">{SEV[a.severity].icon} {SEV[a.severity].word}</span>
@@ -50,8 +52,8 @@ function Alerts({ alerts, go }: { alerts: any[]; go: (p: string) => void }) {
           <button className="btn ghost" onClick={() => go(a.page)}>Open {a.page}</button>
         </div>
       ))}
-    </div>
-  );
+    </div>}
+  </>);
 }
 
 function DailyChart({ daily }: { daily: any[] }) {
@@ -174,7 +176,10 @@ const COLS: { key: string; title: string; hint: string; statuses: string[] }[] =
   { key: "rev", title: "In review", hint: "reviewer chain", statuses: ["Reviewing"] },
   { key: "own", title: "Ready for you", hint: "your decision", statuses: ["ReadyForOwner"] },
   { key: "fix", title: "Needs work", hint: "revise or failed", statuses: ["NeedsWork", "Failed"] },
+  { key: "done", title: "Decided", hint: "you accepted or rejected", statuses: [] },
 ];
+/* After the Owner decides, the item keeps its status (merging is done by hand), so the decision places it in "Decided". */
+const colOf = (r: any) => (r.owner?.decision ? "done" : COLS.find((c) => c.statuses.includes(r.status))?.key);
 const FILTERS: { key: string; label: string; test: (r: any) => boolean }[] = [
   { key: "all", label: "Everyone", test: () => true },
   { key: "wait", label: "Waiting for you", test: (r) => !!r.owner?.waiting },
@@ -189,6 +194,7 @@ function Initial({ name }: { name: string }) {
 
 function callout(r: any): { tone: "warn" | "bad"; text: string } | null {
   if (r.owner?.waiting) return { tone: "warn", text: `Waiting for you ${dur(r.owner.seconds)}. Review the diff and decide.` };
+  if (r.owner?.decision) return null;
   if (r.status === "NeedsWork") return { tone: "bad", text: "A check or reviewer asked for changes. Re-run or edit the task." };
   if (r.status === "Failed") return { tone: "bad", text: "The run failed or was interrupted. See Evidence for the reason." };
   return null;
@@ -213,7 +219,7 @@ function Pipeline({ rows, go }: { rows: any[]; go: (p: string) => void }) {
       </div>
       <div className="board">
         {COLS.map((c) => {
-          const cards = shown.filter((r) => c.statuses.includes(r.status));
+          const cards = shown.filter((r) => colOf(r) === c.key);
           return (
             <section className={"col col-" + c.key} key={c.key} aria-label={c.title}>
               <header><b>{c.title}</b><span className="count">{cards.length}</span><span className="grow" /><span className="dim">{c.hint}</span></header>
@@ -225,6 +231,7 @@ function Pipeline({ rows, go }: { rows: any[]; go: (p: string) => void }) {
                     <div className="wc-title">{r.title}</div>
                     <div className="wc-meta"><Initial name={r.team ?? r.title} /><span className="dim">{r.team ? `team ${r.team}` : "solo"}</span>
                       <span className="grow" /><span className={"timechip" + (r.owner?.waiting ? " warn" : "")}>◷ {dur(r.owner?.waiting ? r.owner.seconds : r.machineSeconds)}</span></div>
+                    {r.owner?.decision && <div className={"decision " + (r.owner.decision === "accepted" ? "ok" : "bad")}>{r.owner.decision === "accepted" ? "✓ Accepted" : "✖ Rejected"} after {dur(r.owner.seconds)}</div>}
                     {co && <div className={"callout " + co.tone}>{co.text}</div>}
                   </button>
                 );
@@ -255,6 +262,7 @@ function Policy({ policy }: { policy: any }) {
   return (
     <div className="card">
       <div className="row"><Stat label="Allowed calls" value={String(policy.allow)} /><Stat label="Refused calls" value={String(policy.deny)} /><Stat label="Needed your approval" value={String(policy.requireApproval)} /></div>
+      {policy.truncated && <div className="dim">Only the newest {policy.limit.toLocaleString()} decisions in this period are counted; older ones are left out. Choose a shorter period for exact numbers.</div>}
       {policy.topDenied.length > 0 && <>
         <h3>What was refused</h3>
         {policy.topDenied.map((d: any) => <div className="prow" key={d.tool + d.reason}><span className="mono">{d.tool}</span><span className="dim grow">{d.reason}</span><Bar frac={d.count / max} text={String(d.count)} /></div>)}
@@ -267,8 +275,11 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
   const [hours, setHours] = useState(168);
   const [pulse, setPulse] = useState(0);
   useEffect(() => { const id = setInterval(() => setPulse((p) => p + 1), 15000); return () => clearInterval(id); }, []);
-  const ins = useLoad(() => get("/insights?hours=" + hours), [hours, live.tick, pulse]);
-  const tasks = useLoad(() => get("/tasks?take=8"), [live.tick]);
+  // /insights is heavy (it checks Docker and scans evidence). Refresh it on the 15 s pulse and on events that change state,
+  // but not on streamed text: a "delta" arrives for every token.
+  const changes = useStateChanges(live, 1500);
+  const ins = useLoad(() => get("/insights?hours=" + hours), [hours, changes, pulse]);
+  const tasks = useLoad(() => get("/tasks?take=8"), [changes]);
   const d = ins.data;
   const stale = d && d.windowHours !== hours;      // refetch keeps the frame: dim, never blank
   return (
@@ -290,8 +301,10 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
             <Kpi icon="⛨" label="Refused calls" value={String(d.totals.deniedCalls)} chip={{ t: `${d.totals.allowedCalls} allowed`, c: "plain" }} />
           </div>
           <div className="healthrow">
-            {d.health.ollama.reachable ? <span className="pill ok">● Ollama {d.health.ollama.version} · {d.health.ollama.models} models</span> : <span className="pill bad">✖ Ollama not reachable</span>}
-            {d.health.docker.available ? <span className="pill ok">● Docker {d.health.docker.version}</span> : <span className="pill bad">✖ Docker unavailable</span>}
+            {d.health.ollama.reachable ? <span className="pill ok">● Models: {d.health.ollama.version} · {d.health.ollama.models} models</span> : <span className="pill bad">✖ Model provider not reachable</span>}
+            {d.health.docker.available ? <span className="pill ok">● Docker {d.health.docker.version}</span>
+              : d.health.docker.notExpected ? <span className="pill">Docker not used in this container</span>
+              : <span className="pill bad">✖ Docker unavailable</span>}
             {d.health.chain.ok ? <span className="pill ok">● Evidence intact · {d.health.chain.records} records</span> : <span className="pill bad">✖ Evidence chain broken</span>}
             <span className="pill">one task runs at a time</span>
           </div>
