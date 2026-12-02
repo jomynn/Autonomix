@@ -57,6 +57,8 @@ public sealed class McpOptions
     public int MaxServers { get; set; } = 20;
     /// <summary>A server container with no call for this long is stopped; the next call starts it again.</summary>
     public int IdleStopSeconds { get; set; } = 600;
+    /// <summary>Time allowed to start a server and read its tool list, separate from each tool's own call limit.</summary>
+    public int StartTimeoutSeconds { get; set; } = 30;
 }
 
 public sealed class OllamaOptions

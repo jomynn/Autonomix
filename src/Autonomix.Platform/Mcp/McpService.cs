@@ -61,6 +61,9 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
 
     public bool Enabled => _opts.Mcp.Enabled;
 
+    /// <summary>The engine's cap on any tool result. MCP output is cut to fit inside it, wrapper included.</summary>
+    public int MaxToolOutputChars => _opts.Engine.MaxToolOutputChars;
+
     private void RequireEnabled()
     {
         if (!Enabled) throw new McpException("MCP support is turned off (Autonomix:Mcp:Enabled)");
@@ -132,10 +135,9 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
     {
         RequireEnabled();
         var s = await GetAsync(id, ct) ?? throw new FileNotFoundException();
-        var (session, imageId) = await _sessions.StartAsync(s, ct);
+        var (session, imageId, tools) = await StartAndListAsync(s, ct);
         await using (session)
         {
-            var tools = await session.ListToolsAsync(ct);
             var manifest = McpManifests.Build(s.Name, tools);
             await _evidence.AppendAsync(EvidenceKind.Observed, "mcp_probe", null, new { s.Id, s.Name, imageId, manifest.Sha, tools = manifest.Tools.Select(t => t.ToolName) }, ct);
             return new McpProbe(imageId, manifest);
@@ -143,15 +145,20 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Pins the server's tool list and image. The Owner passes the hash they reviewed; the server is probed again and must still
-    /// match it, so what is approved is exactly what was looked at. Re-approval keeps each tool's risk but turns auto-allow off.
+    /// Pins the server's tool list and image. The Owner passes the tool-list hash and image id they reviewed; the server is probed
+    /// again and both must still match, so what is approved is exactly what was looked at. Re-approval keeps each tool's risk but
+    /// turns auto-allow off.
     /// </summary>
-    public async Task<McpServerView> ApproveAsync(string id, string expectedSha, CancellationToken ct = default)
+    public async Task<McpServerView> ApproveAsync(string id, string expectedSha, string expectedImageId, CancellationToken ct = default)
     {
         RequireEnabled();
+        if (string.IsNullOrWhiteSpace(expectedSha) || string.IsNullOrWhiteSpace(expectedImageId))
+            throw new McpException("approval needs the tool-list hash and image id from the review");
         var probe = await ProbeAsync(id, ct);
         if (!string.Equals(probe.Manifest.Sha, expectedSha, StringComparison.Ordinal))
-            throw new McpException("the server's tool list is not the one that was reviewed; probe it again");
+            throw new McpException("the server's tool list is not the one that was reviewed; review it again");
+        if (!string.Equals(probe.ImageId, expectedImageId, StringComparison.OrdinalIgnoreCase))
+            throw new McpException("the server's image is not the one that was reviewed; review it again");
 
         await ResetSessionAsync(id);
         await using var db = await _factory.CreateDbContextAsync(ct);
@@ -189,15 +196,16 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
     public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
     {
         RequireEnabled();
-        await ResetSessionAsync(id);
         await using var db = await _factory.CreateDbContextAsync(ct);
         var s = await db.Set<McpServer>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (s == null) return false;
         db.RemoveRange(await db.Set<McpToolPin>().Where(p => p.ServerId == id).ToListAsync(ct));
         db.Remove(s);
         await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "mcp_server_deleted", null, new { s.Id, s.Name }, ct);
+        // Catalog first, then the container: a call waiting for the server re-checks the catalog once it gets its turn.
         Reload();
+        await ResetSessionAsync(id);
+        await _evidence.AppendAsync(EvidenceKind.Observed, "mcp_server_deleted", null, new { s.Id, s.Name }, ct);
         return true;
     }
 
@@ -224,14 +232,15 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
 
     private async Task<McpServer?> SetStatusAsync(string id, McpServerStatus status, string reason, CancellationToken ct)
     {
-        await ResetSessionAsync(id);
         await using var db = await _factory.CreateDbContextAsync(ct);
         var s = await db.Set<McpServer>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (s == null) return null;
         s.Status = status;
         s.StatusReason = reason;
         await db.SaveChangesAsync(ct);
+        // Catalog first, then the container: a call waiting for the server re-checks the catalog once it gets its turn.
         Reload();
+        await ResetSessionAsync(id);
         return s;
     }
 
@@ -239,15 +248,22 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Runs one tool call on the server's container, starting it if needed. Calls to one server run one at a time.
-    /// A start that finds a different tool list or image marks the server Drifted and fails the call. A call that times out or
-    /// breaks the connection stops the container; the next call starts a fresh one.
+    /// Starting has its own time budget (<see cref="McpOptions.StartTimeoutSeconds"/>); <paramref name="callTimeout"/> covers only the
+    /// call, so a server slower to start than its call limit still works. A start that finds a different tool list or image marks the
+    /// server Drifted and fails the call. A call that times out or breaks the connection stops the container; the next call starts a
+    /// fresh one.
     /// </summary>
-    public async Task<McpCallResult> CallAsync(McpCatalogEntry entry, JsonElement args, CancellationToken ct)
+    public async Task<McpCallResult> CallAsync(McpCatalogEntry entry, JsonElement args, TimeSpan callTimeout, CancellationToken ct)
     {
         var slot = _slots.GetOrAdd(entry.Server.Id, _ => new Slot());
         await slot.Lock.WaitAsync(ct);
         try
         {
+            // The Owner may have disabled, deleted or re-approved the server while this call waited for its turn.
+            if (!Catalog.TryGetValue(entry.Pin.ToolName, out var now) || now.Server.Status != McpServerStatus.Approved
+                || now.Server.ManifestSha != entry.Server.ManifestSha || now.Server.ImageId != entry.Server.ImageId)
+                throw new McpException($"MCP server '{entry.Server.Name}' was changed or turned off while this call waited");
+
             if (slot.Session is not { IsAlive: true })
             {
                 if (slot.Session != null) await slot.Session.DisposeAsync();
@@ -255,9 +271,11 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
                 slot.Session = await StartCheckedAsync(entry.Server, ct);
             }
             slot.LastUsed = DateTime.UtcNow;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(callTimeout);
             try
             {
-                return await slot.Session.CallToolAsync(entry.Pin.RemoteName, args, ct);
+                return await slot.Session.CallToolAsync(entry.Pin.RemoteName, args, timeout.Token);
             }
             catch (Exception e) when (e is OperationCanceledException || (e is McpException && !slot.Session.IsAlive))
             {
@@ -269,20 +287,37 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
         finally { slot.Lock.Release(); }
     }
 
-    private async Task<IMcpSession> StartCheckedAsync(McpServer server, CancellationToken ct)
+    /// <summary>
+    /// Starts the server and reads its tool list within <see cref="McpOptions.StartTimeoutSeconds"/>. A server that starts but never
+    /// answers tools/list is stopped instead of holding the request (and its container) open.
+    /// </summary>
+    private async Task<(IMcpSession Session, string ImageId, IReadOnlyList<McpToolInfo> Tools)> StartAndListAsync(McpServer server, CancellationToken ct)
     {
-        var (session, imageId) = await _sessions.StartAsync(server, ct);
-        string? drift = null;
+        var limit = TimeSpan.FromSeconds(_opts.Mcp.StartTimeoutSeconds);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(limit);
+        IMcpSession? session = null;
         try
         {
-            if (!string.Equals(imageId, server.ImageId, StringComparison.OrdinalIgnoreCase)) drift = "the image changed since approval";
-            else if (McpManifests.Sha(await session.ListToolsAsync(ct)) != server.ManifestSha) drift = "the tool list changed since approval";
+            var (s, imageId) = await _sessions.StartAsync(server, budget.Token);
+            session = s;
+            return (s, imageId, await s.ListToolsAsync(budget.Token));
         }
-        catch
+        catch (Exception e)
         {
-            await session.DisposeAsync();
+            if (session != null) await session.DisposeAsync();
+            if (e is OperationCanceledException && !ct.IsCancellationRequested)
+                throw new McpException($"MCP server '{server.Name}' did not start and list its tools within {limit.TotalSeconds:0} seconds");
             throw;
         }
+    }
+
+    private async Task<IMcpSession> StartCheckedAsync(McpServer server, CancellationToken ct)
+    {
+        var (session, imageId, tools) = await StartAndListAsync(server, ct);
+        string? drift = null;
+        if (!string.Equals(imageId, server.ImageId, StringComparison.OrdinalIgnoreCase)) drift = "the image changed since approval";
+        else if (McpManifests.Sha(tools) != server.ManifestSha) drift = "the tool list changed since approval";
         if (drift == null) return session;
 
         await session.DisposeAsync();

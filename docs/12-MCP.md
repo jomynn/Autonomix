@@ -37,11 +37,11 @@ The server must already exist as a local image; it is never pulled. It runs with
 
    Read each tool's description: it is text the model will read as an instruction.
 
-3. **Approve it** with the `manifestSha` you reviewed. The server is probed again; if anything changed since your look, approval is refused.
+3. **Approve it** with the `manifestSha` and `imageId` you reviewed. The server is probed again; if its tool list or its image changed since your look, approval is refused.
 
    ```bash
    curl -s -X POST http://127.0.0.1:5199/api/mcp/servers/<id>/approve -H "Authorization: Bearer $TOKEN" \
-     -H 'content-type: application/json' -d '{"manifestSha":"<sha from the probe>"}'
+     -H 'content-type: application/json' -d '{"manifestSha":"<sha from the probe>","imageId":"<imageId from the probe>"}'
    ```
 
 4. **Grant tools to an agent** like any other tool, by name: `mcp__<server>__<tool>`, for example `mcp__docs__search`. General and Developer agents can hold them; Reviewers cannot.
@@ -66,7 +66,7 @@ curl -s -X PUT http://127.0.0.1:5199/api/mcp/tools/<tool id> -H "Authorization: 
 | Drifted | When it last started, its tool list or image differed from what you approved. Its tools are off until you probe and approve again. |
 | Disabled | You turned it off (`POST /api/mcp/servers/<id>/disable`). |
 
-The container starts on the first call and stops after `Mcp.IdleStopSeconds` without calls, after a call times out, or when the server is disabled, approved again or deleted.
+The container starts on the first call (it gets `Mcp.StartTimeoutSeconds`, default 30, to start and list its tools, separate from each call's own limit) and stops after `Mcp.IdleStopSeconds` without calls, after a call times out, or when the server is disabled, approved again or deleted.
 
 ## API
 
@@ -75,7 +75,7 @@ The container starts on the first call and stops after `Mcp.IdleStopSeconds` wit
 | `GET /api/mcp/servers` | Servers with their pinned tools. Environment values are not returned, only names. |
 | `POST /api/mcp/servers` | Register. |
 | `POST /api/mcp/servers/{id}/probe` | Start once, list tools, return the proposed manifest. |
-| `POST /api/mcp/servers/{id}/approve` | Pin the manifest; body `{"manifestSha": "…"}`. |
+| `POST /api/mcp/servers/{id}/approve` | Pin the manifest and image; body `{"manifestSha": "…", "imageId": "…"}` from the probe you reviewed. |
 | `POST /api/mcp/servers/{id}/disable` | Turn off. |
 | `DELETE /api/mcp/servers/{id}` | Remove the server and its pins. Agents that hold its tools keep the grant, but the tool no longer exists. |
 | `PUT /api/mcp/tools/{id}` | Set `risk` and `autoAllow`. |
