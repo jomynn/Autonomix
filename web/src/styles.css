@@ -235,3 +235,39 @@ nav a.navlink .badge { margin-left:auto; float:none; min-width:20px; text-align:
 .mini-node.dev { --c:var(--s1); } .mini-node.rev { --c:var(--s3); } .mini-node.fixed { --c:var(--s2); color:var(--dim); } .mini-node.you { --c:var(--warn); }
 .mini-arrow { color:var(--dim); }
 @media (max-width: 1100px) { .designer { grid-template-columns:1fr; } .palette { position:static; max-height:none; } }
+
+/* Team diagram (how a team runs), drawn from real configuration only */
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; margin-right:8px; }
+.seg button { background:#1b2028; color:var(--dim); border:0; padding:7px 12px; font:inherit; cursor:pointer; } .seg button.on { background:#2e3641; color:var(--text); }
+.dg-card { padding:14px; } .dg-card .dg { margin-top:10px; }
+.dg-preview summary { cursor:pointer; color:var(--dim); font-size:12.5px; text-transform:uppercase; letter-spacing:.06em; margin-bottom:8px; }
+.dg { display:grid; grid-template-columns:150px 1fr; gap:12px; align-items:stretch; }
+.dg-you { border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:10px; background:#1b2028; }
+.dg-you-head { display:flex; flex-direction:column; align-items:center; gap:2px; font-size:22px; } .dg-you-head b { font-size:14px; }
+.dg-io { position:relative; display:flex; flex-direction:column; gap:2px; padding:8px; border-radius:8px; background:#232a34; font-size:13px; }
+.dg-io.in { border-left:3px solid var(--s1); } .dg-io.out { border-left:3px solid var(--warn); }
+.dg-arrow { position:absolute; top:50%; width:16px; height:2px; background:var(--baseline); }
+.dg-arrow.right { right:-28px; } .dg-arrow.right::after { content:""; position:absolute; right:-1px; top:-4px; border:5px solid transparent; border-left-color:var(--baseline); border-right:0; }
+.dg-io .dg-arrow.left { left:-2px; display:none; }
+.dg-panel { border:1px solid color-mix(in srgb, var(--s1) 35%, var(--line)); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:12px; min-width:0;
+  background-color:color-mix(in srgb, var(--s1) 6%, #161b22); background-image:radial-gradient(#2a313c 1px, transparent 1px); background-size:16px 16px; }
+.dg-flow { display:flex; align-items:flex-start; overflow-x:auto; padding-bottom:4px; }
+.dg-stage { width:220px; flex:none; display:flex; flex-direction:column; align-items:stretch; }
+.dg-v { width:2px; height:12px; background:var(--baseline); align-self:center; }
+.dg-h { width:26px; height:2px; background:var(--baseline); flex:none; margin-top:122px; position:relative; }
+.dg-h::after { content:""; position:absolute; right:-1px; top:-4px; border:5px solid transparent; border-left-color:var(--baseline); border-right:0; }
+.dg-top { min-height:72px; display:flex; } .dg-top > * { flex:1; }
+.dg-node { background:#232a34; border:1px solid var(--line); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:6px; border-top:4px solid var(--c); min-height:96px; }
+.dg-stage.dev { --c:var(--s1); } .dg-stage.ver { --c:var(--s2); } .dg-stage.rev { --c:var(--s3); }
+.dg-role { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+.dg-box { background:#1d232c; border:1px solid var(--line); border-radius:10px; padding:8px 10px; font-size:12.5px; display:flex; flex-direction:column; gap:4px; }
+.dg-box.locked { border-style:dashed; } .dg-box.model { border-left:3px solid var(--c); }
+.dg-box.data { background:#1a2a24; border-color:#2a4038; }
+.dg-label { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+.dg-tools-row { display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+.dg-tools-row code { font-size:11px; background:#252c37; border-radius:5px; padding:1px 5px; } .dg-tools-row code.needs { background:#3a2f12; color:#f0d58a; }
+.dg-kind { font-size:11px; color:var(--dim); min-width:62px; }
+.dg-return { display:flex; align-items:center; gap:10px; font-size:12.5px; color:var(--dim); border-top:1px dashed var(--line); padding-top:10px; position:relative; }
+.dg-return .dg-arrow.left { position:static; width:40px; flex:none; } .dg-return .dg-arrow.left::before { content:""; position:absolute; margin-left:-1px; margin-top:-4px; border:5px solid transparent; border-right-color:var(--baseline); border-left:0; }
+.tiny { font-size:11.5px; }
+@media (max-width: 1000px) { .dg { grid-template-columns:1fr; } .dg-arrow.right { display:none; } }
