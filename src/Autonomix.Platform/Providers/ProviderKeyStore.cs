@@ -45,6 +45,11 @@ public sealed class ProviderKeyStore : IProviderKeyStore
 
     public static string? HintOf(string key) => key.Length >= 12 ? "…" + key[^4..] : null;
 
+    /// <summary>
+    /// The stored key, or null when none is stored for this provider. Any other outcome is a <see cref="ProviderException"/> that
+    /// says why: a missing or damaged secrets.key, a damaged provider-keys.json or entry, a key that no longer decrypts, a file
+    /// that cannot be read. It is never null for a key that is stored but unusable, so a call cannot go out without its key.
+    /// </summary>
     public string? Get(string provider)
     {
         lock (_lock)
@@ -52,13 +57,18 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             try
             {
                 var m = Load();
-                if (!m.Keys.TryGetValue(provider, out var e) || !File.Exists(_keyFile)) return null;
-                var plain = new byte[Convert.FromBase64String(e.Cipher).Length];
+                if (!m.Keys.TryGetValue(provider, out var e)) return null;
+                if (e is not { Nonce: not null, Cipher: not null, Tag: not null })
+                    throw new ProviderKeyStoreException($"the entry for '{provider}' in provider-keys.json is damaged. Enter the key again in Access & keys.");
+                var cipher = Convert.FromBase64String(e.Cipher);
+                var plain = new byte[cipher.Length];
                 using var aes = new AesGcm(MasterKey(create: false), 16);
-                aes.Decrypt(Convert.FromBase64String(e.Nonce), Convert.FromBase64String(e.Cipher), Convert.FromBase64String(e.Tag), plain, Aad(provider));
+                aes.Decrypt(Convert.FromBase64String(e.Nonce), cipher, Convert.FromBase64String(e.Tag), plain, Aad(provider));
                 return Encoding.UTF8.GetString(plain);
             }
-            catch (Exception x) when (x is CryptographicException or FormatException or InvalidOperationException or ProviderKeyStoreException)
+            // Everything here is about the stored key (bad base64, wrong nonce or tag length, failed decryption, an unreadable file),
+            // so it is reported as the provider failing, which tasks, failover and the gateway all handle.
+            catch (Exception x) when (x is not ProviderException)
             {
                 throw new ProviderException(x is ProviderKeyStoreException
                     ? $"the stored key for provider '{provider}' cannot be read: {x.Message}"
@@ -96,7 +106,8 @@ public sealed class ProviderKeyStore : IProviderKeyStore
 
     public IReadOnlyList<StoredKeyInfo> List()
     {
-        lock (_lock) return Load().Keys.Select(kv => new StoredKeyInfo(kv.Key, kv.Value.Hint, kv.Value.UpdatedAt)).OrderBy(x => x.Provider).ToList();
+        // A damaged entry (null, or missing fields) is still listed, so the Owner can see it and replace or remove it.
+        lock (_lock) return Load().Keys.Select(kv => new StoredKeyInfo(kv.Key, kv.Value?.Hint, kv.Value?.UpdatedAt ?? default)).OrderBy(x => x.Provider).ToList();
     }
 
     private static byte[] Aad(string provider) => Encoding.UTF8.GetBytes("autonomix-provider-key:v1:" + provider);

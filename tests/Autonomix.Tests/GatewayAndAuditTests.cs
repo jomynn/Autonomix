@@ -180,16 +180,25 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
         var keysFile = Path.Combine(_f.DataDir, "provider-keys.json");
         var secretFile = Path.Combine(_f.DataDir, "secrets.key");
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync("/api/provider-keys/" + Uri.EscapeDataString("lab#1"), new { key = "stored-key-abcdef123456" })).StatusCode);
+        var good = File.ReadAllText(keysFile);
         try
         {
-            // the master key is gone: the entry is still listed but cannot be used
+            // the master key is gone: the entry is still listed, cannot be used, and the page says why
             File.Move(secretFile, secretFile + ".away");
-            Assert.False((await LabAsync(owner)).GetProperty("keySet").GetBoolean());
+            var gone = await LabAsync(owner);
+            Assert.False(gone.GetProperty("keySet").GetBoolean());
+            Assert.Contains("secrets.key is missing", gone.GetProperty("storedKeyError").GetString());
             File.Move(secretFile + ".away", secretFile);
             Assert.True((await LabAsync(owner)).GetProperty("keySet").GetBoolean());
 
-            // the key file is damaged: the page still loads and says why
-            var good = File.ReadAllText(keysFile);
+            // an entry with its fields missing: the page loads, the key API lists it
+            File.WriteAllText(keysFile, "{\"Version\":1,\"Keys\":{\"lab#1\":{}}}");
+            Assert.Contains("damaged", (await LabAsync(owner)).GetProperty("storedKeyError").GetString());
+            File.WriteAllText(keysFile, "{\"Version\":1,\"Keys\":{\"lab#1\":null}}");
+            Assert.Contains("damaged", (await LabAsync(owner)).GetProperty("storedKeyError").GetString());
+            Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/api/provider-keys")).StatusCode);
+
+            // the key file is not JSON: the page still loads and says why
             File.WriteAllText(keysFile, "{ not json");
             var lab = await LabAsync(owner);
             Assert.False(lab.GetProperty("keySet").GetBoolean());
@@ -197,9 +206,14 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
             var list = await owner.GetAsync("/api/provider-keys");
             Assert.Equal(HttpStatusCode.BadRequest, list.StatusCode);
             Assert.Contains("provider-keys.json", await list.Content.ReadAsStringAsync());
-            File.WriteAllText(keysFile, good);
         }
-        finally { await owner.DeleteAsync("/api/provider-keys/" + Uri.EscapeDataString("lab#1")); }
+        finally
+        {
+            // restore the shared fixture's data folder whatever happened above
+            if (File.Exists(secretFile + ".away")) File.Move(secretFile + ".away", secretFile, overwrite: true);
+            File.WriteAllText(keysFile, good);
+            await owner.DeleteAsync("/api/provider-keys/" + Uri.EscapeDataString("lab#1"));
+        }
 
         static async Task<JsonElement> LabAsync(HttpClient c)
         {
@@ -225,7 +239,7 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
     [Fact]
     public async Task The_gateway_is_off_by_default()
     {
-        var gw = new McpGatewayService(null!, null!, null!, null!, Microsoft.Extensions.Options.Options.Create(new AutonomixOptions()));
+        var gw = new McpGatewayService(null!, null!, null!, null!, Microsoft.Extensions.Options.Options.Create(new AutonomixOptions()), null);
         Assert.False(gw.Enabled);
         await Assert.ThrowsAsync<McpGatewayException>(() => gw.PublishAsync(new("x", "x", "x")));
     }

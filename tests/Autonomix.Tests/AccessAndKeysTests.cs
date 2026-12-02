@@ -248,6 +248,41 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
         Assert.Empty(cap.Requests);
     }
 
+    [Fact]
+    public void A_stored_key_that_cannot_be_used_is_an_error_never_a_missing_key()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var s = Store(dir);
+            s.Set("lab", "stored-key-abcdef123456");
+            var keysFile = Path.Combine(dir, "provider-keys.json");
+            var good = File.ReadAllText(keysFile);
+
+            // secrets.key lost: an error naming it, not null (a call would otherwise go out without its key)
+            File.Move(Path.Combine(dir, "secrets.key"), Path.Combine(dir, "secrets.key.away"));
+            Assert.Contains("secrets.key is missing", Assert.Throws<ProviderException>(() => Store(dir).Get("lab")).Message);
+            Assert.Null(Store(dir).Get("other"));                           // nothing stored for this one: still just null
+            File.Move(Path.Combine(dir, "secrets.key.away"), Path.Combine(dir, "secrets.key"));
+
+            foreach (var damaged in new[]
+            {
+                "{\"Version\":1,\"Keys\":{\"lab\":{}}}",                                   // fields missing
+                "{\"Version\":1,\"Keys\":{\"lab\":null}}",                                 // entry null
+                good.Replace("\"Nonce\":\"", "\"Nonce\":\"QUJD"),                         // nonce of the wrong length
+                good.Replace("\"Tag\":\"", "\"Tag\":\"!!"),                               // not base64
+            })
+            {
+                File.WriteAllText(keysFile, damaged);
+                Assert.Throws<ProviderException>(() => Store(dir).Get("lab"));
+                Assert.Equal("lab", Assert.Single(Store(dir).List()).Provider);   // still listed, so it can be replaced or removed
+            }
+            Store(dir).Set("lab", "replacement-key-abcdef1234");
+            Assert.Equal("replacement-key-abcdef1234", Store(dir).Get("lab"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     [Theory]
     [InlineData("GET", "/api/agents", "read")]
     [InlineData("HEAD", "/api/evidence", "read")]
@@ -299,10 +334,10 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
             Assert.Contains("enter the key again", Assert.Throws<ProviderException>(() => s.Get("gemini")).Message);
             Assert.True(s.Remove("gemini"));
 
-            // without the master key nothing is readable
+            // without the master key nothing is readable, and a stored key says so rather than looking absent
             s.Set("claude", key);
             File.Delete(Path.Combine(dir, "secrets.key"));
-            Assert.Null(s.Get("claude"));
+            Assert.Contains("secrets.key is missing", Assert.Throws<ProviderException>(() => s.Get("claude")).Message);
             Assert.True(s.Remove("claude"));
             Assert.Empty(s.List());
         }
