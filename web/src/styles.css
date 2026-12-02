@@ -124,3 +124,6 @@ nav button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; 
 nav .badge { margin-left:auto; float:none; min-width:20px; text-align:center; }
 nav button.on .badge { background:#06121f; color:var(--warn); }
 @media (max-width: 800px) { .shell { grid-template-columns:1fr; } nav { position:static; height:auto; flex-direction:row; flex-wrap:wrap; } .navtitle, nav .brand h1 { display:none; } .navgroup { flex-direction:row; flex-wrap:wrap; margin:0; } nav button { width:auto; } }
+
+.board { grid-template-columns:repeat(7, minmax(180px, 1fr)); } .col-done { background:#172030; }
+.decision { font-size:12px; font-weight:600; } .decision.ok { color:#7ddaa8; } .decision.bad { color:#f3a3a3; }

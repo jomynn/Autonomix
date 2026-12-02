@@ -174,7 +174,10 @@ const COLS: { key: string; title: string; hint: string; statuses: string[] }[] =
   { key: "rev", title: "In review", hint: "reviewer chain", statuses: ["Reviewing"] },
   { key: "own", title: "Ready for you", hint: "your decision", statuses: ["ReadyForOwner"] },
   { key: "fix", title: "Needs work", hint: "revise or failed", statuses: ["NeedsWork", "Failed"] },
+  { key: "done", title: "Decided", hint: "you accepted or rejected", statuses: [] },
 ];
+/* After the Owner decides, the item keeps its status (merging is done by hand), so the decision places it in "Decided". */
+const colOf = (r: any) => (r.owner?.decision ? "done" : COLS.find((c) => c.statuses.includes(r.status))?.key);
 const FILTERS: { key: string; label: string; test: (r: any) => boolean }[] = [
   { key: "all", label: "Everyone", test: () => true },
   { key: "wait", label: "Waiting for you", test: (r) => !!r.owner?.waiting },
@@ -189,6 +192,7 @@ function Initial({ name }: { name: string }) {
 
 function callout(r: any): { tone: "warn" | "bad"; text: string } | null {
   if (r.owner?.waiting) return { tone: "warn", text: `Waiting for you ${dur(r.owner.seconds)}. Review the diff and decide.` };
+  if (r.owner?.decision) return null;
   if (r.status === "NeedsWork") return { tone: "bad", text: "A check or reviewer asked for changes. Re-run or edit the task." };
   if (r.status === "Failed") return { tone: "bad", text: "The run failed or was interrupted. See Evidence for the reason." };
   return null;
@@ -213,7 +217,7 @@ function Pipeline({ rows, go }: { rows: any[]; go: (p: string) => void }) {
       </div>
       <div className="board">
         {COLS.map((c) => {
-          const cards = shown.filter((r) => c.statuses.includes(r.status));
+          const cards = shown.filter((r) => colOf(r) === c.key);
           return (
             <section className={"col col-" + c.key} key={c.key} aria-label={c.title}>
               <header><b>{c.title}</b><span className="count">{cards.length}</span><span className="grow" /><span className="dim">{c.hint}</span></header>
@@ -225,6 +229,7 @@ function Pipeline({ rows, go }: { rows: any[]; go: (p: string) => void }) {
                     <div className="wc-title">{r.title}</div>
                     <div className="wc-meta"><Initial name={r.team ?? r.title} /><span className="dim">{r.team ? `team ${r.team}` : "solo"}</span>
                       <span className="grow" /><span className={"timechip" + (r.owner?.waiting ? " warn" : "")}>◷ {dur(r.owner?.waiting ? r.owner.seconds : r.machineSeconds)}</span></div>
+                    {r.owner?.decision && <div className={"decision " + (r.owner.decision === "accepted" ? "ok" : "bad")}>{r.owner.decision === "accepted" ? "✓ Accepted" : "✖ Rejected"} after {dur(r.owner.seconds)}</div>}
                     {co && <div className={"callout " + co.tone}>{co.text}</div>}
                   </button>
                 );
@@ -267,7 +272,10 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
   const [hours, setHours] = useState(168);
   const [pulse, setPulse] = useState(0);
   useEffect(() => { const id = setInterval(() => setPulse((p) => p + 1), 15000); return () => clearInterval(id); }, []);
-  const ins = useLoad(() => get("/insights?hours=" + hours), [hours, live.tick, pulse]);
+  // /insights is heavy (it checks Docker and scans evidence). Refresh it on the 15 s pulse and on events that change state,
+  // but not on streamed text: a "delta" arrives for every token.
+  const changeTick = useDebouncedTick(live.last?.name && live.last.name !== "delta" ? live.tick : 0, 1500);
+  const ins = useLoad(() => get("/insights?hours=" + hours), [hours, changeTick, pulse]);
   const tasks = useLoad(() => get("/tasks?take=8"), [live.tick]);
   const d = ins.data;
   const stale = d && d.windowHours !== hours;      // refetch keeps the frame: dim, never blank
@@ -320,4 +328,11 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
       ))}</tbody></table>
     </>
   );
+}
+
+/** Returns `tick`, but changes at most once per `ms`, so bursts of events cause one reload. */
+function useDebouncedTick(tick: number, ms: number) {
+  const [v, setV] = useState(tick);
+  useEffect(() => { const t = setTimeout(() => setV(tick), ms); return () => clearTimeout(t); }, [tick, ms]);
+  return v;
 }
