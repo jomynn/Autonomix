@@ -166,4 +166,38 @@ public class ApiTests : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         Assert.False((await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("decided").GetBoolean());
     }
+
+    [Fact]
+    public async Task Teams_can_be_saved_through_the_API_and_wrong_roles_are_refused()
+    {
+        using var c = _f.Client();
+        var agents = await c.GetFromJsonAsync<JsonElement>("/api/agents");
+        string Id(string n) => agents.EnumerateArray().First(a => a.GetProperty("name").GetString() == n).GetProperty("id").GetString()!;
+
+        var bad = await c.PostAsJsonAsync("/api/teams", new { name = "Bad", developerAgentId = Id("Reviewer"), reviewerAgentIds = new[] { Id("Reviewer") } });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.Contains("Developer agent is required", await bad.Content.ReadAsStringAsync());
+
+        var ok = await c.PostAsJsonAsync("/api/teams", new { name = "Solo", description = "d", developerAgentId = Id("Developer"), reviewerAgentIds = new[] { Id("Reviewer") } });
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var team = await ok.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Single((await c.GetFromJsonAsync<JsonElement>("/api/teams")).EnumerateArray().Where(t => t.GetProperty("name").GetString() == "Solo"));
+
+        var del = await c.DeleteAsync("/api/teams/" + team.GetProperty("id").GetString());
+        Assert.Equal(HttpStatusCode.OK, del.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await c.DeleteAsync("/api/teams/" + team.GetProperty("id").GetString())).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Client(false).GetAsync("/api/teams")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Model_check_refuses_cloud_models_without_calling_anything()
+    {
+        using var c = _f.Client();
+        var r = await c.PostAsJsonAsync("/api/models/check", new { model = "glm-5.2:cloud" });
+        var j = await r.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(j.GetProperty("ok").GetBoolean());
+        Assert.Contains("cloud", j.GetProperty("note").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/models/check", new { model = "" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Client(false).PostAsJsonAsync("/api/models/check", new { model = "x" })).StatusCode);
+    }
 }

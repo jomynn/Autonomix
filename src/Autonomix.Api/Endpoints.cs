@@ -19,8 +19,13 @@ public sealed record AgentDto(string Name, AgentRole Role, string Model, string 
 public sealed record SandboxDto(string Name);
 public sealed record ChatTaskDto(string AgentId, string WorkspaceId, string Prompt, string? SessionId, string[]? WriteRoots);
 public sealed record DecideDto(bool Approve);
+public sealed record ModelCheckDto(string Model);
 public sealed record ProjectDto(string Name, string RepoPath, string BaseRef, string VerifyProfile);
-public sealed record WorkItemDto(string ProjectId, string Title, string Prompt, string[] WriteRoots, string? DeveloperAgentId = null, string? ReviewerAgentId = null);
+public sealed record WorkItemDto(string ProjectId, string Title, string Prompt, string[] WriteRoots, string? DeveloperAgentId = null, string? ReviewerAgentId = null, string? TeamId = null);
+public sealed record TeamDto(string Name, string? Description, string DeveloperAgentId, string[] ReviewerAgentIds)
+{
+    public TeamInput ToInput() => new(Name, Description ?? "", DeveloperAgentId, ReviewerAgentIds ?? []);
+}
 public sealed record OwnerDecisionDto(bool Accept, string? Note);
 
 /// <summary>
@@ -56,6 +61,32 @@ public static class Endpoints
             var m = await models.GetStatusAsync(ct);
             var chain = await ev.VerifyChainAsync(ct);
             return new { ollama = m, docker = await probe.DockerAsync(ct), evidenceChain = chain, runProfiles = o.Value.RunProfiles.Select(p => p.Id) };
+        });
+
+        // Probes whether a local model makes real (native) tool calls. Models that print the call as text cannot drive the tools,
+        // and the platform will never treat such text as a tool call or as a review verdict.
+        api.MapPost("/models/check", async (ModelCheckDto d, IModelProvider models, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(d.Model)) throw new ArgumentException("model is required");
+            var spec = new ToolSpec("read_file", "Reads a text file in the workspace.", new System.Text.Json.Nodes.JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new System.Text.Json.Nodes.JsonObject { ["path"] = new System.Text.Json.Nodes.JsonObject { ["type"] = "string" } },
+                ["required"] = new System.Text.Json.Nodes.JsonArray("path"),
+            });
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(120));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                var r = await models.ChatAsync(new ChatRequest(d.Model.Trim(),
+                    [new ChatMessage("user", "Read the file README.md by calling the read_file tool. Do not answer in text.")], [spec]), null, cts.Token);
+                var native = r.ToolCalls.Any(c => c.Name == "read_file");
+                return Results.Ok(new { ok = native, native, ms = sw.ElapsedMilliseconds, preview = native ? null : r.Content.Length > 160 ? r.Content[..160] : r.Content,
+                    note = native ? "makes native tool calls" : "did not make a native tool call: it cannot drive the tools (the platform ignores tool calls written as text)" });
+            }
+            catch (ProviderException e) { return Results.Ok(new { ok = false, native = false, ms = sw.ElapsedMilliseconds, preview = (string?)null, note = e.Message }); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return Results.Ok(new { ok = false, native = false, ms = sw.ElapsedMilliseconds, preview = (string?)null, note = "timed out after 120 s" }); }
         });
 
         api.MapGet("/settings", (IOptions<AutonomixOptions> o) =>
@@ -115,13 +146,20 @@ public static class Endpoints
             await e.ListAsync(taskId, Math.Clamp(take ?? 100, 1, 500), before, ct));
         api.MapGet("/evidence/verify", async (EvidenceService e, CancellationToken ct) => await e.VerifyChainAsync(ct));
 
+        // teams (saved line-ups of agents; the verify and Owner steps are fixed and not part of a team)
+        api.MapGet("/teams", async (TeamService t, CancellationToken ct) => (await t.ListAsync(ct)).Select(TeamView));
+        api.MapPost("/teams", async (TeamDto d, TeamService t, CancellationToken ct) => TeamView(await t.CreateAsync(d.ToInput(), ct)));
+        api.MapPut("/teams/{id}", async (string id, TeamDto d, TeamService t, CancellationToken ct) =>
+            await t.UpdateAsync(id, d.ToInput(), ct) is { } x ? Results.Ok(TeamView(x)) : Results.NotFound());
+        api.MapDelete("/teams/{id}", async (string id, TeamService t, CancellationToken ct) => await t.DeleteAsync(id, ct) ? Results.Ok(new { deleted = true }) : Results.NotFound());
+
         // developer plane
         api.MapGet("/projects", async (WorkItemService w, CancellationToken ct) => await w.ListProjectsAsync(ct));
         api.MapPost("/projects", async (ProjectDto d, WorkItemService w, CancellationToken ct) =>
             await w.CreateProjectAsync(d.Name, d.RepoPath, d.BaseRef, d.VerifyProfile, ct));
         api.MapGet("/work-items", async (WorkItemService w, string? projectId, CancellationToken ct) => await w.ListAsync(projectId, ct));
         api.MapPost("/work-items", async (WorkItemDto d, WorkItemService w, CancellationToken ct) =>
-            await w.CreateWorkItemAsync(d.ProjectId, d.Title, d.Prompt, d.WriteRoots ?? [], d.DeveloperAgentId, d.ReviewerAgentId, ct));
+            await w.CreateWorkItemAsync(d.ProjectId, d.Title, d.Prompt, d.WriteRoots ?? [], d.DeveloperAgentId, d.ReviewerAgentId, d.TeamId, ct));
         api.MapGet("/work-items/{id}", async (string id, WorkItemService w, CancellationToken ct) => await w.GetAsync(id, ct) is { } x ? Results.Ok(x) : Results.NotFound());
         api.MapGet("/work-items/{id}/diff", async (string id, WorkItemService w, CancellationToken ct) =>
             await w.GetAsync(id, ct) is { } x ? Results.Ok(await w.DiffAsync(x, ct)) : Results.NotFound());
@@ -140,6 +178,8 @@ public static class Endpoints
             app.MapFallbackToFile("index.html");
         }
     }
+
+    private static object TeamView(Team t) => new { t.Id, t.Name, t.Description, t.DeveloperAgentId, reviewerAgentIds = t.GetReviewerIds(), t.CreatedAt };
 
     private static object AgentView(AgentProfile a) => new
     {

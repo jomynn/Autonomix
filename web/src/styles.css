@@ -42,3 +42,7 @@ a { color: var(--accent); }
 .card.agent { transition: outline-color .1s, background .1s; outline:2px dashed transparent; }
 .card.agent.yes { outline-color:var(--ok); } .card.agent.hot { background:#17261f; outline-style:solid; } .card.agent.no { opacity:.5; outline-color:var(--bad); }
 .hint { margin-top:6px; font-size:12.5px; } .hint.ok { color:var(--ok); } .hint.bad { color:var(--bad); }
+.pipe { display:flex; align-items:stretch; gap:6px; flex-wrap:wrap; margin:8px 0; } .pipe-item { display:flex; align-items:stretch; gap:6px; }
+.arrow { align-self:center; color:var(--dim); font-size:18px; }
+.slot { min-width:130px; min-height:62px; padding:8px 12px; border-radius:8px; border:2px dashed var(--line); background:#0f1217; text-align:center; display:flex; flex-direction:column; justify-content:center; }
+.slot.fixed { border-style:solid; background:#1e2530; } .slot.live { border-color:var(--ok); } .slot .x { background:none; border:0; color:var(--dim); cursor:pointer; font-size:12px; }

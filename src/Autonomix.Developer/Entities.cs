@@ -31,6 +31,12 @@ public sealed class WorkItem : IEntity
     public string? DeveloperAgentId { get; set; }
     /// <summary>Optional: the Reviewer-role agent chosen for this work item. Null means the agent named "Reviewer".</summary>
     public string? ReviewerAgentId { get; set; }
+    /// <summary>The team this work item was created from, if any. The team's members are copied below, so later edits to the team do not change this run.</summary>
+    public string? TeamId { get; set; }
+    /// <summary>Ordered reviewer agent ids for this work item (JSON). Null means the single reviewer above.</summary>
+    public string? ReviewerChainJson { get; set; }
+    /// <summary>Reviews finished in the current round (JSON list of ReviewRecord). Reviewers do not see each other's verdicts.</summary>
+    public string? ReviewsJson { get; set; }
     public string? DeveloperTaskId { get; set; }
     public string? ReviewerTaskId { get; set; }
     public WorkItemStatus Status { get; set; } = WorkItemStatus.Created;
@@ -54,6 +60,29 @@ public sealed class WorkItem : IEntity
 
     public string[] GetWriteRoots() => JsonSerializer.Deserialize<string[]>(WriteRootsJson, JsonOpts.Default) ?? [];
     public void SetWriteRoots(IEnumerable<string> r) => WriteRootsJson = JsonSerializer.Serialize(r.ToArray(), JsonOpts.Default);
+
+    public string[]? GetReviewerChain() => ReviewerChainJson == null ? null : JsonSerializer.Deserialize<string[]>(ReviewerChainJson, JsonOpts.Default);
+    public List<ReviewRecord> GetReviews() => ReviewsJson == null ? [] : JsonSerializer.Deserialize<List<ReviewRecord>>(ReviewsJson, JsonOpts.Default) ?? [];
+    public void SetReviews(IEnumerable<ReviewRecord>? r) => ReviewsJson = r == null ? null : JsonSerializer.Serialize(r.ToArray(), JsonOpts.Default);
+}
+
+/// <summary>One finished review. The verdict is the reviewer's own statement (a claim) about the diff with DiffSha.</summary>
+public sealed record ReviewRecord(string AgentId, string AgentName, string Model, string TaskId, string Verdict, string Summary, string Findings, string DiffSha);
+
+/// <summary>
+/// A named set of agents. The pipeline shape is fixed: Develop, then platform Verify (mandatory), then each reviewer in order, then the Owner (mandatory).
+/// </summary>
+public sealed class Team : IEntity
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string DeveloperAgentId { get; set; } = "";
+    public string ReviewerAgentIdsJson { get; set; } = "[]";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public string[] GetReviewerIds() => JsonSerializer.Deserialize<string[]>(ReviewerAgentIdsJson, JsonOpts.Default) ?? [];
+    public void SetReviewerIds(IEnumerable<string> ids) => ReviewerAgentIdsJson = JsonSerializer.Serialize(ids.ToArray(), JsonOpts.Default);
 }
 
 public sealed record VerificationReport(

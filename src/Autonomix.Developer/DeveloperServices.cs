@@ -14,6 +14,7 @@ public static class DeveloperServices
     public static IServiceCollection AddAutonomixDeveloper(this IServiceCollection s)
     {
         s.AddSingleton<GitService>();
+        s.AddSingleton<TeamService>();
         s.AddSingleton<WorkItemService>();
         s.AddSingleton<ITaskListener>(sp => sp.GetRequiredService<WorkItemService>());
         s.AddSingleton<ITool, GetDiffTool>();

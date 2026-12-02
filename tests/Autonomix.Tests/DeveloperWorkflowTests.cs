@@ -375,4 +375,122 @@ public class DeveloperWorkflowTests
         Assert.Null(back.DeveloperAgentId);
         Assert.NotEmpty(Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*"));   // a copy was taken first
     }
+
+    // ---- teams ----
+
+    private static async Task<(AgentProfile dev, AgentProfile rev1, AgentProfile rev2, AgentProfile chat)> AgentsForTeamsAsync(TestHost h)
+    {
+        var agents = h.Get<AgentService>();
+        await agents.SeedDefaultsAsync();
+        var dev = (await agents.GetByNameAsync(AgentService.DeveloperName))!;
+        var rev1 = (await agents.GetByNameAsync(AgentService.ReviewerName))!;
+        var rev2 = await agents.CreateAsync(new AgentInput("Rev-Second", AgentRole.Reviewer, "qwen2.5:14b", "x", rev1.GetGrants(), 14, 40, 600));
+        var chat = (await agents.GetByNameAsync(AgentService.AssistantName))!;
+        return (dev, rev1, rev2, chat);
+    }
+
+    [Fact]
+    public async Task Teams_need_a_developer_and_one_to_three_distinct_reviewers_with_the_right_roles()
+    {
+        using var h = Host(new FakeProvider());
+        var (dev, rev1, rev2, chat) = await AgentsForTeamsAsync(h);
+        var teams = h.Get<TeamService>();
+        var agents = h.Get<AgentService>();
+        var rev3 = await agents.CreateAsync(new AgentInput("R3", AgentRole.Reviewer, "qwen2.5:7b", "x", rev1.GetGrants()));
+        var rev4 = await agents.CreateAsync(new AgentInput("R4", AgentRole.Reviewer, "qwen2.5:7b", "x", rev1.GetGrants()));
+
+        var ok = await teams.CreateAsync(new TeamInput("Duo", "two reviewers", dev.Id, [rev1.Id, rev2.Id]));
+        Assert.Equal(new[] { rev1.Id, rev2.Id }, ok.GetReviewerIds());                   // order is kept
+
+        await Assert.ThrowsAsync<WorkItemException>(() => teams.CreateAsync(new TeamInput("Duo", "", dev.Id, [rev1.Id])));                       // name taken
+        await Assert.ThrowsAsync<WorkItemException>(() => teams.CreateAsync(new TeamInput("A", "", dev.Id, [])));                                // no reviewer
+        await Assert.ThrowsAsync<WorkItemException>(() => teams.CreateAsync(new TeamInput("B", "", dev.Id, [rev1.Id, rev1.Id])));               // duplicate
+        await Assert.ThrowsAsync<WorkItemException>(() => teams.CreateAsync(new TeamInput("C", "", dev.Id, [rev1.Id, rev2.Id, rev3.Id, rev4.Id]))); // too many
+        var e1 = await Assert.ThrowsAsync<WorkItemException>(() => teams.CreateAsync(new TeamInput("D", "", rev1.Id, [rev2.Id])));              // reviewer as developer
+        Assert.Contains("Developer agent is required", e1.Message);
+        await Assert.ThrowsAsync<WorkItemException>(() => teams.CreateAsync(new TeamInput("E", "", dev.Id, [dev.Id])));                          // developer as reviewer
+        await Assert.ThrowsAsync<WorkItemException>(() => teams.CreateAsync(new TeamInput("F", "", chat.Id, [rev1.Id])));                        // chat agent
+        await Assert.ThrowsAsync<WorkItemException>(() => teams.CreateAsync(new TeamInput("G", "", dev.Id, ["nope"])));                          // unknown
+        Assert.Single(await teams.ListAsync());
+    }
+
+    [Fact]
+    public async Task A_work_item_keeps_its_own_copy_of_the_team_and_rejects_mixing_team_and_agents()
+    {
+        using var h = Host(new FakeProvider());
+        var (dev, rev1, rev2, _) = await AgentsForTeamsAsync(h);
+        var teams = h.Get<TeamService>(); var svc = h.Get<WorkItemService>();
+        var repo = await RepoFixture.CreateDisposableRepoAsync(Path.Combine(h.DataDir, "repos"));
+        var project = await svc.CreateProjectAsync("x", repo, "main", Verify);
+        var team = await teams.CreateAsync(new TeamInput("Duo", "", dev.Id, [rev1.Id, rev2.Id]));
+
+        var wi = await svc.CreateWorkItemAsync(project.Id, "t", "p", ["src"], teamId: team.Id);
+        Assert.Equal(team.Id, wi.TeamId);
+        Assert.Equal(dev.Id, wi.DeveloperAgentId);
+        Assert.Equal(new[] { rev1.Id, rev2.Id }, wi.GetReviewerChain());
+
+        await teams.UpdateAsync(team.Id, new TeamInput("Duo", "", dev.Id, [rev2.Id]));       // edit the team afterwards
+        Assert.Equal(new[] { rev1.Id, rev2.Id }, (await svc.GetAsync(wi.Id))!.GetReviewerChain());   // this run is unchanged
+        Assert.True(await teams.DeleteAsync(team.Id));
+        Assert.Equal(new[] { rev1.Id, rev2.Id }, (await svc.GetAsync(wi.Id))!.GetReviewerChain());   // even after the team is deleted
+
+        await Assert.ThrowsAsync<WorkItemException>(() => svc.CreateWorkItemAsync(project.Id, "t", "p", ["src"], dev.Id, null, team.Id));
+        await Assert.ThrowsAsync<WorkItemException>(() => svc.CreateWorkItemAsync(project.Id, "t", "p", ["src"], teamId: "no-such-team"));
+    }
+
+    [DockerFact]
+    public async Task Every_reviewer_in_the_team_must_pass_before_the_work_is_ready_for_the_Owner()
+    {
+        var p = Dev(new FakeProvider())
+            .Call("submit_review", new { verdict = "pass", summary = "first ok", findings = "" }).Say("r1 done")
+            .Call("submit_review", new { verdict = "pass", summary = "second ok", findings = "" }).Say("r2 done");
+        var s = await SetupAsync(p);
+        using var _ = s.H;
+        var (dev, rev1, rev2, _c) = await AgentsForTeamsAsync(s.H);
+        var team = await s.H.Get<TeamService>().CreateAsync(new TeamInput("Duo", "", dev.Id, [rev1.Id, rev2.Id]));
+
+        var wi = await s.Svc.CreateWorkItemAsync(s.Project.Id, "Fix add", Task1, ["src"], teamId: team.Id);
+        await s.Svc.StartDeveloperAsync(wi.Id);
+        var done = await WaitStatusAsync(s.Svc, wi.Id, WorkItemStatus.ReadyForOwner, WorkItemStatus.NeedsWork, WorkItemStatus.Failed);
+        Assert.True(done.Status == WorkItemStatus.ReadyForOwner, $"{done.Status}: {done.Note}");
+        var reviews = done.GetReviews();
+        Assert.Equal(new[] { rev1.Id, rev2.Id }, reviews.Select(r => r.AgentId));         // in order
+        Assert.All(reviews, r => { Assert.Equal("pass", r.Verdict); Assert.Equal(done.VerifiedDiffSha, r.DiffSha); });
+        Assert.Equal(2, reviews.Select(r => r.TaskId).Distinct().Count());               // two separate review tasks
+        Assert.Contains("2 reviewers", done.Note);
+    }
+
+    [DockerFact]
+    public async Task A_reviewer_asking_for_changes_stops_the_chain_and_later_reviewers_do_not_run()
+    {
+        var p = Dev(new FakeProvider())
+            .Call("submit_review", new { verdict = "revise", summary = "no edge cases", findings = "negative numbers" }).Say("r1 done");
+        var s = await SetupAsync(p);
+        using var _ = s.H;
+        var (dev, rev1, rev2, _c) = await AgentsForTeamsAsync(s.H);
+        var team = await s.H.Get<TeamService>().CreateAsync(new TeamInput("Duo", "", dev.Id, [rev1.Id, rev2.Id]));
+        var wi = await s.Svc.CreateWorkItemAsync(s.Project.Id, "Fix add", Task1, ["src"], teamId: team.Id);
+        await s.Svc.StartDeveloperAsync(wi.Id);
+        var done = await WaitStatusAsync(s.Svc, wi.Id, WorkItemStatus.ReadyForOwner, WorkItemStatus.NeedsWork, WorkItemStatus.Failed);
+        Assert.Equal(WorkItemStatus.NeedsWork, done.Status);
+        Assert.Single(done.GetReviews());
+        Assert.Equal("revise", done.GetReviews()[0].Verdict);
+        Assert.Equal(done.GetReviews()[0].TaskId, done.ReviewerTaskId);                  // the second reviewer never started
+        await Assert.ThrowsAsync<WorkItemException>(() => s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner"));
+    }
+
+    [Fact]
+    public async Task An_older_database_without_the_Team_table_gets_it_created()
+    {
+        using var h = Host(new FakeProvider());
+        var factory = h.Get<IDbContextFactory<AutonomixDb>>();
+        await using (var db = await factory.CreateDbContextAsync()) await db.Database.ExecuteSqlRawAsync("DROP TABLE \"Team\"");
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            Assert.Equal(new[] { "Team" }, await DbBootstrap.AddMissingTablesAsync(db));
+            Assert.Empty(await DbBootstrap.AddMissingTablesAsync(db));
+        }
+        await using (var db = await factory.CreateDbContextAsync()) Assert.Empty(await db.Set<Team>().ToListAsync());   // usable again
+        Assert.NotEmpty(Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*"));
+    }
 }
