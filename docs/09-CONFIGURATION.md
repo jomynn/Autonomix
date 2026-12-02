@@ -58,6 +58,17 @@ scripts/run.sh
 | `Wiki.MaxPages` | `400` | Most pages in one agent's wiki. |
 | `Wiki.MaxIndexChars` | `6000` | The page index put in the agent's prompt is cut here; the agent can still search the rest. |
 | `Wiki.KeepRevisions` | `10` | Earlier versions kept per page, for the Owner to view and restore. |
+| `McpGateway.Enabled` | `false` | Master switch for the MCP gateway: local MCP clients calling agents you publish at `POST /mcp`. Off: `/mcp` answers 404 and nothing can be published. See [14-MCP-GATEWAY.md](14-MCP-GATEWAY.md). |
+| `McpGateway.CallsPerMinutePerToken` | `30` | Requests one access token may make per minute. Over it: HTTP 429. |
+| `McpGateway.MaxConcurrentCalls` | `2` | Gateway model calls running at once across all clients. |
+| `McpGateway.CallTimeoutSeconds` | `60` | Time a gateway model call may take. |
+| `McpGateway.MaxRequestBytes` | `65536` | Largest request body. |
+| `McpGateway.MaxOutputChars` | `8000` | Gateway answers are cut here. |
+| `McpGateway.MaxPublished` | `20` | Most agents that can be published. |
+| `Audit.Required` | `true` | Accepting a work item needs a passed local audit of its current diff. See [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md). |
+| `Audit.Model` | empty | Model for the audit's security review. Empty: `Ollama.DefaultModel`. Must be local. |
+| `Audit.MaxDiffChars` | `60000` | Larger diffs fail the security review. |
+| `Audit.TimeoutSeconds` | `300` | Time the security review may take. |
 
 Per-agent limits (`maxIterations`, `maxToolCalls`, `maxDurationSeconds`, `toolTimeoutSeconds`) are set on the agent, see [08-API-REFERENCE.md](08-API-REFERENCE.md).
 

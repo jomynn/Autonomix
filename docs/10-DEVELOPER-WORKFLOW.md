@@ -49,7 +49,10 @@ curl -s -X POST -H "$H" $U/work-items/<id>/verify
 # 6. an independent, read-only Reviewer inspects the diff
 curl -s -X POST -H "$H" $U/work-items/<id>/review
 
-# 7. your decision
+# 7. the local pre-merge audit of the current diff (accepting needs it to pass; see 15-PRE-MERGE-AUDIT.md)
+curl -s -X POST -H "$H" $U/work-items/<id>/audit
+
+# 8. your decision
 curl -s -H "$H" -H "$J" -d '{"accept":true,"note":"looks right"}' $U/work-items/<id>/owner-decision
 ```
 

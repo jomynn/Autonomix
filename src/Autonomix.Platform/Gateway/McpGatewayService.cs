@@ -22,7 +22,8 @@ public sealed class PublishedAgent : IEntity
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     /// <summary>The tool name MCP clients see and call.</summary>
     public string ToolName { get; set; } = "";
-    /// <summary>Written by the Owner; shown to the client as the tool's description. The agent's own instructions are never sent out.</summary>
+    /// <summary>Written by the Owner; shown to the client as the tool's description. The agent's instructions are not listed, but a caller
+    /// can often get a model to repeat them (seen live with qwen2.5:7b), so they must hold nothing secret.</summary>
     public string Description { get; set; } = "";
     public string AgentId { get; set; } = "";
     public bool Enabled { get; set; } = true;

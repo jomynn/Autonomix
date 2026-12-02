@@ -5,7 +5,8 @@ import { Err, useAction, useLoad, when } from "../ui";
 const SCOPE_TEXT: Record<string, string> = {
   read: "Read dashboards, work items, tasks, evidence and live events",
   "tasks:create": "Start chat tasks, create work items, cancel tasks",
-  "work-items:run": "Start, verify and request review of work items",
+  "work-items:run": "Start, verify, review and audit work items",
+  "mcp:invoke": "Call published agents through the MCP gateway (/mcp) only; nothing under /api",
 };
 
 /** Access tokens for scripts and tools, and API keys for model providers. Both are write-only: a secret is never shown twice. */
@@ -15,6 +16,7 @@ export function Access() {
       <h2>Access &amp; keys</h2>
       <div className="banner">Only you (the Owner token) can open this page. Secrets are shown once and never again. Approvals, Owner decisions, configuration and this page can never be reached with an access token.</div>
       <Tokens />
+      <Activity />
       <ProviderKeys />
     </>
   );
@@ -42,7 +44,7 @@ function Tokens() {
           <div className="row gap"><code className="secret grow">{fresh.secret}</code>
             <button className="btn" onClick={async () => { await navigator.clipboard.writeText(fresh.secret); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
             <button className="btn ghost" onClick={() => { setFresh(null); setCopied(false); }}>Done</button></div>
-          <div className="dim gap">Use it as <code>Authorization: Bearer &lt;token&gt;</code> against <code>{location.origin}/api</code>. It only works from this machine.</div>
+          <div className="dim gap">Use it as <code>Authorization: Bearer &lt;token&gt;</code> against <code>{location.origin}/api</code>, or <code>{location.origin}/mcp</code> for an <b>mcp:invoke</b> token (for example in a Roblox Studio plugin). It only works from this machine.</div>
         </div>
       )}
       <div className="card">
@@ -123,6 +125,50 @@ function ProviderKeys() {
         </table>
       )}
       {rows.some((r) => r.source === "environment" && r.stored) && <div className="dim gap">A provider with its environment variable set uses that variable; its stored key is kept but not used.</div>}
+    </>
+  );
+}
+
+const ACTIVITY_TEXT: Record<string, string> = {
+  "access_token.used": "token used",
+  "access_token.created": "token created",
+  "access_token.revoked": "token revoked",
+  "mcp_gateway.call": "MCP call",
+  "mcp_gateway.published": "agent published",
+  "mcp_gateway.updated": "publication changed",
+  "mcp_gateway.unpublished": "agent unpublished",
+  audit_passed: "audit passed",
+  audit_failed: "audit failed",
+};
+
+/** Every use of an access token, every MCP gateway call and every pre-merge audit, newest first. Read from the evidence chain. */
+function Activity() {
+  const data = useLoad(() => get("/access-tokens/activity?take=100"), []);
+  const rows: any[] = data.data ?? [];
+  const detail = (r: any) => {
+    let d: any = {};
+    try { d = JSON.parse(r.dataJson); } catch { /* shown raw below */ }
+    if (r.type === "access_token.used") return <>{d.name} <span className="dim mono">{d.method} {d.path}</span></>;
+    if (r.type === "mcp_gateway.call") return <>{d.via === "owner" ? "Owner test" : d.tokenName} → <b className="mono">{d.tool}</b> <span className="dim">({d.agent}, {d.model}, {d.inputChars}→{d.outputChars} chars, {d.ms} ms)</span>{!d.ok && <span className="pill bad" style={{ marginLeft: 6 }}>{d.error}</span>}</>;
+    if (r.type.startsWith("audit_")) return <span className="dim">work item {String(d.id ?? "").slice(0, 8)} · {(d.checks ?? []).map((c: any) => `${c.name}: ${c.status}`).join(" · ")}</span>;
+    return <span className="dim mono">{r.dataJson.length > 140 ? r.dataJson.slice(0, 140) + "…" : r.dataJson}</span>;
+  };
+  return (
+    <>
+      <h3>Activity <button className="btn ghost" style={{ marginLeft: 8 }} onClick={() => data.reload()}>Refresh</button></h3>
+      <div className="dim" style={{ marginBottom: 8 }}>Access-token use, MCP gateway calls and pre-merge audits from the evidence log. Message text sent to the gateway is never stored, only its length and a hash.</div>
+      <Err e={data.error} />
+      {rows.length === 0 ? <div className="card dim">Nothing yet.</div> : (
+        <table>
+          <thead><tr><th>When</th><th>What</th><th>Detail</th></tr></thead>
+          <tbody>{rows.map((r) => (
+            <tr key={r.id}>
+              <td className="dim">{when(r.at)}</td>
+              <td><span className={"pill " + (r.type === "audit_failed" || r.dataJson.includes('"ok":false') ? "bad" : r.type === "audit_passed" ? "ok" : "")}>{ACTIVITY_TEXT[r.type] ?? r.type}</span></td>
+              <td>{detail(r)}</td>
+            </tr>))}</tbody>
+        </table>
+      )}
     </>
   );
 }

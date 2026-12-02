@@ -196,3 +196,28 @@ Each agent can keep long-term notes in its own wiki (details: [13-AGENT-WIKI.md]
 
 *Tested* in `WikiTests.cs`, mutation-checked. **Known limit:** persistent prompt injection is reduced, not prevented.
 
+## MCP gateway (added 2026-12-02, Owner-approved, off by default)
+
+The gateway lets programs outside Autonomix reach the local model. The Owner approved it with three limits: loopback only, Roblox Studio only, and a dedicated token scope. Guide: [14-MCP-GATEWAY.md](14-MCP-GATEWAY.md).
+
+- **Same request gate as the API.** `/mcp` goes through the same checks: a loopback host, a browser origin of this app or the dev server, then a token. Only an access token with `mcp:invoke` is accepted. That scope reaches nothing under `/api`, and the Owner token is refused at `/mcp`. *Tested* in `GatewayApiTests`.
+- **Text in, text out.** A call gets the agent's instructions, a fixed untrusted-input note and the message, with an empty tool list. A caller can make the model say things but cannot make it act. *Tested*: the model request has no tools.
+- **Local models only.** Publishing and every call check that the model and its fallback chain are local (`ProviderPolicy.WhyNotLocal`). *Tested*, including an agent moved to a cloud model after it was published.
+- **Bounded use.** Per-token requests per minute, a global cap on concurrent model calls, a call timeout, and size limits on the message, the request and the answer.
+- **Evidence without content.** Every request is `access_token.used`, and every call is `mcp_gateway.call` with lengths and a hash. Neither stores the text. *Tested*.
+
+**Known and accepted:**
+- Prompt injection by callers is expected. In a live test, `qwen2.5:7b` repeated its instructions when asked, so a published agent's instructions must hold nothing secret.
+- Anything on this machine holding a valid token can call the gateway. Revoke the token to stop it.
+- Published Roblox games cannot reach the gateway. That would need a public endpoint, which was not built.
+
+## Local audit before merge (added 2026-12-02, Owner-approved)
+
+Accepting a work item needs a passed audit of the exact diff in the worktree. The audit is bound by diff hash: any change after it means a new audit. Guide: [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md).
+
+- **Fixed checks.** The deterministic checks are platform verification of this diff and a scan of added lines for secrets. The scan stores the file and line, never the match. *Tested* in `AuditCheckTests` and the Docker workflow test: Accept is refused with no audit, refused after the worktree changes, and allowed once the content is back to exactly what was audited.
+- **Changed dependency manifests are a warning, not a pass.** There is no offline vulnerability data, so nothing is claimed about whether a package is safe.
+- **The local model's review can only block.** Its pass is a claim. A missing, unreadable or non-local verdict counts as a failure. *Tested*.
+
+**Known and accepted:** a determined diff could talk the local model into a pass. The deterministic checks and the Owner's own reading of the diff are what stand behind an Accept.
+
