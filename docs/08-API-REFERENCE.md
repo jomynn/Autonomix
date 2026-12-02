@@ -1,0 +1,128 @@
+# API reference
+
+Base URL: `http://127.0.0.1:5199` (loopback only). All paths below are under `/api` unless noted. Bodies and responses are JSON.
+
+## Authentication and request rules
+
+| Rule | Detail |
+|---|---|
+| Owner token | Every `/api` and `/hub` call except `GET /api/health` needs `Authorization: Bearer <token>`. The token is in `<data>/owner-token`. |
+| SignalR | The browser WebSocket cannot set headers, so `/hub` also accepts `?access_token=<token>`. REST rejects a token in the query string. |
+| Host | Must be `127.0.0.1`, `localhost` or `[::1]`, otherwise `421`. |
+| Origin | If present it must be this app or the local dev server over `http`, otherwise `403`. |
+| Missing or wrong token | `401 {"error":"owner token required"}` |
+
+```sh
+TOKEN=$(cat data/owner-token)
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5199/api/status
+```
+
+## Status and settings
+
+| Method and path | Purpose |
+|---|---|
+| `GET /health` | `{ "ok": true }`. No token needed. |
+| `GET /status` | Ollama status, Docker availability, evidence-chain check, run-profile ids |
+| `GET /settings` | Effective configuration, read-only (`editable: false`). Never includes the token. |
+
+## Agents and tools
+
+| Method and path | Body | Purpose |
+|---|---|---|
+| `GET /agents` | | list agents (Assistant, Developer and Reviewer are seeded) |
+| `POST /agents` | `AgentDto` | create an agent |
+| `PUT /agents/{id}` | `AgentDto` | update an agent |
+| `GET /tools` | | tool catalogue with kinds |
+
+`AgentDto`:
+
+```json
+{
+  "name": "My Developer",
+  "role": "Developer",                 // General | Developer | Reviewer
+  "model": "qwen2.5:7b",
+  "instructions": "…",
+  "grants": {
+    "tools": ["list_files","read_file","search_files","replace_in_file","run_profile"],
+    "runProfiles": ["python-unittest"],
+    "approvalRequired": ["write_file"]
+  },
+  "maxIterations": 12, "maxToolCalls": 40, "maxDurationSeconds": 600, "toolTimeoutSeconds": 60
+}
+```
+
+Saving is refused when a tool is unknown, a run profile does not exist, the role ceiling is exceeded (a Reviewer cannot hold write or run tools), or the model is a cloud model.
+
+## Workspaces and files
+
+| Method and path | Purpose |
+|---|---|
+| `GET /workspaces` | list workspaces |
+| `POST /workspaces` | create a sandbox. Body `{ "name": "scratch" }` |
+| `GET /workspaces/{id}/files?path=` | list a folder (empty path is the root) |
+| `GET /workspaces/{id}/file?path=` | read one file |
+
+Paths are relative and pass the same path guard as agent tools.
+
+## Tasks and sessions
+
+| Method and path | Purpose |
+|---|---|
+| `POST /tasks` | start a chat task. Body `{ "agentId", "workspaceId", "prompt", "sessionId"?, "writeRoots"? }` |
+| `GET /tasks?status=&sessionId=&take=` | list tasks |
+| `GET /tasks/{id}` | one task, `404` if unknown |
+| `POST /tasks/{id}/cancel` | `{ "cancelled": true|false }` |
+| `GET /sessions?agentId=` | recent sessions |
+| `GET /sessions/{id}/messages` | messages of a session |
+
+Task `status`: `Queued`, `Running`, `WaitingApproval`, `Succeeded`, `Failed`, `Cancelled`, `TimedOut`, `Interrupted`.
+
+## Approvals
+
+| Method and path | Purpose |
+|---|---|
+| `GET /approvals?status=` | list (`Pending`, `Approved`, `Rejected`, `Consumed`, `Expired`) |
+| `POST /approvals/{id}/decide` | body `{ "approve": true }`. Single use; a second decision is refused. |
+
+An approval is bound to a SHA-256 over task, workspace, tool and canonical arguments. Only this endpoint can decide one.
+
+## Evidence
+
+| Method and path | Purpose |
+|---|---|
+| `GET /evidence?taskId=&take=&before=` | records, newest first, paged with `before` |
+| `GET /evidence/verify` | re-walks the hash chain and reports whether it is intact |
+
+Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
+
+## Projects and work items
+
+| Method and path | Body | Purpose |
+|---|---|---|
+| `GET /projects` | | list projects |
+| `POST /projects` | `{ "name", "repoPath", "baseRef", "verifyProfile" }` | register a repository (must be strictly inside an allowed root) |
+| `GET /work-items?projectId=` | | list work items |
+| `POST /work-items` | `{ "projectId", "title", "prompt", "writeRoots", "developerAgentId"?, "reviewerAgentId"? }` | create a work item |
+| `GET /work-items/{id}` | | one work item |
+| `GET /work-items/{id}/diff` | | current diff of the worktree |
+| `POST /work-items/{id}/start` | | run the Developer agent in a new worktree and branch |
+| `POST /work-items/{id}/verify` | | platform runs the verify profile on a snapshot |
+| `POST /work-items/{id}/review` | | run the Reviewer agent |
+| `POST /work-items/{id}/owner-decision` | `{ "accept": true, "note"? }` | record the Owner's decision |
+
+States and meaning: [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md).
+
+## Live events (SignalR)
+
+Connect to `/hub` with the `@microsoft/signalr` client and `accessTokenFactory` returning the token. The server broadcasts to all clients:
+
+| Event | Fires when |
+|---|---|
+| `task` | a task changes state |
+| `tool` | a tool call starts or finishes |
+| `delta` | the model streams output |
+| `approval` | an approval is requested or decided |
+| `evidence` | a record is appended |
+| `workitem` | a work item changes state |
+
+Payload shapes follow the corresponding API objects; the web UI in `web/src` is the reference consumer.

@@ -1,0 +1,28 @@
+# Autonomix documentation
+
+## Using and operating it
+
+| Doc | Read it to |
+|---|---|
+| [06-GETTING-STARTED.md](06-GETTING-STARTED.md) | install, start, and complete a first task |
+| [09-CONFIGURATION.md](09-CONFIGURATION.md) | change settings, add run profiles, understand the data folder |
+| [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md) | run the Developer, Verify, Review, Owner flow |
+| [08-API-REFERENCE.md](08-API-REFERENCE.md) | call the REST API or listen to events |
+
+## How it is built and why it is safe (or not)
+
+| Doc | Read it to |
+|---|---|
+| [07-ARCHITECTURE.md](07-ARCHITECTURE.md) | understand modules, task lifecycle and policy order |
+| [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md) | see every control, how it was checked, and its limits |
+| [05-DEFINITION-OF-DONE-REPORT.md](05-DEFINITION-OF-DONE-REPORT.md) | see status against the specification and honest limits |
+
+## Design history (written before and during the build)
+
+| Doc | Contents |
+|---|---|
+| [01-AUDIT.md](01-AUDIT.md) | audit of the earlier LADCP prototype that Autonomix replaces |
+| [02-OWNER-DECISION-PACKAGE.md](02-OWNER-DECISION-PACKAGE.md) | architecture and security proposals put to the Owner |
+| [03-WP0-SPIKE-AND-DECISIONS.md](03-WP0-SPIKE-AND-DECISIONS.md) | recorded Owner decisions Q1 to Q10 and the model spike results |
+
+These three are a record of how decisions were made. Where they differ from the numbered operating docs above, the operating docs and the code are current.

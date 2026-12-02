@@ -1,0 +1,107 @@
+# Configuration
+
+Settings are Owner configuration. Agents can read the effective values (`GET /api/settings`) but cannot change them, and `/api/settings` is read-only.
+
+## Where settings come from
+
+Standard ASP.NET Core layering, last wins:
+
+1. `src/Autonomix.Api/appsettings.json` (defaults)
+2. environment variables, with `__` as the section separator
+
+```sh
+export Autonomix__Ollama__DefaultModel="qwen2.5:14b"
+export Autonomix__AllowedRepositoryRoots__0="/absolute/path/to/data/repos"
+scripts/run.sh
+```
+
+`run.sh` sets `Autonomix__DataDir` itself from `--data` and the listen address from `--port`. Changes need a restart (`scripts/stop.sh`, then `scripts/run.sh`).
+
+## Reference
+
+```json
+{
+  "Urls": "http://127.0.0.1:5199",
+  "Autonomix": {
+    "DataDir": "",
+    "Ollama": { "BaseUrl": "http://127.0.0.1:11434", "DefaultModel": "qwen2.5:7b", "NumCtx": 8192, "KeepAlive": "10m" },
+    "AllowedRepositoryRoots": [],
+    "RunProfiles": [ { "...": "see below" } ],
+    "Engine": { "Concurrency": 1, "ApprovalTimeoutSeconds": 600, "MaxToolOutputChars": 12000, "MaxHistoryChars": 24000 }
+  }
+}
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Urls` | `http://127.0.0.1:5199` | Listen address. A non-loopback address is refused at startup. |
+| `DataDir` | empty, `run.sh` uses `./data` | Database, Owner token, workspaces, worktrees, run snapshots. Never mounted into a container. |
+| `Ollama.BaseUrl` | `http://127.0.0.1:11434` | Must be loopback, or startup fails. |
+| `Ollama.DefaultModel` | `qwen2.5:7b` | Must support native tool calls. Names ending `:cloud` and remote-served models are refused. |
+| `Ollama.NumCtx` | `8192` | Context window requested from Ollama. |
+| `Ollama.KeepAlive` | `10m` | How long Ollama keeps the model loaded. |
+| `AllowedRepositoryRoots` | `[]` | Repositories can only be registered strictly **inside** one of these folders (not the folder itself). Empty means none can be registered. Use disposable areas only. |
+| `Engine.Concurrency` | `1` | Tasks running at once. MVP value is 1. |
+| `Engine.ApprovalTimeoutSeconds` | `600` | How long an approval waits before it expires. |
+| `Engine.MaxToolOutputChars` | `12000` | Cap on a tool result returned to the model. |
+| `Engine.MaxHistoryChars` | `24000` | Cap on conversation history sent to the model. |
+
+Per-agent limits (`maxIterations`, `maxToolCalls`, `maxDurationSeconds`, `toolTimeoutSeconds`) are set on the agent, see [08-API-REFERENCE.md](08-API-REFERENCE.md).
+
+## Run profiles
+
+A run profile is the only way an agent can execute anything. The Owner fixes the image, command and limits; the agent supplies just a profile id, so it cannot influence what runs.
+
+```json
+{
+  "Id": "python-unittest",
+  "Description": "Runs the repository's unittest suite with no network access.",
+  "Image": "python:3.13-alpine",
+  "ImageId": "",
+  "Command": [ "python", "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-v" ],
+  "TimeoutSeconds": 120,
+  "MemoryMb": 512,
+  "Cpus": 1.0,
+  "PidsLimit": 128,
+  "Network": "none",
+  "RequiresApproval": false,
+  "Env": {}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id` | what agents and projects refer to (`verifyProfile`, grants) |
+| `Image` | local image reference. It is **never pulled** at run time; `docker pull` it first. |
+| `ImageId` | if set, the image id must match exactly or the run is refused. Empty means unpinned. |
+| `Command` | fixed argument list, no shell |
+| `TimeoutSeconds`, `MemoryMb`, `Cpus`, `PidsLimit` | container limits; the container is killed on timeout |
+| `Network` | only `none` is supported |
+| `RequiresApproval` | every run of this profile waits for an Owner decision |
+| `Env` | the container's entire environment. Host variables are never forwarded. |
+
+### Pin an image
+
+Without `ImageId`, a replaced local image with the same name would run. To pin:
+
+```sh
+docker image inspect python:3.13-alpine --format '{{.Id}}'
+```
+
+Put the printed `sha256:…` value in `ImageId`.
+
+### Add a profile
+
+Add another object to `RunProfiles` in `appsettings.json` (arrays are awkward to set through environment variables), restart, then grant the id to an agent (`grants.runProfiles`) and, for a project, use it as `verifyProfile`. The test-result parser currently understands Python `unittest` output; other runners will not produce the counts that verification requires, so verification would fail ("no tests ran").
+
+## Data folder
+
+| Item | Notes |
+|---|---|
+| SQLite database | tasks, messages, agents, projects, work items, approvals, evidence |
+| `owner-token` | random, mode 600. Delete it and restart to issue a new one. |
+| `repos/` | where `--demo` puts the disposable demo repository |
+| worktrees, snapshots | created per work item and per verification run |
+| `api.log`, `api.pid` | written by `run.sh` |
+
+The folder is git-ignored. Back it up if you want to keep history; it can contain repository contents and conversation text.
