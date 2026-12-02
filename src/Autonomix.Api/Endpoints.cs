@@ -145,7 +145,7 @@ public static class Endpoints
 
         api.MapGet("/insights", async (InsightsService m, int? hours, CancellationToken ct) => await m.BuildAsync(hours ?? 168, ct));
 
-        api.MapGet("/settings", (IProviderKeyStore keys, IOptions<AutonomixOptions> o) =>
+        api.MapGet("/settings", (IProviderKeyStore keys, IOptions<AutonomixOptions> o, ILoggerFactory logs) =>
         {
             var v = o.Value;
             // For each configuration entry, the router's own rule (ProviderRouter.KeyFor), so the page and the calls cannot disagree.
@@ -153,7 +153,13 @@ public static class Endpoints
             (bool set, string? error) KeyState(ProviderConfig p)
             {
                 try { return (ProviderRouter.KeyFor(p, keys) != null || p.ApiKeyEnv.Length == 0, null); }
-                catch (Exception e) { return (false, e is ProviderException ? e.Message : "the stored key could not be checked: " + e.GetType().Name); }
+                catch (ProviderException e) { return (false, e.Message); }
+                catch (Exception e)
+                {
+                    // Not a key problem but a defect: logged in full, and shown on the page rather than failing it.
+                    logs.CreateLogger("Autonomix.Settings").LogError(e, "Checking the stored key for provider {Provider} failed unexpectedly", p.Name);
+                    return (false, "the stored key could not be checked (" + e.GetType().Name + "); see the server log");
+                }
             }
             return new
             {

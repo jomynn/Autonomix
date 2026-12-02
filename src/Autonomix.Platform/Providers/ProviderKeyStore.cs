@@ -118,18 +118,37 @@ public sealed class ProviderKeyStore : IProviderKeyStore
     {
         lock (_lock) return FileAccess(() =>
         {
-            // Both files together: a damaged provider-keys.json may still be repaired by hand with the secrets.key it was written under.
+            // Both files together (a damaged provider-keys.json may still be repaired by hand with the secrets.key it was written
+            // under), plus temporary files an interrupted write left behind (secrets.key.tmp can hold an old master key).
             var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture);
-            var moved = new List<string>();
-            foreach (var f in new[] { _file, _keyFile })
-            {
-                if (!File.Exists(f) && !Directory.Exists(f)) continue;
-                var bak = $"{f}.reset-{stamp}";
-                if (Directory.Exists(f)) Directory.Move(f, bak); else File.Move(f, bak);
-                moved.Add(bak);
-            }
-            return (IReadOnlyList<string>)moved;
+            var present = new[] { _file, _keyFile, _file + ".tmp", _keyFile + ".tmp" }.Where(f => File.Exists(f) || Directory.Exists(f));
+            return MoveAllOrNothing(present.Select(f => (f, $"{f}.reset-{stamp}")).ToList(), MovePath);
         });
+    }
+
+    private static void MovePath(string from, string to)
+    {
+        if (Directory.Exists(from)) Directory.Move(from, to); else File.Move(from, to);
+    }
+
+    /// <summary>
+    /// Moves each pair in order. If one fails, the ones already moved are moved back and the failure is rethrown: a half-done reset
+    /// would make every stored key look gone, with no record of where it went.
+    /// </summary>
+    public static IReadOnlyList<string> MoveAllOrNothing(IReadOnlyList<(string From, string To)> moves, Action<string, string> move)
+    {
+        var done = new List<(string From, string To)>();
+        try
+        {
+            foreach (var m in moves) { move(m.From, m.To); done.Add(m); }
+        }
+        catch
+        {
+            foreach (var (from, to) in Enumerable.Reverse(done))
+                try { move(to, from); } catch { /* the original failure is what gets reported */ }
+            throw;
+        }
+        return done.Select(m => m.To).ToList();
     }
 
     /// <summary>A file that cannot be read or written (permissions, a folder in its place, a disk error) is the store's error, not a 403 or 500.</summary>
@@ -147,7 +166,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
     private FileModel Load()
     {
         // A folder in the file's place is not "no keys stored": the keys that were there are unreachable, and saying none are would hide it.
-        if (Directory.Exists(_file)) throw new ProviderKeyStoreException("provider-keys.json in the data folder is a folder, not a file. Move it away, then enter the keys again in Access & keys.");
+        if (Directory.Exists(_file)) throw new ProviderKeyStoreException("provider-keys.json in the data folder is a folder, not a file. Use \"Reset stored keys\" on the Access page (it keeps both files as backups), then enter the keys again.");
         if (!File.Exists(_file)) return new(1, new());
         // Read whole or not at all. Anything this store did not write (not an object, Keys missing or not an object, a field of the
         // wrong type, a provider listed twice) makes the file damaged, and a damaged file is never written back: rewriting what
@@ -157,7 +176,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             if (JsonSerializer.Deserialize<FileModel>(File.ReadAllText(_file), Strict) is { Keys: not null } m) return m;
         }
         catch (Exception x) when (x is JsonException or ArgumentException or NotSupportedException or InvalidOperationException) { /* damaged, below */ }
-        throw new ProviderKeyStoreException("provider-keys.json in the data folder is damaged, so stored provider keys cannot be read. Move it out of the data folder, then enter the keys again in Access & keys.");
+        throw new ProviderKeyStoreException("provider-keys.json in the data folder is damaged, so stored provider keys cannot be read. Use \"Reset stored keys\" on the Access page (it keeps both files as backups), then enter the keys again.");
     }
 
     private static readonly JsonSerializerOptions Strict = new() { AllowDuplicateProperties = false };
@@ -200,12 +219,12 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             // A key file left empty or short by an interrupted first write protects nothing yet: if no key is stored under it,
             // replace it. If keys are stored, they cannot be decrypted any more and the Owner has to enter them again.
             if (!create || Orphans(replacing))
-                throw new ProviderKeyStoreException("secrets.key in the data folder is damaged, so stored provider keys cannot be read. Move secrets.key and provider-keys.json out of the data folder, then enter the keys again in Access & keys.");
+                throw new ProviderKeyStoreException("secrets.key in the data folder is damaged, so stored provider keys cannot be read. Use \"Reset stored keys\" on the Access page (it keeps both files as backups), then enter the keys again.");
         }
         // A new master key would leave every other stored key undecryptable for good (and break this one if the old secrets.key
         // came back). So it is made only when no other key is stored under the old one.
         else if (!create || Orphans(replacing))
-            throw new ProviderKeyStoreException("secrets.key is missing from the data folder, so stored provider keys cannot be read. Put it back, or move provider-keys.json out of the data folder and enter the keys again in Access & keys.");
+            throw new ProviderKeyStoreException("secrets.key is missing from the data folder, so stored provider keys cannot be read. Put it back, or use \"Reset stored keys\" on the Access page (it keeps both files as backups), then enter the keys again.");
         var key = RandomNumberGenerator.GetBytes(32);
         WriteAtomically(_keyFile, key);
         return key;

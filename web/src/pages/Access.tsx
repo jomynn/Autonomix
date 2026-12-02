@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { del, get, post, put } from "../api";
+import { ApiError, del, get, post, put } from "../api";
 import { Err, Modal, useAction, useLoad, when } from "../ui";
 
 const SCOPE_TEXT: Record<string, string> = {
@@ -97,14 +97,17 @@ function ProviderKeys() {
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const rows: any[] = data.data ?? [];
+  // Only the key store's own "damaged" refusal (400 naming one of its files) offers a reset. A network failure or an expired
+  // sign-in says nothing about the files, and resetting healthy files would throw every stored key away.
+  const damaged = data.error instanceof ApiError && data.error.status === 400 && /provider-keys\.json|secrets\.key/.test(data.error.message);
   return (
     <>
       <h3>Provider API keys</h3>
       <Err e={(editing ? null : act.error) ?? data.error} />
-      {(!!data.error || rows.length > 0) && (
-        <div className={data.error ? "card" : "dim"} style={{ marginBottom: 8 }}>
-          {!!data.error && <div style={{ marginBottom: 6 }}>The stored key files cannot be used as they are. Resetting moves them aside as dated backups in the data folder (nothing is deleted); then enter the keys again.</div>}
-          <button className={"btn " + (data.error ? "bad" : "ghost")} disabled={act.busy} onClick={() => {
+      {(damaged || rows.length > 0) && (
+        <div className={damaged ? "card" : "dim"} style={{ marginBottom: 8 }}>
+          {damaged && <div style={{ marginBottom: 6 }}>The server says the stored key files cannot be used as they are: <i>{(data.error as ApiError).message}</i>. Resetting moves them aside as dated backups in the data folder (nothing is deleted); then enter the keys again.</div>}
+          <button className={"btn " + (damaged ? "bad" : "ghost")} disabled={act.busy} onClick={() => {
             if (confirm("Reset stored provider keys? provider-keys.json and secrets.key are moved aside as backups in the data folder, and every stored key has to be entered again. Keys from environment variables are not affected."))
               act.run(async () => { await post("/provider-keys/reset"); await data.reload(); });
           }}>Reset stored keys…</button>
