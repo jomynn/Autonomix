@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { get, post } from "../api";
-import { Err, Pill, useAction, useLoad, useStateChanges, when } from "../ui";
+import { Err, Modal, Pill, useAction, useLoad, useStateChanges, when } from "../ui";
 import type { Live } from "../App";
 import { setQuery, type Route } from "../router";
 
@@ -187,8 +187,8 @@ const colOf = (r: any) => (r.owner?.decision ? "done" : COLS.find((c) => c.statu
 
 /* Team identity: a categorical set kept apart from the stage hues (validated against the card surface, dark mode).
    Assigned by team name in a fixed order, so a filter never repaints a team. */
-const TEAM_COLOURS = ["#9a7cf0", "#e0609e", "#8a9a1e", "#c27ad8"];
-const SOLO_COLOUR = "#6b7686";
+const TEAM_COLOURS = ["#5b4b8a", "#a0466e", "#6b7a2a", "#2f6f80"];
+const SOLO_COLOUR = "#8a8170";
 
 type Move = { action: "start" | "verify" | "review" | "decide"; label: string };
 /** What dropping this card on a column would do, or why it cannot. Mirrors the server's own rules, conservatively. */
@@ -237,20 +237,17 @@ function DecideDialog({ r, onClose, onDone, go }: { r: any; onClose: () => void;
   const canAccept = r.status === "ReadyForOwner";
   const decide = (accept: boolean) => act.run(async () => { await post(`/work-items/${r.id}/owner-decision`, { accept, note }); onDone(); });
   return (
-    <div className="modal-back" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={`Decide ${r.title}`} onClick={(e) => e.stopPropagation()}>
-        <h3 style={{ marginTop: 0 }}>Your decision</h3>
-        <b>{r.title}</b>
-        <div className="dim">{r.team ? `Team ${r.team}` : "Solo run"} · status {r.status}</div>
-        {!canAccept && <div className="callout bad gap">This item did not pass its checks, so it can only be rejected.</div>}
-        <p className="dim">Accepting records your decision; nothing is merged or pushed. You merge the branch yourself. <button className="linkbtn" onClick={() => go(`/developer/${r.id}`)}>Read the diff on the Developer page</button> before you decide.</p>
-        <textarea placeholder="Note (optional): why you accept or reject" value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
-        <Err e={act.error} />
-        <div className="row gap"><button className="btn ghost" onClick={onClose}>Cancel</button><span className="grow" />
-          <button className="btn bad" disabled={act.busy} onClick={() => decide(false)}>Reject</button>
-          {canAccept && <button className="btn ok" disabled={act.busy} onClick={() => decide(true)}>Accept</button>}</div>
-      </div>
-    </div>
+    <Modal title="Your decision" onClose={onClose} closeOnBackdrop={false}
+      footer={<><button className="btn ghost" onClick={onClose}>Cancel</button><span className="grow" />
+        <button className="btn bad" disabled={act.busy} onClick={() => decide(false)}>Reject</button>
+        {canAccept && <button className="btn ok" disabled={act.busy} onClick={() => decide(true)}>Accept</button>}</>}>
+      <b>{r.title}</b>
+      <div className="dim">{r.team ? `Team ${r.team}` : "Solo run"} · status {r.status}</div>
+      {!canAccept && <div className="callout bad gap">This item did not pass its checks, so it can only be rejected.</div>}
+      <p className="dim">Accepting records your decision; nothing is merged or pushed. You merge the branch yourself. <button className="linkbtn" onClick={() => go(`/developer/${r.id}`)}>Read the diff on the Developer page</button> before you decide.</p>
+      <textarea placeholder="Note (optional): why you accept or reject" value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
+      <Err e={act.error} />
+    </Modal>
   );
 }
 
@@ -343,25 +340,27 @@ function Pipeline({ rows, go, onChanged, sel, setSel }: { rows: any[]; go: (p: s
           );
         })}
       </div>
-      {picked && (
-        <div className="detail" role="region" aria-label="Work item detail" style={{ ["--team" as any]: teamColour(picked.team) }}>
-          <div className="row"><b>{picked.title}</b><Pill v={picked.status} /><span className="grow" /><button className="btn ghost" onClick={() => setSel(null)}>Close</button></div>
-          <div className="dim">{picked.team ? `Team ${picked.team}` : "Solo run"} · machine time {dur(picked.machineSeconds)}</div>
-          <div className="detail-bar">
-            {picked.segments.map((sg: any, i: number) => <div key={i} className="tl-seg" style={{ flex: Math.max(1, sg.seconds), background: STAGE_COLOUR[sg.stage] }} title={`${sg.label}: ${dur(sg.seconds)}`} />)}
+      {picked && !deciding && (
+        <Modal wide title={<>{picked.title} <Pill v={picked.status} /></>} onClose={() => setSel(null)}
+          footer={<><button className="btn ghost" onClick={() => go(`/developer/${picked.id}`)}>Open in Developer</button><button className="btn ghost" onClick={() => go("Evidence")}>Open Evidence</button>
+            <span className="grow" /><button className="btn ghost" onClick={() => setSel(null)}>Close</button></>}>
+          <div className="detail" role="region" aria-label="Work item detail">
+            <div className="dim">{picked.team ? `Team ${picked.team}` : "Solo run"} · machine time {dur(picked.machineSeconds)}</div>
+            <div className="detail-bar">
+              {picked.segments.map((sg: any, i: number) => <div key={i} className="tl-seg" style={{ flex: Math.max(1, sg.seconds), background: STAGE_COLOUR[sg.stage] }} title={`${sg.label}: ${dur(sg.seconds)}`} />)}
+            </div>
+            <div className="detail-stages">{picked.segments.map((sg: any, i: number) => (
+              <div key={i}><span className="legend"><i style={{ background: STAGE_COLOUR[sg.stage] }} /> {sg.label}</span> <b>{dur(sg.seconds)}</b> <span className="dim">{[sg.agent, sg.model, sg.status].filter(Boolean).join(" · ")}</span></div>
+            ))}</div>
+            <h3>Move to</h3>
+            <div className="row" role="group" aria-label="Move to">
+              {COLS.map((c) => { const m = moveFor(picked, c.key); return isMove(m)
+                ? <button key={c.key} className="btn ghost movebtn" style={{ ["--col" as any]: c.colour }} disabled={!!busy[picked.id]} onClick={() => void run(picked, m)}>{c.title} · {m.label}</button>
+                : null; })}
+              {!COLS.some((c) => isMove(moveFor(picked, c.key))) && <span className="dim">no moves right now</span>}
+            </div>
           </div>
-          <div className="detail-stages">{picked.segments.map((sg: any, i: number) => (
-            <div key={i}><span className="legend"><i style={{ background: STAGE_COLOUR[sg.stage] }} /> {sg.label}</span> <b>{dur(sg.seconds)}</b> <span className="dim">{[sg.agent, sg.model, sg.status].filter(Boolean).join(" · ")}</span></div>
-          ))}</div>
-          <div className="row gap" role="group" aria-label="Move to">
-            <span className="dim">Move to:</span>
-            {COLS.map((c) => { const m = moveFor(picked, c.key); return isMove(m)
-              ? <button key={c.key} className="btn ghost movebtn" style={{ ["--col" as any]: c.colour }} disabled={!!busy[picked.id]} onClick={() => void run(picked, m)}>{c.title} · {m.label}</button>
-              : null; })}
-            {!COLS.some((c) => isMove(moveFor(picked, c.key))) && <span className="dim">no moves right now</span>}
-            <span className="grow" /><button className="btn ghost" onClick={() => go(`/developer/${picked.id}`)}>Open in Developer</button><button className="btn ghost" onClick={() => go("Evidence")}>Open Evidence</button>
-          </div>
-        </div>
+        </Modal>
       )}
       {deciding && <DecideDialog r={deciding} go={go} onClose={() => setDeciding(null)} onDone={() => { setDeciding(null); setNote({ tone: "ok", text: `Decision recorded for "${deciding.title}"` }); onChanged(); }} />}
     </div>

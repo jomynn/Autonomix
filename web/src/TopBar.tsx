@@ -47,7 +47,7 @@ export function TopBar({ pending, onOpen, onNew, onBell }: { pending: number; on
   };
 
   return (
-    <header className="topbar">
+    <div className="mast-tools">
       <div className="search">
         <svg className="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
         <input ref={input} value={q} placeholder="Search work items, agents, teams, tasks" aria-label="Search" role="combobox" aria-expanded={open && q.trim() !== ""} aria-controls="search-results"
@@ -65,12 +65,10 @@ export function TopBar({ pending, onOpen, onNew, onBell }: { pending: number; on
           </div>
         )}
       </div>
-      <span className="grow" />
       <button className="bell" onClick={onBell} aria-label={pending > 0 ? `${pending} approvals waiting` : "No approvals waiting"} title={pending > 0 ? `${pending} waiting for you` : "Nothing waiting for you"}>
-        <svg className="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0112 0v6l1.5 2h-15zM10 21h4" /></svg>
-        {pending > 0 && <span className="bell-n">{pending}</span>}
+        Approvals{pending > 0 ? <span className="bell-n">{pending}</span> : <span className="bell-zero">none waiting</span>}
       </button>
-      <button className="btn" onClick={onNew}>+ New work item</button>
-    </header>
+      <button className="btn" onClick={onNew}>New work item</button>
+    </div>
   );
 }

@@ -197,7 +197,7 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
 
             File.WriteAllBytes(keyFile, [1, 2, 3]);                        // damaged with a key stored under it: not silently replaced
             var e = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("q", "second-key-abcdef123456"));
-            Assert.Contains("Move secrets.key", e.Message);
+            Assert.Contains("Reset stored keys", e.Message);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
@@ -313,36 +313,148 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
-    [Fact]
-    public void One_wrongly_typed_entry_damages_only_itself_and_unreadable_files_are_the_stores_error()
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("5")]
+    [InlineData("{\"Keys\":null}")]
+    [InlineData("{\"Keys\":5}")]
+    [InlineData("{\"Keys\":{\"good\":{\"Nonce\":5}}}")]                                   // a field of the wrong type
+    [InlineData("{\"Keys\":{\"good\":{\"UpdatedAt\":\"garbage\"}}}")]
+    [InlineData("{\"Keys\":{\"good\":{},\"good\":{}}}")]                                // a provider listed twice
+    [InlineData("")]
+    public void A_file_this_store_did_not_write_is_damaged_and_never_written_back(string content)
     {
         var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var s = Store(dir);
-            s.Set("good", "good-key-abcdef123456");
+            Store(dir).Set("good", "good-key-abcdef123456");
             var keysFile = Path.Combine(dir, "provider-keys.json");
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(keysFile))!;
-            root["Keys"]!["bad"] = System.Text.Json.Nodes.JsonNode.Parse("{\"Nonce\":5}");
-            File.WriteAllText(keysFile, root.ToJsonString());
+            File.WriteAllText(keysFile, content);
 
-            Assert.Equal("good-key-abcdef123456", Store(dir).Get("good"));
-            Assert.Contains("damaged", Assert.Throws<ProviderException>(() => Store(dir).Get("bad")).Message);
-            Assert.Equal(new[] { "bad", "good" }, Store(dir).List().Select(k => k.Provider));
-            Store(dir).Set("bad", "fixed-key-abcdef123456");                 // replacing the damaged entry works
-            Assert.Equal("fixed-key-abcdef123456", Store(dir).Get("bad"));
-            Assert.Equal("good-key-abcdef123456", Store(dir).Get("good"));
+            Assert.Contains("damaged", Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List()).Message);
+            Assert.Throws<ProviderException>(() => Store(dir).Get("good"));           // never "no key stored"
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("other", "other-key-abcdef123456"));
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Remove("good"));
+            Assert.Equal(content, File.ReadAllText(keysFile));                        // what could not be read is kept as it was
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
 
-            // Keys of the wrong type: the whole file is damaged (a clear error, not a crash)
-            File.WriteAllText(keysFile, "{\"Keys\":5}");
-            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
-
-            // a folder where the key file should be: the store's error (400), not a 500
-            File.Delete(keysFile);
+    [Fact]
+    public void Unreadable_files_are_the_stores_error_and_damaged_entries_do_not_block_a_new_master_key()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // a folder where the key file should be: the store's error (400), not a 500, and not "no keys stored"
+            var keysFile = Path.Combine(dir, "provider-keys.json");
             Directory.CreateDirectory(keysFile);
             Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
             Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("x", "some-key-abcdef123456"));
             Assert.Throws<ProviderException>(() => Store(dir).Get("good"));
+            Directory.Delete(keysFile);
+
+            // secrets.key lost; the only other entry is damaged (it could never be decrypted): setting a key is allowed
+            Store(dir).Set("a", "key-a-abcdef123456");
+            File.Delete(Path.Combine(dir, "secrets.key"));
+            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(keysFile))!;
+            root["Keys"]!["b"] = null;
+            File.WriteAllText(keysFile, root.ToJsonString());
+            Store(dir).Set("a", "new-key-a-abcdef1234");
+            Assert.Equal("new-key-a-abcdef1234", Store(dir).Get("a"));
+            Assert.Equal(new[] { "a", "b" }, Store(dir).List().Select(k => k.Provider));   // the damaged entry is kept, not rewritten away
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task A_stored_key_is_always_used_and_an_unreadable_one_stops_the_call()
+    {
+        using var h = new TestHost();
+        var o = new AutonomixOptions { DataDir = h.DataDir, Ollama = new() { DefaultModel = "@lan/m" },
+            Providers = [new() { Name = "lan", BaseUrl = "http://127.0.0.1:9/v1" }, new() { Name = "open", BaseUrl = "http://127.0.0.1:8/v1" }] };
+        var store = Store(h.DataDir);
+        var cap = new Capture();
+        var router = new ProviderRouter(null!, cap, Options.Create(o), h.Get<EvidenceService>(), store);
+
+        // a local server behind a bearer token, with no environment variable named: the stored key is its only key, and it is sent
+        store.Set("lan", "lan-key-abcdef123456");
+        await router.ChatAsync(new ChatRequest("@lan/m", [new("user", "hi")], []), null, default);
+        Assert.Equal("lan-key-abcdef123456", cap.Requests[^1].Headers.Authorization!.Parameter);
+
+        // it cannot be read: the call stops with the reason instead of going out without it (and failing with a 401)
+        File.Delete(Path.Combine(h.DataDir, "secrets.key"));
+        var n = cap.Requests.Count;
+        Assert.Contains("secrets.key is missing", (await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(new ChatRequest("@lan/m", [new("user", "hi")], []), null, default))).Message);
+        var status = await router.GetStatusAsync(default);
+        Assert.False(status.Reachable);
+        Assert.Contains("secrets.key is missing", status.Error);
+        Assert.Equal(n, cap.Requests.Count);
+
+        // nothing stored and no variable named: goes out without a key
+        await router.ChatAsync(new ChatRequest("@open/m", [new("user", "hi")], []), null, default);
+        Assert.Null(cap.Requests[^1].Headers.Authorization);
+    }
+
+    [Fact]
+    public void A_reset_that_fails_partway_puts_back_what_it_moved()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var a = Path.Combine(dir, "provider-keys.json"); var b = Path.Combine(dir, "secrets.key");
+            File.WriteAllText(a, "A"); File.WriteAllText(b, "B");
+            var calls = 0;
+            void Move(string from, string to) { if (++calls == 2) throw new IOException("cannot move the second file"); File.Move(from, to); }
+            Assert.Throws<IOException>(() => ProviderKeyStore.MoveAllOrNothing([(a, a + ".bak"), (b, b + ".bak")], Move));
+            Assert.Equal("A", File.ReadAllText(a));                        // the first move was undone
+            Assert.Equal("B", File.ReadAllText(b));
+            Assert.False(File.Exists(a + ".bak"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Damage_messages_point_to_the_reset_on_the_Access_page()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Store(dir).Set("a", "key-a-abcdef123456");
+            File.WriteAllText(Path.Combine(dir, "provider-keys.json"), "[]");
+            Assert.Contains("Reset stored keys", Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List()).Message);
+            Assert.Contains("Reset stored keys", Assert.Throws<ProviderException>(() => Store(dir).Get("a")).Message);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Reset_moves_both_files_aside_as_backups_and_starts_empty()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Store(dir).Set("a", "key-a-abcdef123456");
+            var keysFile = Path.Combine(dir, "provider-keys.json");
+            File.WriteAllText(keysFile, "{\"Keys\":{\"a\":{\"Nonce\":5}}}");   // damaged: nothing works until reset
+            var secret = File.ReadAllBytes(Path.Combine(dir, "secrets.key"));
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
+
+            var backups = Store(dir).Reset();
+            Assert.Equal(2, backups.Count);
+            Assert.Contains(backups, b => Path.GetFileName(b).StartsWith("provider-keys.json.reset-") && File.ReadAllText(b).Contains("\"Nonce\":5"));
+            Assert.Contains(backups, b => Path.GetFileName(b).StartsWith("secrets.key.reset-") && File.ReadAllBytes(b).SequenceEqual(secret));
+            Assert.Empty(Store(dir).List());
+            Store(dir).Set("a", "new-key-a-abcdef1234");
+            Assert.Equal("new-key-a-abcdef1234", Store(dir).Get("a"));
+            Assert.Empty(Store(Path.Combine(dir, "empty")).Reset());                 // nothing to move: nothing happens
+
+            // a temporary file left by an interrupted write is moved aside too
+            File.WriteAllBytes(Path.Combine(dir, "secrets.key.tmp"), [9, 9, 9]);
+            Assert.Contains(Store(dir).Reset(), b => Path.GetFileName(b).StartsWith("secrets.key.tmp.reset-"));
+            Assert.False(File.Exists(Path.Combine(dir, "secrets.key.tmp")));
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }

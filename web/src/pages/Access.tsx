@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { del, get, post, put } from "../api";
-import { Err, useAction, useLoad, when } from "../ui";
+import { ApiError, del, get, post, put } from "../api";
+import { Err, Modal, useAction, useLoad, when } from "../ui";
 
 const SCOPE_TEXT: Record<string, string> = {
   read: "Read dashboards, work items, tasks, evidence and live events",
@@ -30,6 +30,7 @@ function Tokens() {
   const [days, setDays] = useState(30);
   const [fresh, setFresh] = useState<{ name: string; secret: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [creating, setCreating] = useState(false);
   const d = data.data;
   const active = (d?.tokens ?? []).filter((t: any) => t.status === "active").length;
   const toggle = (s: string) => setScopes((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]));
@@ -37,17 +38,25 @@ function Tokens() {
   return (
     <>
       <h3>Access tokens</h3>
-      <Err e={act.error ?? data.error} />
+      <Err e={(creating ? null : act.error) ?? data.error} />
       {fresh && (
-        <div className="card secret-once" role="alert">
-          <b>Copy the token for "{fresh.name}" now. It will not be shown again.</b>
+        <Modal title={`Token created: ${fresh.name}`} onClose={() => { setFresh(null); setCopied(false); }} closeOnBackdrop={false}
+          footer={<><span className="grow" /><button className="btn" onClick={() => { setFresh(null); setCopied(false); }}>Done</button></>}>
+          <div className="callout warn" role="alert"><b>Copy this token now. It will not be shown again.</b></div>
           <div className="row gap"><code className="secret grow">{fresh.secret}</code>
-            <button className="btn" onClick={async () => { await navigator.clipboard.writeText(fresh.secret); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
-            <button className="btn ghost" onClick={() => { setFresh(null); setCopied(false); }}>Done</button></div>
+            <button className="btn ghost" onClick={async () => { await navigator.clipboard.writeText(fresh.secret); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button></div>
           <div className="dim gap">Use it as <code>Authorization: Bearer &lt;token&gt;</code> against <code>{location.origin}/api</code>, or <code>{location.origin}/mcp</code> for an <b>mcp:invoke</b> token (for example in a Roblox Studio plugin). It only works from this machine.</div>
-        </div>
+        </Modal>
       )}
-      <div className="card">
+      <div className="row" style={{ marginBottom: 10 }}><button className="btn" onClick={() => { act.clear(); setCreating(true); }}>New access token</button><span className="dim">{active} of {d?.maxActive ?? 10} active tokens</span></div>
+      {creating && (
+        <Modal title="New access token" onClose={() => setCreating(false)} closeOnBackdrop={false}
+          footer={<><span className="grow" /><button className="btn ghost" onClick={() => setCreating(false)}>Cancel</button>
+            <button className="btn" disabled={act.busy || !name.trim() || scopes.length === 0} onClick={() => act.run(async () => {
+              const r = await post("/access-tokens", { name, scopes, expiresInDays: days });
+              setCreating(false); setFresh({ name: r.token.name, secret: r.secret }); setCopied(false); setName(""); await data.reload();
+            })}>Create token</button></>}>
+          <Err e={act.error} />
         <div className="row">
           <input className="grow" placeholder="Name, e.g. ci-script" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
           <label className="dim">Expires in <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
@@ -61,12 +70,8 @@ function Tokens() {
             </label>
           ))}
         </div>
-        <div className="row gap"><span className="dim grow">{active} of {d?.maxActive ?? 10} active tokens</span>
-          <button className="btn" disabled={act.busy || !name.trim() || scopes.length === 0} onClick={() => act.run(async () => {
-            const r = await post("/access-tokens", { name, scopes, expiresInDays: days });
-            setFresh({ name: r.token.name, secret: r.secret }); setCopied(false); setName(""); await data.reload();
-          })}>Create token</button></div>
-      </div>
+        </Modal>
+      )}
       {(d?.tokens ?? []).length === 0 ? <div className="dim">No access tokens yet.</div> : (
         <table>
           <thead><tr><th>Name</th><th>Token</th><th>Scopes</th><th>Created</th><th>Expires</th><th>Last used</th><th>Status</th><th /></tr></thead>
@@ -92,10 +97,22 @@ function ProviderKeys() {
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const rows: any[] = data.data ?? [];
+  // Only the key store's own "damaged" refusal (400 naming one of its files) offers a reset. A network failure or an expired
+  // sign-in says nothing about the files, and resetting healthy files would throw every stored key away.
+  const damaged = data.error instanceof ApiError && data.error.status === 400 && /provider-keys\.json|secrets\.key/.test(data.error.message);
   return (
     <>
       <h3>Provider API keys</h3>
-      <Err e={act.error ?? data.error} />
+      <Err e={(editing ? null : act.error) ?? data.error} />
+      {(damaged || rows.length > 0) && (
+        <div className={damaged ? "card" : "dim"} style={{ marginBottom: 8 }}>
+          {damaged && <div style={{ marginBottom: 6 }}>The server says the stored key files cannot be used as they are: <i>{(data.error as ApiError).message}</i>. Resetting moves them aside as dated backups in the data folder (nothing is deleted); then enter the keys again.</div>}
+          <button className={"btn " + (damaged ? "bad" : "ghost")} disabled={act.busy} onClick={() => {
+            if (confirm("Reset stored provider keys? provider-keys.json and secrets.key are moved aside as backups in the data folder, and every stored key has to be entered again. Keys from environment variables are not affected."))
+              act.run(async () => { await post("/provider-keys/reset"); await data.reload(); });
+          }}>Reset stored keys…</button>
+        </div>
+      )}
       <div className="dim" style={{ marginBottom: 8 }}>Keys are stored encrypted in the data folder (<code>provider-keys.json</code>, with the encryption key in <code>secrets.key</code>). Anyone who can read the whole data folder as your user can decrypt them. An environment variable, when set, is used instead. A key never turns cloud use on: that stays with the cloud setting.</div>
       {rows.length === 0 ? <div className="card dim">No provider here needs a key. Cloud providers and providers with an API key variable appear here once they are configured (see docs/09-CONFIGURATION.md).</div> : (
         <table>
@@ -107,22 +124,25 @@ function ProviderKeys() {
               <td>{r.source === "environment" ? <span className="pill ok">● env {r.apiKeyEnv}</span> : r.source === "stored" ? <span className="pill ok">● stored</span> : <span className="pill bad">✖ none</span>}</td>
               <td className="mono">{r.stored ? (r.hint ?? "set") : <span className="dim">—</span>}</td>
               <td className="dim">{r.updatedAt ? when(r.updatedAt) : "—"}</td>
-              <td>{editing === r.provider ? (
+              <td>
                 <div className="row">
-                  <input type="password" autoComplete="off" className="mono" placeholder="paste the key" value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
-                  <button className="btn" disabled={act.busy || value.trim().length < 8} onClick={() => act.run(async () => { await put("/provider-keys/" + encodeURIComponent(r.provider), { key: value }); setValue(""); setEditing(null); await data.reload(); })}>Save</button>
-                  <button className="btn ghost" onClick={() => { setValue(""); setEditing(null); }}>Cancel</button>
-                </div>
-              ) : (
-                <div className="row">
-                  <button className="btn ghost" onClick={() => { setEditing(r.provider); setValue(""); }}>{r.stored ? "Replace" : "Add key"}</button>
+                  <button className="btn ghost" onClick={() => { act.clear(); setEditing(r.provider); setValue(""); }}>{r.stored ? "Replace" : "Add key"}</button>
                   {r.stored && <button className="btn ghost" disabled={act.busy} onClick={() => {
                     if (confirm(`Remove the stored key for ${r.provider}?`)) act.run(async () => { await del("/provider-keys/" + encodeURIComponent(r.provider)); await data.reload(); });
                   }}>Remove</button>}
-                </div>)}
+                </div>
               </td>
             </tr>))}</tbody>
         </table>
+      )}
+      {editing && (
+        <Modal title={`API key for ${editing}`} onClose={() => { setValue(""); setEditing(null); }} closeOnBackdrop={false}
+          footer={<><span className="grow" /><button className="btn ghost" onClick={() => { setValue(""); setEditing(null); }}>Cancel</button>
+            <button className="btn" disabled={act.busy || value.trim().length < 8} onClick={() => act.run(async () => { await put("/provider-keys/" + encodeURIComponent(editing), { key: value }); setValue(""); setEditing(null); await data.reload(); })}>Save</button></>}>
+          <Err e={act.error} />
+          <div className="dim">The key is stored encrypted and never shown again; only its last characters appear in the table.</div>
+          <input type="password" autoComplete="off" className="wide mono gap" placeholder="paste the key" value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
+        </Modal>
       )}
       {rows.some((r) => r.source === "environment" && r.stored) && <div className="dim gap">A provider with its environment variable set uses that variable; its stored key is kept but not used.</div>}
     </>
