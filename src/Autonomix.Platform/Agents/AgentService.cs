@@ -1,0 +1,152 @@
+using Autonomix.Platform.Config;
+using Autonomix.Platform.Evidence;
+using Autonomix.Platform.Persistence;
+using Autonomix.Platform.Providers;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Autonomix.Platform.Agents;
+
+public sealed record AgentInput(
+    string Name, AgentRole Role, string Model, string Instructions, Grants Grants,
+    int MaxIterations = 12, int MaxToolCalls = 40, int MaxDurationSeconds = 600, int ToolTimeoutSeconds = 60);
+
+public sealed class AgentValidationException(string message) : Exception(message);
+
+public sealed class AgentService
+{
+    public const string AssistantName = "Assistant";
+    public const string DeveloperName = "Developer";
+    public const string ReviewerName = "Reviewer";
+
+    private readonly IDbContextFactory<AutonomixDb> _factory;
+    private readonly EvidenceService _evidence;
+    private readonly AutonomixOptions _opts;
+
+    public AgentService(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence, IOptions<AutonomixOptions> opts)
+    {
+        _factory = factory;
+        _evidence = evidence;
+        _opts = opts.Value;
+    }
+
+    public async Task<List<AgentProfile>> ListAsync(CancellationToken ct = default)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        return await db.Agents.AsNoTracking().OrderBy(a => a.Name).ToListAsync(ct);
+    }
+
+    public async Task<AgentProfile?> GetAsync(string id, CancellationToken ct = default)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        return await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
+    }
+
+    public async Task<AgentProfile?> GetByNameAsync(string name, CancellationToken ct = default)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        return await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Name == name, ct);
+    }
+
+    public void Validate(AgentInput i)
+    {
+        if (string.IsNullOrWhiteSpace(i.Name) || i.Name.Length > 60) throw new AgentValidationException("name must be 1-60 characters");
+        if (string.IsNullOrWhiteSpace(i.Model)) throw new AgentValidationException("model is required");
+        if (OllamaGuard.LooksRemote(i.Model)) throw new AgentValidationException("cloud-hosted models are not allowed in the MVP");
+        if (i.Instructions.Length > 8000) throw new AgentValidationException("instructions are limited to 8000 characters");
+        if (i.MaxIterations is < 1 or > 50) throw new AgentValidationException("maxIterations must be 1-50");
+        if (i.MaxToolCalls is < 0 or > 200) throw new AgentValidationException("maxToolCalls must be 0-200");
+        if (i.MaxDurationSeconds is < 5 or > 3600) throw new AgentValidationException("maxDurationSeconds must be 5-3600");
+        if (i.ToolTimeoutSeconds is < 1 or > 600) throw new AgentValidationException("toolTimeoutSeconds must be 1-600");
+
+        foreach (var t in i.Grants.Tools)
+        {
+            if (!ToolNames.Kinds.ContainsKey(t)) throw new AgentValidationException($"unknown tool '{t}'");
+            if (!ToolNames.RoleMayUse(i.Role, t)) throw new AgentValidationException($"role {i.Role} may not hold tool '{t}'");
+        }
+        foreach (var t in i.Grants.ApprovalRequired)
+            if (!i.Grants.Tools.Contains(t)) throw new AgentValidationException($"approval rule for '{t}' which is not granted");
+        foreach (var p in i.Grants.RunProfiles)
+            if (!_opts.RunProfiles.Any(rp => rp.Id == p)) throw new AgentValidationException($"unknown run profile '{p}'");
+        if (i.Grants.RunProfiles.Length > 0 && !i.Grants.Tools.Contains(ToolNames.RunProfile))
+            throw new AgentValidationException("run profiles are granted but tool run_profile is not");
+    }
+
+    public async Task<AgentProfile> CreateAsync(AgentInput i, CancellationToken ct = default)
+    {
+        Validate(i);
+        var a = new AgentProfile();
+        Apply(a, i);
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        if (await db.Agents.AnyAsync(x => x.Name == i.Name, ct)) throw new AgentValidationException("an agent with this name exists");
+        db.Agents.Add(a);
+        await db.SaveChangesAsync(ct);
+        await _evidence.AppendAsync(EvidenceKind.Observed, "agent_created", null, new { a.Id, a.Name, a.Role, a.Model, grants = i.Grants }, ct);
+        return a;
+    }
+
+    public async Task<AgentProfile?> UpdateAsync(string id, AgentInput i, CancellationToken ct = default)
+    {
+        Validate(i);
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        var a = await db.Agents.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (a == null) return null;
+        if (a.Role != i.Role) throw new AgentValidationException("role cannot be changed after creation");
+        if (await db.Agents.AnyAsync(x => x.Name == i.Name && x.Id != id, ct)) throw new AgentValidationException("an agent with this name exists");
+        Apply(a, i);
+        await db.SaveChangesAsync(ct);
+        await _evidence.AppendAsync(EvidenceKind.Observed, "agent_updated", null, new { a.Id, a.Name, a.Model, grants = i.Grants }, ct);
+        return a;
+    }
+
+    private static void Apply(AgentProfile a, AgentInput i)
+    {
+        a.Name = i.Name.Trim();
+        a.Role = i.Role;
+        a.Model = i.Model.Trim();
+        a.Instructions = i.Instructions;
+        a.SetGrants(i.Grants);
+        a.MaxIterations = i.MaxIterations;
+        a.MaxToolCalls = i.MaxToolCalls;
+        a.MaxDurationSeconds = i.MaxDurationSeconds;
+        a.ToolTimeoutSeconds = i.ToolTimeoutSeconds;
+    }
+
+    /// <summary>Creates the three default agents on first start. Existing agents are never changed.</summary>
+    public async Task SeedDefaultsAsync(CancellationToken ct = default)
+    {
+        var model = _opts.Ollama.DefaultModel;
+        var profile = _opts.RunProfiles.FirstOrDefault()?.Id;
+        var runProfiles = profile == null ? Array.Empty<string>() : new[] { profile };
+        var runTools = profile == null ? Array.Empty<string>() : new[] { ToolNames.RunProfile };
+
+        var seeds = new[]
+        {
+            new AgentInput(AssistantName, AgentRole.General, model,
+                "You are a helpful local assistant. Use the file tools to inspect the workspace when it helps. " +
+                "Writing a file needs the Owner's approval, so say what you want to write and why.",
+                new Grants([ToolNames.ListFiles, ToolNames.ReadFile, ToolNames.SearchFiles, ToolNames.WriteFile],
+                    [], [ToolNames.WriteFile])),
+            new AgentInput(DeveloperName, AgentRole.Developer, model,
+                "You are a careful software developer working in a git worktree. Change only what the task needs, " +
+                "and only in the folders you are allowed to write. Run the test profile to check your work. " +
+                "Report exactly what you changed and what the test run returned. If you did not run something, say so.",
+                new Grants([ToolNames.ListFiles, ToolNames.ReadFile, ToolNames.SearchFiles, ToolNames.ReplaceInFile,
+                    ToolNames.WriteFile, .. runTools], runProfiles, []),
+                MaxIterations: 16, MaxToolCalls: 60, MaxDurationSeconds: 900),
+            new AgentInput(ReviewerName, AgentRole.Reviewer, model,
+                "You are an independent code reviewer. You can only read. Check the diff against the task, look for " +
+                "missed cases, and compare the developer's claims with the platform's verification result. " +
+                "Finish by calling submit_review exactly once with verdict pass or revise and specific findings.",
+                new Grants([ToolNames.ListFiles, ToolNames.ReadFile, ToolNames.SearchFiles, ToolNames.GetDiff,
+                    ToolNames.GetVerification, ToolNames.SubmitReview], [], []),
+                MaxIterations: 14, MaxToolCalls: 40, MaxDurationSeconds: 600),
+        };
+
+        foreach (var s in seeds)
+        {
+            if (await GetByNameAsync(s.Name, ct) != null) continue;
+            await CreateAsync(s, ct);
+        }
+    }
+}

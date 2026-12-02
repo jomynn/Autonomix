@@ -1,0 +1,61 @@
+namespace Autonomix.Platform.Config;
+
+/// <summary>Owner-controlled configuration. Agents can read the effective values but never change them.</summary>
+public sealed class AutonomixOptions
+{
+    public const string Section = "Autonomix";
+
+    /// <summary>Database, workspaces, worktrees, run snapshots, API token. Never mounted into a container.</summary>
+    public string DataDir { get; set; } = "";
+
+    public OllamaOptions Ollama { get; set; } = new();
+
+    /// <summary>Repositories may only be registered below one of these folders (disposable areas).</summary>
+    public List<string> AllowedRepositoryRoots { get; set; } = new();
+
+    public List<RunProfile> RunProfiles { get; set; } = new();
+
+    public EngineOptions Engine { get; set; } = new();
+}
+
+public sealed class OllamaOptions
+{
+    /// <summary>Must be a loopback address; anything else is refused at startup.</summary>
+    public string BaseUrl { get; set; } = "http://127.0.0.1:11434";
+    public string DefaultModel { get; set; } = "qwen2.5:7b";
+    public int NumCtx { get; set; } = 8192;
+    public string KeepAlive { get; set; } = "10m";
+}
+
+public sealed class EngineOptions
+{
+    /// <summary>Tasks that may run at once. MVP: 1.</summary>
+    public int Concurrency { get; set; } = 1;
+    public int ApprovalTimeoutSeconds { get; set; } = 600;
+    public int MaxToolOutputChars { get; set; } = 12_000;
+    public int MaxHistoryChars { get; set; } = 24_000;
+}
+
+/// <summary>
+/// A command an agent may ask for by id. The argument list is fixed by the Owner here;
+/// the agent supplies no argument, so it cannot influence what runs.
+/// </summary>
+public sealed class RunProfile
+{
+    public string Id { get; set; } = "";
+    public string Description { get; set; } = "";
+    /// <summary>Local image reference. It is never pulled at run time.</summary>
+    public string Image { get; set; } = "";
+    /// <summary>If set, the image id must match exactly or the run is refused.</summary>
+    public string ImageId { get; set; } = "";
+    public List<string> Command { get; set; } = new();
+    public int TimeoutSeconds { get; set; } = 120;
+    public int MemoryMb { get; set; } = 512;
+    public double Cpus { get; set; } = 1.0;
+    public int PidsLimit { get; set; } = 128;
+    /// <summary>Only "none" is supported in the MVP.</summary>
+    public string Network { get; set; } = "none";
+    public bool RequiresApproval { get; set; }
+    /// <summary>Fixed environment inside the container. Host variables are never forwarded.</summary>
+    public Dictionary<string, string> Env { get; set; } = new();
+}

@@ -1,0 +1,148 @@
+using System.Text.Json;
+
+namespace Autonomix.Platform.Persistence;
+
+/// <summary>Marker for entity types registered into the shared database model (also by other modules).</summary>
+public interface IEntity { }
+
+public enum AgentRole { General, Developer, Reviewer }
+
+public enum AgentTaskStatus { Queued, Running, WaitingApproval, Succeeded, Failed, Cancelled, TimedOut, Interrupted }
+
+public enum TaskKind { Chat, Developer, Review }
+
+public enum WorkspaceKind { Sandbox, Worktree }
+
+public enum ApprovalStatus { Pending, Approved, Rejected, Consumed, Expired }
+
+/// <summary>What the platform knows about a statement. Never upgraded by an agent's own claim.</summary>
+public enum EvidenceKind { Claimed, Observed, Executed, Verified }
+
+/// <summary>What an agent may do. Role ceilings in the policy engine always apply on top.</summary>
+public sealed record Grants(
+    string[] Tools,
+    string[] RunProfiles,
+    string[] ApprovalRequired)
+{
+    public static Grants None { get; } = new([], [], []);
+}
+
+public sealed class AgentProfile : IEntity
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public AgentRole Role { get; set; }
+    public string Model { get; set; } = "";
+    public string Instructions { get; set; } = "";
+    public string GrantsJson { get; set; } = JsonSerializer.Serialize(Grants.None);
+    public int MaxIterations { get; set; } = 12;
+    public int MaxToolCalls { get; set; } = 40;
+    public int MaxDurationSeconds { get; set; } = 600;
+    public int ToolTimeoutSeconds { get; set; } = 60;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public Grants GetGrants() =>
+        JsonSerializer.Deserialize<Grants>(GrantsJson, JsonOpts.Default) ?? Grants.None;
+
+    public void SetGrants(Grants g) => GrantsJson = JsonSerializer.Serialize(g, JsonOpts.Default);
+}
+
+public sealed class Session : IEntity
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string AgentId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class Message : IEntity
+{
+    public long Id { get; set; }
+    public string SessionId { get; set; } = "";
+    public string? TaskId { get; set; }
+    /// <summary>user, assistant or tool.</summary>
+    public string Role { get; set; } = "";
+    public string Content { get; set; } = "";
+    public string? ToolCallsJson { get; set; }
+    public string? ToolName { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class Workspace : IEntity
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public string RootPath { get; set; } = "";
+    public WorkspaceKind Kind { get; set; }
+    public bool ReadOnly { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class AgentTask : IEntity
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string SessionId { get; set; } = "";
+    public string AgentId { get; set; } = "";
+    public string WorkspaceId { get; set; } = "";
+    public TaskKind Kind { get; set; }
+    public string Prompt { get; set; } = "";
+    /// <summary>JSON array of workspace-relative folders the task may write. "." means the whole sandbox workspace.</summary>
+    public string WriteRootsJson { get; set; } = "[]";
+    public string? WorkItemId { get; set; }
+    public AgentTaskStatus Status { get; set; } = AgentTaskStatus.Queued;
+    /// <summary>The agent's final message. A claim, not a result.</summary>
+    public string? Result { get; set; }
+    public string? Error { get; set; }
+    public int Iterations { get; set; }
+    public int ToolCalls { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? FinishedAt { get; set; }
+
+    public string[] GetWriteRoots() =>
+        JsonSerializer.Deserialize<string[]>(WriteRootsJson, JsonOpts.Default) ?? [];
+
+    public void SetWriteRoots(IEnumerable<string> roots) =>
+        WriteRootsJson = JsonSerializer.Serialize(roots.ToArray(), JsonOpts.Default);
+
+    public bool IsFinal => Status is AgentTaskStatus.Succeeded or AgentTaskStatus.Failed
+        or AgentTaskStatus.Cancelled or AgentTaskStatus.TimedOut or AgentTaskStatus.Interrupted;
+}
+
+public sealed class Approval : IEntity
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string TaskId { get; set; } = "";
+    public string Tool { get; set; } = "";
+    public string ArgsJson { get; set; } = "";
+    /// <summary>SHA-256 over task, workspace, tool and canonical arguments. The approval is valid for this hash only.</summary>
+    public string ArgsHash { get; set; } = "";
+    public ApprovalStatus Status { get; set; } = ApprovalStatus.Pending;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime ExpiresAt { get; set; }
+    public DateTime? DecidedAt { get; set; }
+    public string? DecidedBy { get; set; }
+}
+
+public sealed class EvidenceRecord : IEntity
+{
+    /// <summary>Position in the hash chain, assigned by the evidence service.</summary>
+    public long Id { get; set; }
+    public string? TaskId { get; set; }
+    public EvidenceKind Kind { get; set; }
+    public string Type { get; set; } = "";
+    public string DataJson { get; set; } = "{}";
+    public DateTime At { get; set; } = DateTime.UtcNow;
+    public string PrevHash { get; set; } = "";
+    public string Hash { get; set; } = "";
+}
+
+public static class JsonOpts
+{
+    public static readonly JsonSerializerOptions Default = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = false,
+        // Keeps quotes as \" (not \u0022) so stored JSON stays readable and the redactor sees normal escapes.
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+}
