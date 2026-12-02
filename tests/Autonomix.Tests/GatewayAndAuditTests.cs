@@ -174,6 +174,43 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
     }
 
     [Fact]
+    public async Task Settings_survive_damaged_key_files_and_count_only_a_readable_key()
+    {
+        using var owner = _f.Client(_f.Token);
+        var keysFile = Path.Combine(_f.DataDir, "provider-keys.json");
+        var secretFile = Path.Combine(_f.DataDir, "secrets.key");
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync("/api/provider-keys/" + Uri.EscapeDataString("lab#1"), new { key = "stored-key-abcdef123456" })).StatusCode);
+        try
+        {
+            // the master key is gone: the entry is still listed but cannot be used
+            File.Move(secretFile, secretFile + ".away");
+            Assert.False((await LabAsync(owner)).GetProperty("keySet").GetBoolean());
+            File.Move(secretFile + ".away", secretFile);
+            Assert.True((await LabAsync(owner)).GetProperty("keySet").GetBoolean());
+
+            // the key file is damaged: the page still loads and says why
+            var good = File.ReadAllText(keysFile);
+            File.WriteAllText(keysFile, "{ not json");
+            var lab = await LabAsync(owner);
+            Assert.False(lab.GetProperty("keySet").GetBoolean());
+            Assert.Contains("provider-keys.json", lab.GetProperty("storedKeyError").GetString());
+            var list = await owner.GetAsync("/api/provider-keys");
+            Assert.Equal(HttpStatusCode.BadRequest, list.StatusCode);
+            Assert.Contains("provider-keys.json", await list.Content.ReadAsStringAsync());
+            File.WriteAllText(keysFile, good);
+        }
+        finally { await owner.DeleteAsync("/api/provider-keys/" + Uri.EscapeDataString("lab#1")); }
+
+        static async Task<JsonElement> LabAsync(HttpClient c)
+        {
+            var r = await c.GetAsync("/api/settings");
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            return JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement.GetProperty("providers").EnumerateArray()
+                .Single(p => p.GetProperty("name").GetString() == "lab#1").Clone();
+        }
+    }
+
+    [Fact]
     public async Task Only_an_unknown_path_says_no_such_endpoint()
     {
         using var owner = _f.Client(_f.Token);
@@ -313,6 +350,23 @@ public class GatewayServiceTests
         Assert.All(calls, c => { Assert.Contains("\"ok\":false", c.DataJson); Assert.Contains("no published tool", c.DataJson); });
         Assert.Contains(calls, c => c.DataJson.Contains("guess_name"));
     }
+
+    [Fact]
+    public async Task A_refusal_is_returned_even_when_its_evidence_cannot_be_written()
+    {
+        using var h = Host(new FakeProvider().Say("x"));
+        var gw = h.Get<McpGatewayService>();
+        await using (var db = await h.Get<Microsoft.EntityFrameworkCore.IDbContextFactory<AutonomixDb>>().CreateDbContextAsync())
+            await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.ExecuteSqlRawAsync(db.Database, "DROP TABLE \"Evidence\"");
+        await Assert.ThrowsAsync<FileNotFoundException>(() => gw.CallAsync("guess_name", "hi", new("tok", "probe")));
+    }
+
+    [Theory]
+    [InlineData("abc", 5, "abc")]
+    [InlineData("abcdef", 3, "abc…")]
+    [InlineData("ab\U0001F600z", 3, "ab…")]       // the emoji's two halves sit at positions 2 and 3: not split
+    [InlineData("a\U0001F600z", 3, "a\U0001F600…")]
+    public void Cut_never_splits_a_surrogate_pair(string s, int max, string want) => Assert.Equal(want, McpGatewayService.Cut(s, max));
 
     [Fact]
     public void WhyNotLocal_follows_fallbacks()

@@ -18,7 +18,8 @@ export function Settings() {
         {data.providers.map((p: any) => (
           <div className="card" key={p.name}><b>{p.name}</b> <span className="dim">{p.kind} · {p.cloud ? "cloud" : "local"} · {p.enabled ? "enabled" : "disabled"}{p.fallback ? " · fallback " + p.fallback : ""}</span>
             <div className="mono">{p.baseUrl}</div>
-            <div className="dim">{p.keyFrom ? `key from ${p.keyFrom}: ${p.keySet ? "set" : "NOT SET"}` : "no key"}</div></div>
+            <div className="dim">{p.keyFrom ? `key from ${p.keyFrom} or Access & keys: ${p.keySet ? "set" : "NOT SET"}` : "no key"}</div>
+            {p.storedKeyError && <div className="bad">{p.storedKeyError}</div>}</div>
         ))}
         <div className="card"><b>Detected on this computer</b>{detected?.length ? detected.map((d: any) => <div key={d.name} className="mono">{d.name} · {d.baseUrl} · {d.models.length} models</div>) : <div className="dim">LM Studio, llama.cpp and vLLM not found on their default ports.</div>}</div>
         <div className="card"><b>Repositories may only be registered under</b>{data.allowedRepositoryRoots.map((r: string) => <div key={r} className="mono">{r}</div>)}<div className="dim">Disposable areas only (decision Q10).</div></div>

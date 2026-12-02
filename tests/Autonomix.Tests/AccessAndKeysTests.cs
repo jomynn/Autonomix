@@ -191,7 +191,7 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
             var s = Store(dir);
             s.Set("p", "first-key-abcdef123456");
             Assert.Equal(32, new FileInfo(keyFile).Length);
-            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(keyFile));
+            if (!OperatingSystem.IsWindows()) Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(keyFile));
             Assert.Equal("first-key-abcdef123456", Store(dir).Get("p"));
             Assert.False(File.Exists(keyFile + ".tmp"));
 
@@ -221,6 +221,31 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
         store.Set("lab", "stored-key-abcdef123456");
         await router.GetStatusAsync(default);
         Assert.Equal("stored-key-abcdef123456", Assert.Single(cap.Requests).Headers.Authorization!.Parameter);
+    }
+
+    [Fact]
+    public async Task A_damaged_key_file_is_a_provider_error_for_calls_and_the_status_check()
+    {
+        using var h = new TestHost();
+        var o = new AutonomixOptions { DataDir = h.DataDir, Ollama = new() { DefaultModel = "@lab/m" },
+            Providers = [new() { Name = "lab", BaseUrl = "http://127.0.0.1:9/v1", ApiKeyEnv = "AMX_TEST_UNSET_" + Guid.NewGuid().ToString("N")[..6] }] };
+        var store = Store(h.DataDir);
+        store.Set("lab", "stored-key-abcdef123456");
+        var cap = new Capture();
+        var router = new ProviderRouter(null!, cap, Options.Create(o), h.Get<EvidenceService>(), store);
+
+        File.WriteAllBytes(Path.Combine(h.DataDir, "secrets.key"), [1, 2, 3]);
+        var e = await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(new ChatRequest("@lab/m", [new("user", "hi")], []), null, default));
+        Assert.Contains("secrets.key", e.Message);
+        var status = await router.GetStatusAsync(default);
+        Assert.False(status.Reachable);
+        Assert.Contains("secrets.key", status.Error);
+
+        File.WriteAllText(Path.Combine(h.DataDir, "provider-keys.json"), "{ not json");
+        var e2 = await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(new ChatRequest("@lab/m", [new("user", "hi")], []), null, default));
+        Assert.Contains("provider-keys.json", e2.Message);
+        Assert.Throws<ProviderKeyStoreException>(() => store.List());            // the key API reports it as a 400
+        Assert.Empty(cap.Requests);
     }
 
     [Theory]

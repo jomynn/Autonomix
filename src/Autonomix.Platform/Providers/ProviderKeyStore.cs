@@ -18,14 +18,17 @@ public interface IProviderKeyStore
 public sealed record StoredKeyInfo(string Provider, string? Hint, DateTime UpdatedAt);
 
 /// <summary>
+/// The key store's own files are unusable. From the key-management API it is a request error (400) saying what to do; where a key is
+/// read for a model call (<see cref="ProviderKeyStore.Get"/>) it becomes a <see cref="ProviderException"/> like any provider failure.
+/// </summary>
+public sealed class ProviderKeyStoreException(string message) : Exception(message);
+
+/// <summary>
 /// Keys are encrypted with AES-256-GCM in <c>provider-keys.json</c> in the data folder, under a random master key in
 /// <c>secrets.key</c> (both mode 0600). The provider name is bound in as associated data, so a key cannot be moved to another
 /// provider's entry. The master key lives on the same disk: this keeps keys out of the database, backups of it, logs and casual
 /// reading of the file, but it does NOT protect them from someone who can read the whole data folder as this user.
 /// </summary>
-/// <summary>The key store's own files are unusable. A request error (400) with what to do, not an internal error.</summary>
-public sealed class ProviderKeyStoreException(string message) : Exception(message);
-
 public sealed class ProviderKeyStore : IProviderKeyStore
 {
     private sealed record Entry(string Nonce, string Cipher, string Tag, string? Hint, DateTime UpdatedAt);
@@ -46,18 +49,20 @@ public sealed class ProviderKeyStore : IProviderKeyStore
     {
         lock (_lock)
         {
-            var m = Load();
-            if (!m.Keys.TryGetValue(provider, out var e) || !File.Exists(_keyFile)) return null;
-            var plain = new byte[Convert.FromBase64String(e.Cipher).Length];
             try
             {
+                var m = Load();
+                if (!m.Keys.TryGetValue(provider, out var e) || !File.Exists(_keyFile)) return null;
+                var plain = new byte[Convert.FromBase64String(e.Cipher).Length];
                 using var aes = new AesGcm(MasterKey(create: false), 16);
                 aes.Decrypt(Convert.FromBase64String(e.Nonce), Convert.FromBase64String(e.Cipher), Convert.FromBase64String(e.Tag), plain, Aad(provider));
                 return Encoding.UTF8.GetString(plain);
             }
-            catch (Exception x) when (x is CryptographicException or FormatException or InvalidOperationException)
+            catch (Exception x) when (x is CryptographicException or FormatException or InvalidOperationException or ProviderKeyStoreException)
             {
-                throw new ProviderException($"the stored key for provider '{provider}' cannot be read (the data folder's secrets.key changed or the file was edited); enter the key again in Settings → Access & keys");
+                throw new ProviderException(x is ProviderKeyStoreException
+                    ? $"the stored key for provider '{provider}' cannot be read: {x.Message}"
+                    : $"the stored key for provider '{provider}' cannot be read (the data folder's secrets.key changed or the file was edited); enter the key again in Settings → Access & keys");
             }
         }
     }
@@ -96,8 +101,15 @@ public sealed class ProviderKeyStore : IProviderKeyStore
 
     private static byte[] Aad(string provider) => Encoding.UTF8.GetBytes("autonomix-provider-key:v1:" + provider);
 
-    private FileModel Load() =>
-        File.Exists(_file) ? JsonSerializer.Deserialize<FileModel>(File.ReadAllText(_file)) ?? new(1, new()) : new(1, new());
+    private FileModel Load()
+    {
+        if (!File.Exists(_file)) return new(1, new());
+        try { return JsonSerializer.Deserialize<FileModel>(File.ReadAllText(_file)) is { Keys: not null } m ? m : new(1, new()); }
+        catch (JsonException)
+        {
+            throw new ProviderKeyStoreException("provider-keys.json in the data folder is damaged, so stored provider keys cannot be read. Move it out of the data folder, then enter the keys again in Access & keys.");
+        }
+    }
 
     private void Save(FileModel m)
     {
