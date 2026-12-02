@@ -186,12 +186,28 @@ public sealed partial class McpGatewayService
     }
 
     /// <summary>A call refused before it reached an agent (unknown or disabled tool, deleted agent) is evidence too.</summary>
-    private Task RecordRefusalAsync(string toolName, string? message, GatewayCaller caller, string error) =>
-        _evidence.AppendAsync(EvidenceKind.Executed, "mcp_gateway.call", null, new
+    /// If the record cannot be written (the database is busy, say), the caller still gets the refusal, not that failure; the
+    /// access_token.used record written by the request gate already shows the request.
+    private async Task RecordRefusalAsync(string toolName, string? message, GatewayCaller caller, string error)
+    {
+        try
         {
-            tool = toolName.Length <= 64 ? toolName : toolName[..64] + "…", via = caller.TokenId == null ? "owner" : "access token",
-            tokenId = caller.TokenId, tokenName = caller.TokenName, inputChars = message?.Length ?? 0, ok = false, error,
-        }, CancellationToken.None);
+            await _evidence.AppendAsync(EvidenceKind.Executed, "mcp_gateway.call", null, new
+            {
+                tool = Cut(toolName, 64), via = caller.TokenId == null ? "owner" : "access token",
+                tokenId = caller.TokenId, tokenName = caller.TokenName, inputChars = message?.Length ?? 0, ok = false, error,
+            }, CancellationToken.None);
+        }
+        catch (Exception) { /* see above */ }
+    }
+
+    /// <summary>Cuts at most <paramref name="max"/> characters without splitting a surrogate pair (an emoji, say).</summary>
+    public static string Cut(string s, int max)
+    {
+        if (s.Length <= max) return s;
+        var n = char.IsHighSurrogate(s[max - 1]) ? max - 1 : max;
+        return s[..n] + "…";
+    }
 
     private async Task<string> RunAsync(PublishedAgent p, AgentProfile agent, string message, GatewayCaller caller, CancellationToken ct)
     {

@@ -148,13 +148,19 @@ public static class Endpoints
         api.MapGet("/settings", (IProviderKeyStore keys, IOptions<AutonomixOptions> o) =>
         {
             var v = o.Value;
-            var stored = keys.List().Select(k => k.Provider).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // A stored key counts only if it can be decrypted now. A damaged key file must not take the whole page down.
+            string? StoredKeyProblem(string name)
+            {
+                try { return keys.Get(name) != null ? null : "none stored"; }
+                catch (ProviderException e) { return e.Message; }
+            }
             return new
             {
                 editable = false,
                 note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
                 v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud, v.Wiki,
-                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = x.ApiKeyEnv.Length == 0 || Environment.GetEnvironmentVariable(x.ApiKeyEnv) is { Length: > 0 } || stored.Contains(x.Name) }),
+                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = x.ApiKeyEnv.Length == 0 || Environment.GetEnvironmentVariable(x.ApiKeyEnv) is { Length: > 0 } || StoredKeyProblem(x.Name) == null,
+                    storedKeyError = StoredKeyProblem(x.Name) is { } why && why != "none stored" ? why : null }),
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
         });
