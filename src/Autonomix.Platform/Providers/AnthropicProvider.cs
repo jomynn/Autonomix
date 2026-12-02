@@ -5,16 +5,16 @@ using System.Text.Json.Nodes;
 namespace Autonomix.Platform.Providers;
 
 /// <summary>Anthropic Messages API with streaming. The key is sent in the x-api-key header, never in the URL.</summary>
-public sealed class AnthropicProvider(HttpClient http, string baseUrl, string? apiKey) : IChatBackend
+public sealed class AnthropicProvider(HttpClient http, string baseUrl, string? apiKey, int maxTokens = AnthropicProvider.DefaultMaxTokens) : IChatBackend
 {
     public const string ApiVersion = "2023-06-01";
-    public const int MaxTokens = 4096;
+    public const int DefaultMaxTokens = 8192;
 
     public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + "/v1/messages")
         {
-            Content = new StringContent(BuildBody(request).ToJsonString(), Encoding.UTF8, "application/json"),
+            Content = new StringContent(BuildBody(request, maxTokens).ToJsonString(), Encoding.UTF8, "application/json"),
         };
         req.Headers.TryAddWithoutValidation("anthropic-version", ApiVersion);
         if (!string.IsNullOrEmpty(apiKey)) req.Headers.TryAddWithoutValidation("x-api-key", apiKey);
@@ -52,6 +52,8 @@ public sealed class AnthropicProvider(HttpClient http, string baseUrl, string? a
                         break;
                     case "message_delta":
                         ctok = node["usage"]?["output_tokens"]?.GetValue<int>() ?? ctok;
+                        if (node["delta"]?["stop_reason"]?.GetValue<string>() == "max_tokens")
+                            throw new ProviderException($"the reply was cut off at the output limit ({maxTokens} tokens); raise MaxOutputTokens for this provider or ask for a shorter answer");
                         break;
                     case "content_block_start":
                         if (node["content_block"] is { } cb && cb["type"]?.GetValue<string>() == "tool_use")
@@ -83,7 +85,7 @@ public sealed class AnthropicProvider(HttpClient http, string baseUrl, string? a
         }
     }
 
-    internal static JsonObject BuildBody(ChatRequest r)
+    internal static JsonObject BuildBody(ChatRequest r, int maxTokens = DefaultMaxTokens)
     {
         var system = new StringBuilder();
         var messages = new JsonArray();
@@ -133,7 +135,7 @@ public sealed class AnthropicProvider(HttpClient http, string baseUrl, string? a
 
         var body = new JsonObject
         {
-            ["model"] = r.Model, ["max_tokens"] = MaxTokens, ["temperature"] = 0, ["stream"] = true, ["messages"] = messages,
+            ["model"] = r.Model, ["max_tokens"] = maxTokens, ["temperature"] = 0, ["stream"] = true, ["messages"] = messages,
         };
         if (system.Length > 0) body["system"] = system.ToString();
         if (r.Tools.Count > 0)

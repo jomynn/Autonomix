@@ -24,8 +24,12 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         var r = ModelRef.Parse(request.Model);
         if (r.Provider == null) return await ollama.ChatAsync(request, onDelta, ct);
         var cfg0 = ProviderPolicy.Resolve(opts.Value, r.Provider, model: r.Model);
-        try { return await CallAsync(request, r, onDelta, ct); }
-        catch (ProviderException) when (cfg0.Fallback.Length > 0 && depth < 2 && !ct.IsCancellationRequested)
+        // Fail over only if nothing has been streamed yet: otherwise the viewer would see the start of one model's
+        // answer followed by a second model's answer.
+        var streamed = false;
+        Func<string, Task>? tracked = onDelta == null ? null : piece => { streamed = true; return onDelta(piece); };
+        try { return await CallAsync(request, r, tracked, ct); }
+        catch (ProviderException) when (cfg0.Fallback.Length > 0 && depth < 2 && !streamed && !ct.IsCancellationRequested)
         {
             await evidence.AppendAsync(EvidenceKind.Observed, "provider.failover", null, new { from = cfg0.Name, to = cfg0.Fallback }, ct);
             return await ChatAsync(request with { Model = cfg0.Fallback }, onDelta, ct, depth + 1);
@@ -52,11 +56,20 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         var baseUrl = ProviderPolicy.EffectiveBaseUrl(cfg);
         IChatBackend inner = cfg.Kind switch
         {
-            "anthropic" => new AnthropicProvider(client, baseUrl, key),
+            "anthropic" => new AnthropicProvider(client, baseUrl, key, cfg.MaxOutputTokens),
             "gemini" => new GeminiProvider(client, baseUrl, key),
             _ => new OpenAiCompatibleProvider(client, baseUrl, key),
         };
-        try { return await inner.ChatAsync(request with { Model = r.Model }, onDelta, ct); }
+        try
+        {
+            try { return await inner.ChatAsync(request with { Model = r.Model }, onDelta, ct); }
+            // A connection that drops while the reply is streaming surfaces from the read loop, not from SendAsync.
+            // Turning it into a ProviderException lets failover and key scrubbing handle it like any other provider failure.
+            catch (Exception e) when (e is IOException or HttpRequestException && !ct.IsCancellationRequested)
+            {
+                throw new ProviderException("the connection to the provider failed while reading the reply: " + e.Message);
+            }
+        }
         catch (ProviderException e) when (key != null && (e.Message.Contains(key, StringComparison.Ordinal) || e.InnerException?.Message.Contains(key, StringComparison.Ordinal) == true))
         {
             // A vendor can echo the key in an error body. The exception text ends up in task errors and logs, so remove it here.

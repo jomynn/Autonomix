@@ -53,7 +53,10 @@ public sealed partial class GeminiProvider(HttpClient http, string baseUrl, stri
                     pt = u["promptTokenCount"]?.GetValue<int>() ?? pt;
                     ctok = u["candidatesTokenCount"]?.GetValue<int>() ?? ctok;
                 }
-                foreach (var part in node?["candidates"]?.AsArray().FirstOrDefault()?["content"]?["parts"]?.AsArray() ?? [])
+                var candidate = node?["candidates"]?.AsArray().FirstOrDefault();
+                if (candidate?["finishReason"]?.GetValue<string>() == "MAX_TOKENS")
+                    throw new ProviderException("the reply was cut off at the provider's output limit");
+                foreach (var part in candidate?["content"]?["parts"]?.AsArray() ?? [])
                 {
                     if (part?["text"]?.GetValue<string>() is { Length: > 0 } piece)
                     {

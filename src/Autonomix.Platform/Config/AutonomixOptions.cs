@@ -87,4 +87,6 @@ public sealed class ProviderConfig
     public bool Enabled { get; set; } = true;
     /// <summary>Optional "@provider/model" to use when this provider is unreachable, rate-limited or erroring. It passes the same policy.</summary>
     public string Fallback { get; set; } = "";
+    /// <summary>Output limit per reply for the anthropic kind (which requires one). A reply that reaches it is reported as an error, not used.</summary>
+    public int MaxOutputTokens { get; set; } = 8192;
 }
