@@ -8,6 +8,7 @@ using Autonomix.Platform.Persistence;
 using Autonomix.Platform.Providers;
 using Autonomix.Platform.Tasks;
 using Autonomix.Platform.Workspaces;
+using Autonomix.Platform.Wiki;
 using Microsoft.Extensions.Options;
 
 namespace Autonomix.Api;
@@ -40,6 +41,8 @@ public sealed record McpServerDto(string Name, string? Description, string Image
 }
 public sealed record McpApproveDto(string ManifestSha);
 public sealed record McpToolDto(McpRisk Risk, bool AutoAllow);
+public sealed record WikiPageDto(string Path, string Title, string? Summary, string? Content, int? BaseVersion);
+public sealed record WikiRestoreDto(int Version);
 
 /// <summary>
 /// REST surface for the Owner. Approvals and Owner decisions exist only here: no agent tool can reach them.
@@ -57,7 +60,7 @@ public static class Endpoints
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             var (status, msg) = e switch
             {
-                AgentValidationException or TaskValidationException or WorkItemException or McpException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -136,7 +139,7 @@ public static class Endpoints
             {
                 editable = false,
                 note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
-                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud,
+                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud, v.Wiki,
                 providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = x.ApiKeyEnv.Length == 0 || Environment.GetEnvironmentVariable(x.ApiKeyEnv) is { Length: > 0 } }),
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
@@ -157,7 +160,9 @@ public static class Endpoints
         api.MapPost("/agents", async (AgentDto d, AgentService s, CancellationToken ct) => AgentView(await s.CreateAsync(d.ToInput(), ct)));
         api.MapPut("/agents/{id}", async (string id, AgentDto d, AgentService s, CancellationToken ct) =>
             await s.UpdateAsync(id, d.ToInput(), ct) is { } a ? Results.Ok(AgentView(a)) : Results.NotFound());
-        api.MapGet("/tools", (McpService mcp) => ToolNames.Kinds.Select(k => new
+        api.MapGet("/tools", (McpService mcp, IOptions<AutonomixOptions> o) => ToolNames.Kinds
+            .Where(k => !ToolNames.IsWikiTool(k.Key) || o.Value.Wiki.Enabled)   // not offered for granting while the wiki is off
+            .Select(k => new
         {
             name = k.Key, kind = k.Value.ToString(),
             // Which roles may hold the tool. Shown so the UI can guide drag-and-drop; the server still enforces it on save and on every call.
@@ -187,6 +192,41 @@ public static class Endpoints
             await m.DeleteAsync(id, ct) ? Results.Ok(new { deleted = true }) : Results.NotFound());
         api.MapPut("/mcp/tools/{id}", async (string id, McpToolDto d, McpService m, CancellationToken ct) =>
             await m.UpdateToolAsync(id, d.Risk, d.AutoAllow, ct) is { } p ? Results.Ok(p) : Results.NotFound());
+
+        // Agent wiki (long-term memory). The Owner can read, edit, delete and restore any page. Every route refuses while
+        // Autonomix:Wiki:Enabled is false.
+        api.MapGet("/agents/{id}/wiki", async (string id, WikiService w, AgentService agents, CancellationToken ct) =>
+        {
+            w.EnsureEnabled();
+            if (await agents.GetAsync(id, ct) == null) return Results.NotFound();
+            var idx = await w.IndexAsync(id, ct);
+            return Results.Ok(new { idx.UsedChars, idx.MaxChars, idx.MaxPages, maxPageChars = w.Options.MaxPageChars, pages = idx.Pages.Select(WikiPageView) });
+        });
+        api.MapPut("/agents/{id}/wiki", async (string id, WikiPageDto d, WikiService w, CancellationToken ct) =>
+        {
+            var r = await w.WriteAsync(id, new WikiPageInput(d.Path, d.Title, d.Summary ?? "", d.Content ?? ""), d.BaseVersion, "owner", null, ct);
+            return new { page = WikiPageView(r.Page), r.Redacted, r.UsedChars };
+        });
+        api.MapGet("/wiki/pages/{pageId}", async (string pageId, WikiService w, CancellationToken ct) =>
+        {
+            w.EnsureEnabled();
+            if (await w.GetByIdAsync(pageId, ct) is not { } p) return Results.NotFound();
+            var revs = await w.RevisionsAsync(pageId, ct);
+            return Results.Ok(new
+            {
+                page = WikiPageView(p), p.Content,
+                revisions = revs.Select(r => new { r.Version, r.Title, r.UpdatedBy, r.UpdatedAt, chars = r.Title.Length + r.Summary.Length + r.Content.Length, r.Sha }),
+            });
+        });
+        api.MapGet("/wiki/pages/{pageId}/revisions/{version:int}", async (string pageId, int version, WikiService w, CancellationToken ct) =>
+        {
+            w.EnsureEnabled();
+            return (await w.RevisionsAsync(pageId, ct)).FirstOrDefault(r => r.Version == version) is { } r ? Results.Ok(r) : Results.NotFound();
+        });
+        api.MapPost("/wiki/pages/{pageId}/restore", async (string pageId, WikiRestoreDto d, WikiService w, CancellationToken ct) =>
+            await w.RestoreAsync(pageId, d.Version, "owner", ct) is { } r ? Results.Ok(new { page = WikiPageView(r.Page), r.UsedChars }) : Results.NotFound());
+        api.MapDelete("/wiki/pages/{pageId}", async (string pageId, WikiService w, CancellationToken ct) =>
+            await w.DeleteAsync(pageId, "owner", ct) ? Results.Ok(new { deleted = true }) : Results.NotFound());
 
         // workspaces (sandboxes are Owner-created; worktrees come with work items)
         api.MapGet("/workspaces", async (Autonomix.Platform.Workspaces.WorkspaceService s, CancellationToken ct) => await s.ListAsync(ct));
@@ -255,6 +295,8 @@ public static class Endpoints
     }
 
     private static object TeamView(Team t) => new { t.Id, t.Name, t.Description, t.DeveloperAgentId, reviewerAgentIds = t.GetReviewerIds(), t.CreatedAt };
+
+    private static object WikiPageView(WikiPage p) => new { p.Id, p.AgentId, p.Path, p.Title, p.Summary, p.Chars, p.Version, p.Sha, p.UpdatedBy, p.UpdatedAt, p.CreatedAt };
 
     private static object McpView(McpServerView v) => new
     {

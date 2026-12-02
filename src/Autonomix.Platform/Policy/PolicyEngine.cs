@@ -47,6 +47,11 @@ public sealed class PolicyEngine
             if (ext.BlockedReason is { } why) return Deny(why);
         }
 
+        // 3c. Wiki tools: the feature must be on. They touch only the calling agent's own wiki, never the workspace, so the
+        // workspace checks below do not apply to them.
+        if (ToolNames.IsWikiTool(tool.Name) && !_opts.Wiki.Enabled) return Deny("the agent wiki is turned off");
+        if (tool is IOptionalTool { Available: false }) return Deny($"{tool.Name} is turned off");
+
         // 4. Workspace state.
         if (tool.Kind == ToolKind.Write)
         {

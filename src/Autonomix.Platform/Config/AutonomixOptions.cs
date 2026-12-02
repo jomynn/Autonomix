@@ -31,6 +31,23 @@ public sealed class AutonomixOptions
 
     /// <summary>Tools from MCP servers. Off unless the Owner turns it on in configuration.</summary>
     public McpOptions Mcp { get; set; } = new();
+
+    /// <summary>Long-term memory: each agent's own wiki of markdown pages. Off unless the Owner turns it on in configuration.</summary>
+    public WikiOptions Wiki { get; set; } = new();
+}
+
+public sealed class WikiOptions
+{
+    /// <summary>Master switch. Off: the wiki tools are not offered or run, no index is put in prompts, and the wiki endpoints refuse.</summary>
+    public bool Enabled { get; set; }
+    /// <summary>Budget for one agent's whole wiki: title, summary and content of every page, in characters (about 100k tokens).</summary>
+    public int MaxTotalChars { get; set; } = 400_000;
+    public int MaxPageChars { get; set; } = 40_000;
+    public int MaxPages { get; set; } = 400;
+    /// <summary>The page index put in the agent's prompt is cut at this many characters; the agent can still search the rest.</summary>
+    public int MaxIndexChars { get; set; } = 6_000;
+    /// <summary>Earlier versions kept per page so the Owner can see what changed and restore one.</summary>
+    public int KeepRevisions { get; set; } = 10;
 }
 
 public sealed class McpOptions

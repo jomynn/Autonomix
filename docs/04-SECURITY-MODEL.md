@@ -161,3 +161,18 @@ Tools from MCP servers are a new way for outside code and outside text to reach 
 *Tested* (`McpTests.cs`, with a scripted server, no Docker): off by default, pending servers expose nothing and cannot be granted, approval pins the reviewed list, approval by default, auto-allow only for Read, reviewer refused on save and on call, description drift and image drift turn the server off, disabled server denied, timeout restarts the server, container arguments, unsafe server definitions refused, manifest hash, and the stdio JSON-RPC client (handshake, paging, refusing a server's sampling request, oversized message).
 
 **Not tested yet:** a real MCP server in a real container. **Known limits:** argument checks cover the top level of a server's schema only (the server checks the rest); prompt injection in tool output is marked but cannot be prevented; remote (HTTP) servers and servers that need credentials are out of scope until a further Owner decision.
+
+## Agent wiki (added 2026-12-02, off by default)
+
+Each agent can keep long-term notes in its own wiki (details: [13-AGENT-WIKI.md](13-AGENT-WIKI.md)). Notes outlive the task that wrote them, so text an agent once read can come back in later tasks. Controls:
+
+- **Off unless the Owner turns it on** (`Wiki.Enabled`).
+- **Own wiki only.** The agent comes from the call context, never from the arguments.
+- **Role ceiling.** Writing is its own kind, `Memory`, which Reviewers can never hold or call.
+- **Same path as every tool.** Schema check, policy engine, optional approval, and evidence for every write, delete and restore.
+- **Untrusted markers.** Page content is marked untrusted, and a page cannot close its own marker. Titles and summaries (which reach the system prompt) are single lines without angle brackets.
+- **Redaction and budget.** Content is redacted before it is stored. The size budget (400,000 characters by default) is enforced on every write.
+- **Owner can undo.** Earlier versions are kept, and the Owner can see, edit, delete and restore every page.
+
+*Tested* in `WikiTests.cs`, mutation-checked. **Known limit:** persistent prompt injection is reduced, not prevented.
+

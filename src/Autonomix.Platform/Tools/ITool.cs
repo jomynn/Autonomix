@@ -33,6 +33,12 @@ public interface IExternalTool
     bool RequiresApproval { get; }
 }
 
+/// <summary>A built-in tool that exists only while its feature is turned on. While unavailable it is not offered to any model.</summary>
+public interface IOptionalTool
+{
+    bool Available { get; }
+}
+
 public interface ITool
 {
     string Name { get; }

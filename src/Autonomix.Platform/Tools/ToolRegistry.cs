@@ -38,6 +38,7 @@ public sealed class ToolRegistry
         return All
             .Where(t => granted.Contains(t.Name) && ToolNames.RoleMayUse(agent.Role, t.Name, t.Kind))
             .Where(t => t is not IExternalTool e || e.BlockedReason == null)
+            .Where(t => t is not IOptionalTool o || o.Available)
             .OrderBy(t => t.Name, StringComparer.Ordinal)
             .Select(t => new ToolSpec(t.Name, t.Description, t.Schema))
             .ToList();
