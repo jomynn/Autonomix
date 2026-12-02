@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { get, post } from "../api";
-import { Err, Pill, useAction, useLoad, when } from "../ui";
+import { Err, Modal, Pill, useAction, useLoad, when } from "../ui";
 import type { Live } from "../App";
 import { href, navigate, type Route } from "../router";
 import { TeamFlow } from "./Teams";
@@ -19,12 +19,13 @@ export function Developer({ live, route }: { live: Live; route: Route }) {
   const [p, setP] = useState({ name: "", repoPath: "", baseRef: "main", verifyProfile: "" });
   const [w, setW] = useState({ projectId: "", title: "", prompt: "", writeRoots: "src", developerAgentId: "", reviewerAgentId: "", teamId: "" });
   const act = useAction();
+  const [addingProject, setAddingProject] = useState(false);
   const teamParam = route.query.get("team");
   useEffect(() => {      // returning from the team designer: /developer/new?team=<id> selects that team
     if (teamParam && (teams.data ?? []).some((t: any) => t.id === teamParam)) setW((x) => ({ ...x, teamId: teamParam, developerAgentId: "", reviewerAgentId: "" }));
   }, [teamParam, teams.data]);
   useEffect(() => {
-    if (sub === "new") setTimeout(() => { titleBox.current?.scrollIntoView({ block: "center", behavior: "smooth" }); titleBox.current?.focus(); }, 50);
+    if (sub === "new") setTimeout(() => titleBox.current?.focus(), 50);
   }, [sub, route.path]);
 
   const devAgents = (agents.data ?? []).filter((a: any) => a.role === "Developer");
@@ -35,44 +36,13 @@ export function Developer({ live, route }: { live: Live; route: Route }) {
   return (
     <>
       <h2>Developer</h2>
-      <Err e={act.error ?? projects.error ?? items.error} />
+      <Err e={(sub === "new" || addingProject ? null : act.error) ?? projects.error ?? items.error} />
       <div className="banner">The Developer works on a separate git worktree and branch. The platform runs the tests itself. Nothing is committed, pushed or merged: you decide.</div>
       <div className="row" style={{ alignItems: "flex-start" }}>
         <div className="grow" style={{ minWidth: 340 }}>
           <h3>Projects</h3>
           {(projects.data ?? []).map((x: any) => <div className="card" key={x.id}><b>{x.name}</b> <span className="dim mono">{x.repoPath} · {x.baseRef} · {x.verifyProfile}</span></div>)}
-          <details className="card"><summary>Add a project</summary>
-            <div className="dim">Repository must be inside: {roots.join(", ")}</div>
-            <div className="row gap"><input placeholder="name" value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} />
-              <input placeholder="base ref" value={p.baseRef} onChange={(e) => setP({ ...p, baseRef: e.target.value })} />
-              <select value={p.verifyProfile} onChange={(e) => setP({ ...p, verifyProfile: e.target.value })}><option value="">verify profile…</option>{profiles.map((x) => <option key={x}>{x}</option>)}</select></div>
-            <input className="wide mono gap" placeholder="absolute path of the disposable repository" value={p.repoPath} onChange={(e) => setP({ ...p, repoPath: e.target.value })} />
-            <div className="gap"><button className="btn" disabled={act.busy} onClick={() => act.run(async () => { await post("/projects", p); await projects.reload(); })}>Add project</button></div>
-          </details>
-          <h3>New work item</h3>
-          <div className="card">
-            <div className="row"><select value={w.projectId} onChange={(e) => setW({ ...w, projectId: e.target.value })}><option value="">project…</option>{(projects.data ?? []).map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-              <input ref={titleBox} className="grow" placeholder="title" value={w.title} onChange={(e) => setW({ ...w, title: e.target.value })} /></div>
-            <textarea className="gap" placeholder="What should change? Be specific." value={w.prompt} onChange={(e) => setW({ ...w, prompt: e.target.value })} />
-            <div className="row gap">
-              <label className="dim">Team <select value={w.teamId} onChange={(e) => setW({ ...w, teamId: e.target.value, developerAgentId: "", reviewerAgentId: "" })}>
-                <option value="">none: choose agents below</option>{(teams.data ?? []).map((t: any) => <option key={t.id} value={t.id}>{t.name} ({t.reviewerAgentIds.length} reviewer{t.reviewerAgentIds.length > 1 ? "s" : ""})</option>)}</select></label>
-              {w.teamId && <a className="small" href={href("Teams", [w.teamId], { return: "developer" })} onClick={(e) => { e.preventDefault(); navigate(href("Teams", [w.teamId], { return: "developer" })); }}>Edit this team</a>}
-              <a className="small" href={href("Teams", ["new"], { return: "developer" })} onClick={(e) => { e.preventDefault(); navigate(href("Teams", ["new"], { return: "developer" })); }}>+ Design a new team</a>
-            </div>
-            {w.teamId && (teams.data ?? []).find((t: any) => t.id === w.teamId) && <TeamFlow team={(teams.data ?? []).find((t: any) => t.id === w.teamId)} agents={agents.data ?? []} />}
-            {!w.teamId && <div className="row gap">
-              <label className="dim">Developer <select value={w.developerAgentId} onChange={(e) => setW({ ...w, developerAgentId: e.target.value })}>
-                <option value="">default (agent named Developer)</option>{devAgents.map((a: any) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}</select></label>
-              <label className="dim">Reviewer <select value={w.reviewerAgentId} onChange={(e) => setW({ ...w, reviewerAgentId: e.target.value })}>
-                <option value="">default (agent named Reviewer)</option>{revAgents.map((a: any) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}</select></label>
-            </div>}
-            <div className="row gap"><label className="dim">folders the Developer may write (comma separated) <input value={w.writeRoots} onChange={(e) => setW({ ...w, writeRoots: e.target.value })} /></label>
-              <button className="btn" disabled={act.busy || !w.projectId || !w.title || !w.prompt} onClick={() => act.run(async () => {
-                const wi = await post("/work-items", { ...w, developerAgentId: w.developerAgentId || null, reviewerAgentId: w.reviewerAgentId || null, teamId: w.teamId || null, writeRoots: w.writeRoots.split(",").map((s) => s.trim()) });
-                await items.reload(); setSel(wi.id);
-              })}>Create</button></div>
-          </div>
+          <div className="row"><button className="btn" onClick={() => { act.clear(); setSel("new"); }}>New work item</button><button className="btn ghost" onClick={() => { act.clear(); setAddingProject(true); }}>Add a project</button></div>
           <h3>Work items</h3>
           {(items.data ?? []).map((x: any) => (
             <div className="card row" key={x.id} onClick={() => setSel(x.id)} style={{ cursor: "pointer", outline: sel === x.id ? "1px solid var(--accent)" : "none" }}>
@@ -81,6 +51,46 @@ export function Developer({ live, route }: { live: Live; route: Route }) {
         </div>
         <div className="grow" style={{ minWidth: 420 }}>{sel ? <Detail id={sel} live={live} /> : <div className="dim">Select a work item.</div>}</div>
       </div>
+      {addingProject && (
+        <Modal title="Add a project" onClose={() => setAddingProject(false)} closeOnBackdrop={false}
+          footer={<><span className="grow" /><button className="btn ghost" onClick={() => setAddingProject(false)}>Cancel</button>
+            <button className="btn" disabled={act.busy} onClick={() => act.run(async () => { await post("/projects", p); await projects.reload(); setAddingProject(false); })}>Add project</button></>}>
+          <Err e={act.error} />
+          <div className="dim">Repository must be inside: {roots.join(", ")}</div>
+          <div className="row gap"><input placeholder="name" value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} />
+            <input placeholder="base ref" value={p.baseRef} onChange={(e) => setP({ ...p, baseRef: e.target.value })} />
+            <select value={p.verifyProfile} onChange={(e) => setP({ ...p, verifyProfile: e.target.value })}><option value="">verify profile…</option>{profiles.map((x) => <option key={x}>{x}</option>)}</select></div>
+          <input className="wide mono gap" placeholder="absolute path of the disposable repository" value={p.repoPath} onChange={(e) => setP({ ...p, repoPath: e.target.value })} />
+        </Modal>
+      )}
+      {sub === "new" && (
+        <Modal wide title="New work item" onClose={() => { act.clear(); setSel(null); }} closeOnBackdrop={false}
+          footer={<><span className="grow" /><button className="btn ghost" onClick={() => { act.clear(); setSel(null); }}>Cancel</button>
+            <button className="btn" disabled={act.busy || !w.projectId || !w.title || !w.prompt} onClick={() => act.run(async () => {
+                const wi = await post("/work-items", { ...w, developerAgentId: w.developerAgentId || null, reviewerAgentId: w.reviewerAgentId || null, teamId: w.teamId || null, writeRoots: w.writeRoots.split(",").map((s) => s.trim()) });
+                await items.reload(); setSel(wi.id);
+              })}>Create</button></>}>
+          <Err e={act.error} />
+          <div className="row"><select value={w.projectId} onChange={(e) => setW({ ...w, projectId: e.target.value })}><option value="">project…</option>{(projects.data ?? []).map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+            <input ref={titleBox} className="grow" placeholder="title" value={w.title} onChange={(e) => setW({ ...w, title: e.target.value })} /></div>
+          <textarea className="gap" placeholder="What should change? Be specific." value={w.prompt} onChange={(e) => setW({ ...w, prompt: e.target.value })} />
+          <div className="row gap">
+            <label className="dim">Team <select value={w.teamId} onChange={(e) => setW({ ...w, teamId: e.target.value, developerAgentId: "", reviewerAgentId: "" })}>
+              <option value="">none: choose agents below</option>{(teams.data ?? []).map((t: any) => <option key={t.id} value={t.id}>{t.name} ({t.reviewerAgentIds.length} reviewer{t.reviewerAgentIds.length > 1 ? "s" : ""})</option>)}</select></label>
+            {w.teamId && <a className="small" href={href("Teams", [w.teamId], { return: "developer" })} onClick={(e) => { e.preventDefault(); navigate(href("Teams", [w.teamId], { return: "developer" })); }}>Edit this team</a>}
+            <a className="small" href={href("Teams", ["new"], { return: "developer" })} onClick={(e) => { e.preventDefault(); navigate(href("Teams", ["new"], { return: "developer" })); }}>+ Design a new team</a>
+          </div>
+          {w.teamId && (teams.data ?? []).find((t: any) => t.id === w.teamId) && <TeamFlow team={(teams.data ?? []).find((t: any) => t.id === w.teamId)} agents={agents.data ?? []} />}
+          {!w.teamId && <div className="row gap">
+            <label className="dim">Developer <select value={w.developerAgentId} onChange={(e) => setW({ ...w, developerAgentId: e.target.value })}>
+              <option value="">default (agent named Developer)</option>{devAgents.map((a: any) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}</select></label>
+            <label className="dim">Reviewer <select value={w.reviewerAgentId} onChange={(e) => setW({ ...w, reviewerAgentId: e.target.value })}>
+              <option value="">default (agent named Reviewer)</option>{revAgents.map((a: any) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}</select></label>
+          </div>}
+          <div className="row gap"><label className="dim">folders the Developer may write (comma separated) <input value={w.writeRoots} onChange={(e) => setW({ ...w, writeRoots: e.target.value })} /></label>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

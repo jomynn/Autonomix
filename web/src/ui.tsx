@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
 
 export function Pill({ v }: { v: string | null | undefined }) {
@@ -63,4 +63,43 @@ export function useStateChanges(live: { tick: number; last?: { name: string } },
   }, [live.tick]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   return value;
+}
+
+/**
+ * Classic dialog: title bar with a close button, scrolling body and an optional footer for the actions.
+ * Escape and the close button call onClose; a click on the backdrop does too, unless the dialog holds a form
+ * (closeOnBackdrop={false}) so a stray click cannot throw away what was typed. Focus moves into the dialog,
+ * Tab stays inside it, and focus goes back to where it was when the dialog closes.
+ */
+export function Modal({ title, onClose, children, footer, wide, closeOnBackdrop = true }:
+  { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; closeOnBackdrop?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose); close.current = onClose;
+  const id = useId();
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    const focusable = () => Array.from(box.current?.querySelectorAll<HTMLElement>("input,select,textarea,button,a[href],[tabindex]:not([tabindex='-1'])") ?? [])
+      .filter((el) => !(el as HTMLButtonElement).disabled && el.offsetParent !== null);
+    if (!box.current?.contains(document.activeElement)) (focusable().find((el) => !el.classList.contains("modal-x")) ?? box.current)?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); close.current(); return; }
+      if (e.key !== "Tab") return;
+      const els = focusable(); if (els.length === 0) return;
+      const first = els[0], last = els[els.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", key);
+    document.body.classList.add("modal-open");
+    return () => { document.removeEventListener("keydown", key); document.body.classList.remove("modal-open"); before?.focus?.(); };
+  }, []);
+  return (
+    <div className="modal-back" onMouseDown={(e) => { if (closeOnBackdrop && e.target === e.currentTarget) close.current(); }}>
+      <div ref={box} className={"modal" + (wide ? " wide" : "")} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1}>
+        <div className="modal-head"><h3 id={id}>{title}</h3><button className="modal-x" aria-label="Close" onClick={() => close.current()}>×</button></div>
+        <div className="modal-body">{children}</div>
+        {footer && <div className="modal-foot">{footer}</div>}
+      </div>
+    </div>
+  );
 }

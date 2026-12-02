@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { href, navigate, type Route } from "../router";
 import { get, post, put } from "../api";
-import { Err, useAction, useLoad } from "../ui";
+import { Err, Modal, useAction, useLoad } from "../ui";
 
 type Tool = { name: string; kind: string; roles: string[] };
 type Drag = { type: "model" | "tool" | "profile"; value: string };
@@ -113,9 +113,10 @@ export function Agents({ route }: { route: Route }) {
       </div>
 
       {missing && <div className="card dim">There is no agent with id <code>{sub}</code>.</div>}
-      {!d && <button className="btn" onClick={() => navigate(href("Agents", ["new"]))}>New agent</button>}
+      <div className="gap" style={{ marginBottom: 10 }}><button className="btn" onClick={() => navigate(href("Agents", ["new"]))}>New agent</button></div>
       {d && (
-        <div className="card">
+        <Modal wide closeOnBackdrop={false} title={d.id ? `Edit agent: ${d.name || "…"}` : "New agent"} onClose={() => { act.clear(); navigate(href("Agents")); }}
+          footer={<><span className="grow" /><button className="btn ghost" onClick={() => { act.clear(); navigate(href("Agents")); }}>Cancel</button><button className="btn" disabled={act.busy} onClick={save}>Save</button></>}>
           <Err e={act.error} />
           <div className="row">
             <input placeholder="name" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
@@ -125,7 +126,7 @@ export function Agents({ route }: { route: Route }) {
           </div>
           <textarea className="gap" placeholder="instructions" value={d.instructions} onChange={(e) => setD({ ...d, instructions: e.target.value })} />
           <h3>Tools</h3>
-          <div className="row">{toolList.map((t) => (
+          <div className="row" style={{ alignItems: "flex-start" }}>{toolList.map((t) => (
             <label key={t.name}><input type="checkbox" checked={d.tools.includes(t.name)} onChange={() => toggle("tools", t.name)} /> {t.name} <span className="dim">({t.kind})</span>
               {d.tools.includes(t.name) && <label className="dim"> · <input type="checkbox" checked={d.approvalRequired.includes(t.name)} onChange={() => toggle("approvalRequired", t.name)} /> needs approval</label>}</label>
           ))}</div>
@@ -136,8 +137,7 @@ export function Agents({ route }: { route: Route }) {
             {(["maxIterations", "maxToolCalls", "maxDurationSeconds", "toolTimeoutSeconds"] as const).map((k) => (
               <label key={k} className="dim">{k} <input type="number" style={{ width: 80 }} value={d[k]} onChange={(e) => setD({ ...d, [k]: Number(e.target.value) })} /></label>))}
           </div>
-          <div className="row gap"><button className="btn" disabled={act.busy} onClick={save}>Save</button><button className="btn ghost" onClick={() => { act.clear(); navigate(href("Agents")); }}>Cancel</button></div>
-        </div>
+        </Modal>
       )}
 
       {(agents.data ?? []).map((a: any) => {
