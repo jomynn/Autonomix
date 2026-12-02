@@ -16,7 +16,7 @@ const blank: Draft = { name: "", description: "", developerAgentId: "", reviewer
 
 /* Model identity: the validated categorical set, assigned by model name in a fixed order. A fifth model and beyond fold into grey
    ("other") rather than a generated hue; the model name is always printed beside the dot. */
-const MODEL_COLOURS = ["#9a7cf0", "#e0609e", "#8a9a1e", "#c27ad8"];
+const MODEL_COLOURS = ["#5b4b8a", "#a0466e", "#6b7a2a", "#2f6f80"];
 export function useModelColour(agents: any[]) {
   const models = useMemo(() => Array.from(new Set(agents.map((a) => a.model))).sort(), [agents]);
   return (m?: string) => { const i = m ? models.indexOf(m) : -1; return i >= 0 && i < MODEL_COLOURS.length ? MODEL_COLOURS[i] : "#6b7686"; };
