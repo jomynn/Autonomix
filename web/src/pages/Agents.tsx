@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { href, navigate, type Route } from "../router";
 import { get, post, put } from "../api";
 import { Err, useAction, useLoad } from "../ui";
 
@@ -19,7 +20,7 @@ const body = (d: Draft) => ({ name: d.name, role: d.role, model: d.model, instru
 
 const kindColour: Record<string, string> = { Read: "info", Write: "warn", Execute: "bad", Review: "ok" };
 
-export function Agents() {
+export function Agents({ route }: { route: Route }) {
   const agents = useLoad(() => get("/agents"), []);
   const tools = useLoad<Tool[]>(() => get("/tools"), []);
   const status = useLoad(() => get("/status"), []);
@@ -28,6 +29,16 @@ export function Agents() {
   const [over, setOver] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, any>>({});
   const act = useAction();
+
+  // The address holds the editor: /agents/new or /agents/<id>. Opening, saving and cancelling change the address.
+  const sub = route.sub[0] ?? null;
+  useEffect(() => {
+    if (!sub) { setD(null); return; }
+    if (sub === "new") { setD((x) => (x && !x.id ? x : { ...blank })); return; }
+    const found = (agents.data ?? []).find((x: any) => x.id === sub);
+    if (found) setD((x) => (x?.id === found.id ? x : fromAgent(found)));
+  }, [sub, agents.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const missing = !!sub && sub !== "new" && agents.data && !agents.data.some((x: any) => x.id === sub);
   const localModels: string[] = (status.data?.ollama.models ?? []).filter((m: any) => !m.remote).map((m: any) => m.name);
   const profiles: string[] = status.data?.runProfiles ?? [];
   const toolList: Tool[] = tools.data ?? [];
@@ -73,7 +84,7 @@ export function Agents() {
   const save = () => act.run(async () => {
     if (!d) return;
     if (d.id) await put("/agents/" + d.id, body(d)); else await post("/agents", body(d));
-    setD(null); await agents.reload();
+    await agents.reload(); navigate(href("Agents"));
   });
   const toggle = (k: "tools" | "runProfiles" | "approvalRequired", v: string) =>
     setD((x) => x && ({ ...x, [k]: x[k].includes(v) ? x[k].filter((y) => y !== v) : [...x[k], v] }));
@@ -101,7 +112,8 @@ export function Agents() {
           {profiles.length === 0 && <span className="dim">none configured</span>}</div>
       </div>
 
-      {!d && <button className="btn" onClick={() => setD({ ...blank })}>New agent</button>}
+      {missing && <div className="card dim">There is no agent with id <code>{sub}</code>.</div>}
+      {!d && <button className="btn" onClick={() => navigate(href("Agents", ["new"]))}>New agent</button>}
       {d && (
         <div className="card">
           <Err e={act.error} />
@@ -124,7 +136,7 @@ export function Agents() {
             {(["maxIterations", "maxToolCalls", "maxDurationSeconds", "toolTimeoutSeconds"] as const).map((k) => (
               <label key={k} className="dim">{k} <input type="number" style={{ width: 80 }} value={d[k]} onChange={(e) => setD({ ...d, [k]: Number(e.target.value) })} /></label>))}
           </div>
-          <div className="row gap"><button className="btn" disabled={act.busy} onClick={save}>Save</button><button className="btn ghost" onClick={() => { setD(null); act.clear(); }}>Cancel</button></div>
+          <div className="row gap"><button className="btn" disabled={act.busy} onClick={save}>Save</button><button className="btn ghost" onClick={() => { act.clear(); navigate(href("Agents")); }}>Cancel</button></div>
         </div>
       )}
 
@@ -141,7 +153,7 @@ export function Agents() {
               {checks[a.model] && !checks[a.model].running && <span className={"pill " + (checks[a.model].ok ? "ok" : "bad")} title={checks[a.model].note}>{checks[a.model].ok ? `tool calls work · ${(checks[a.model].ms / 1000).toFixed(1)}s` : "cannot call tools"}</span>}
               {checks[a.model]?.running && <span className="pill warn">testing…</span>}
               <span className="grow" />
-              <button className="btn ghost" onClick={() => setD(fromAgent(a))}>Edit</button></div>
+              <button className="btn ghost" onClick={() => navigate(href("Agents", [a.id]))}>Edit</button></div>
             <div className="dim gap">{a.instructions.slice(0, 160)}{a.instructions.length > 160 ? "…" : ""}</div>
             <div className="gap chips">
               {a.grants.tools.map((t: string) => {

@@ -14,8 +14,7 @@ import { Evidence } from "./pages/Evidence";
 import { Settings } from "./pages/Settings";
 import { Access } from "./pages/Access";
 
-const pages = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "Chat", "Developer", "Approvals", "Evidence", "Access", "Settings"] as const;
-type Page = (typeof pages)[number];
+import { href, linkClick, navigate, useRoute, type Page } from "./router";
 
 const GROUPS: { title: string; items: Page[] }[] = [
   { title: "Operations", items: ["Dashboard", "Monitor"] },
@@ -76,10 +75,11 @@ function Login({ onDone }: { onDone: () => void }) {
 }
 
 function Shell({ onSignOut }: { onSignOut: () => void }) {
-  const [page, setPage] = useState<Page>("Dashboard");
+  const route = useRoute();
+  const page = route.page;
+  useEffect(() => { document.title = (page ?? "Not found") + " · Autonomix"; }, [page]);
   const [live, setLive] = useState<Live>({ tick: 0, deltas: {} });
   const [pending, setPending] = useState(0);
-  const [intent, setIntent] = useState<{ openId?: string; compose?: boolean; n: number }>({ n: 0 });
 
   useEffect(() => {
     const stop = connectEvents((name, payload) =>
@@ -106,36 +106,49 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
           <div className="navgroup" key={g.title}>
             <div className="navtitle">{g.title}</div>
             {g.items.map((p) => (
-              <button key={p} className={p === page ? "on" : ""} aria-current={p === page ? "page" : undefined} onClick={() => setPage(p)}>
+              <a key={p} href={href(p)} className={"navlink" + (p === page ? " on" : "")} aria-current={p === page ? "page" : undefined} onClick={linkClick(href(p))}>
                 <Icon name={p} /><span>{p}</span>
                 {p === "Approvals" && pending > 0 && <span className="badge" title={`${pending} waiting for you`}>{pending}</span>}
-              </button>
+              </a>
             ))}
           </div>
         ))}
         <div style={{ flex: 1 }} />
         <div className="navgroup">
-          <button className={page === "Settings" ? "on" : ""} aria-current={page === "Settings" ? "page" : undefined} onClick={() => setPage("Settings")}><Icon name="Settings" /><span>Settings</span></button>
+          <a href={href("Settings")} className={"navlink" + (page === "Settings" ? " on" : "")} aria-current={page === "Settings" ? "page" : undefined} onClick={linkClick(href("Settings"))}><Icon name="Settings" /><span>Settings</span></a>
           <button onClick={onSignOut}><Icon name="Sign out" /><span>Sign out</span></button>
         </div>
       </nav>
       <main>
         <TopBar pending={pending}
-          onBell={() => setPage("Approvals")}
-          onNew={() => { setPage("Developer"); setIntent((i) => ({ compose: true, n: i.n + 1 })); }}
-          onOpen={(h) => { setPage(h.page as Page); if (h.kind === "Work item") setIntent((i) => ({ openId: h.id, n: i.n + 1 })); }} />
-        {page === "Dashboard" && <Dashboard live={live} go={(p) => setPage(p as Page)} />}
+          onBell={() => navigate(href("Approvals"))}
+          onNew={() => navigate(href("Developer", ["new"]))}
+          onOpen={(h) => navigate(
+            h.kind === "Work item" ? href("Developer", [h.id]) : h.kind === "Agent" ? href("Agents", [h.id])
+            : h.kind === "Team" ? href("Teams", [h.id]) : href("Evidence", [], { task: h.id }))} />
+        {page === null && <NotFound path={route.path} />}
+        {page === "Dashboard" && <Dashboard live={live} route={route} go={(p) => navigate(p.startsWith("/") ? p : href(p as Page))} />}
         {page === "Monitor" && <Monitor live={live} />}
-        {page === "Agents" && <Agents />}
-        {page === "Teams" && <Teams />}
+        {page === "Agents" && <Agents route={route} />}
+        {page === "Teams" && <Teams route={route} />}
         {page === "Schedules" && <Schedules />}
-        {page === "Chat" && <Chat live={live} />}
-        {page === "Developer" && <Developer live={live} intent={intent} />}
+        {page === "Chat" && <Chat live={live} route={route} />}
+        {page === "Developer" && <Developer live={live} route={route} />}
         {page === "Approvals" && <Approvals live={live} />}
-        {page === "Evidence" && <Evidence live={live} />}
+        {page === "Evidence" && <Evidence live={live} route={route} />}
         {page === "Access" && <Access />}
         {page === "Settings" && <Settings />}
       </main>
+    </div>
+  );
+}
+
+function NotFound({ path }: { path: string }) {
+  return (
+    <div className="card">
+      <h2 style={{ marginTop: 0 }}>Page not found</h2>
+      <div className="dim">There is no page at <code>{path}</code>.</div>
+      <div className="gap"><a href={href("Dashboard")} onClick={linkClick(href("Dashboard"))} className="btn" style={{ textDecoration: "none", display: "inline-block" }}>Go to the Dashboard</a></div>
     </div>
   );
 }

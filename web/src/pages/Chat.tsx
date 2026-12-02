@@ -2,13 +2,17 @@ import { useEffect, useState } from "react";
 import { get, post } from "../api";
 import { Err, Pill, useAction, useLoad } from "../ui";
 import type { Live } from "../App";
+import { href, navigate, type Route } from "../router";
 
-export function Chat({ live }: { live: Live }) {
+export function Chat({ live, route }: { live: Live; route: Route }) {
   const agents = useLoad(() => get("/agents"), []);
   const spaces = useLoad(() => get("/workspaces"), []);
   const [agentId, setAgentId] = useState("");
   const [wsId, setWsId] = useState("");
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  // The address holds the conversation: /chat/<sessionId>.
+  const sessionId = route.sub[0] ?? null;
+  const setSessionId = (id: string | null, replace = false) => navigate(href("Chat", [id]), { replace });
+  const sessions = useLoad(() => get("/sessions"), [sessionId]);
   const [prompt, setPrompt] = useState("");
   const [taskId, setTaskId] = useState<string | null>(null);
   const [file, setFile] = useState<{ path: string; content: string } | null>(null);
@@ -17,6 +21,10 @@ export function Chat({ live }: { live: Live }) {
   const sandboxes = (spaces.data ?? []).filter((w: any) => w.kind === "Sandbox");
   const chatAgents = (agents.data ?? []).filter((a: any) => a.role === "General");
   useEffect(() => { if (!agentId && chatAgents[0]) setAgentId(chatAgents[0].id); }, [agents.data]); // eslint-disable-line
+  useEffect(() => {      // opening /chat/<id> selects that conversation's agent
+    const s = (sessions.data ?? []).find((x: any) => x.id === sessionId);
+    if (s && s.agentId !== agentId) setAgentId(s.agentId);
+  }, [sessionId, sessions.data]); // eslint-disable-line
   useEffect(() => { if (!wsId && sandboxes[0]) setWsId(sandboxes[0].id); }, [spaces.data]); // eslint-disable-line
 
   const msgs = useLoad(() => (sessionId ? get(`/sessions/${sessionId}/messages`) : Promise.resolve([])), [sessionId, live.tick]);
@@ -26,7 +34,7 @@ export function Chat({ live }: { live: Live }) {
 
   const send = () => act.run(async () => {
     const t = await post("/tasks", { agentId, workspaceId: wsId, prompt, sessionId, writeRoots: [] });
-    setSessionId(t.sessionId); setTaskId(t.id); setPrompt("");
+    setTaskId(t.id); setPrompt(""); if (t.sessionId !== sessionId) setSessionId(t.sessionId, !!sessionId);
   });
   const newSandbox = () => act.run(async () => {
     const w = await post("/workspaces", { name: "sandbox-" + new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-") });

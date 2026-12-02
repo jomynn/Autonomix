@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { href, navigate, type Route } from "../router";
 import { del, get, post, put } from "../api";
 import { Err, useAction, useLoad } from "../ui";
 
@@ -7,12 +8,22 @@ type Drag = { kind: "dev" | "rev" | "move"; id: string; from?: number };
 const MAX = 3;
 const blank: Draft = { name: "", description: "", developerAgentId: "", reviewerAgentIds: [] };
 
-export function Teams() {
+export function Teams({ route }: { route: Route }) {
   const teams = useLoad(() => get("/teams"), []);
   const agents = useLoad(() => get("/agents"), []);
   const [d, setD] = useState<Draft | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const act = useAction();
+
+  // The address holds the editor: /teams/new or /teams/<id>. Opening, saving and cancelling change the address.
+  const sub = route.sub[0] ?? null;
+  useEffect(() => {
+    if (!sub) { setD(null); return; }
+    if (sub === "new") { setD((x) => (x && !x.id ? x : { ...blank })); return; }
+    const found = (teams.data ?? []).find((x: any) => x.id === sub);
+    if (found) setD((x) => (x?.id === found.id ? x : { id: found.id, name: found.name, description: found.description, developerAgentId: found.developerAgentId, reviewerAgentIds: found.reviewerAgentIds }));
+  }, [sub, teams.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const missing = !!sub && sub !== "new" && teams.data && !teams.data.some((x: any) => x.id === sub);
   const all: any[] = agents.data ?? [];
   const by = (id: string) => all.find((a) => a.id === id);
   const devs = all.filter((a) => a.role === "Developer");
@@ -40,7 +51,7 @@ export function Teams() {
     if (!d) return;
     const body = { name: d.name, description: d.description, developerAgentId: d.developerAgentId, reviewerAgentIds: d.reviewerAgentIds };
     if (d.id) await put("/teams/" + d.id, body); else await post("/teams", body);
-    setD(null); await teams.reload();
+    await teams.reload(); navigate(href("Teams"));
   });
   const remove = (id: string) => act.run(async () => { await del("/teams/" + id); await teams.reload(); });
 
@@ -59,7 +70,8 @@ export function Teams() {
       <Err e={teams.error ?? agents.error ?? act.error} />
       <div className="banner">A team is a saved line-up. The pipeline is always: Developer, then platform verification, then each reviewer in order, then you. The two platform steps cannot be removed or skipped.</div>
 
-      {!d && <button className="btn" onClick={() => setD({ ...blank })}>New team</button>}
+      {missing && <div className="card dim">There is no team with id <code>{sub}</code>.</div>}
+      {!d && <button className="btn" onClick={() => navigate(href("Teams", ["new"]))}>New team</button>}
       {d && (
         <div className="card">
           <div className="row"><input placeholder="team name" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
@@ -92,7 +104,7 @@ export function Teams() {
           <div className="dim">Reviewers run one after another and are not shown each other's opinions. Every reviewer must pass.</div>
 
           <div className="row gap"><button className="btn" disabled={act.busy || !d.name.trim() || !d.developerAgentId || d.reviewerAgentIds.length === 0} onClick={save}>Save team</button>
-            <button className="btn ghost" onClick={() => { setD(null); act.clear(); }}>Cancel</button></div>
+            <button className="btn ghost" onClick={() => { act.clear(); navigate(href("Teams")); }}>Cancel</button></div>
         </div>
       )}
 
@@ -101,7 +113,7 @@ export function Teams() {
         return (
           <div className="card" key={t.id}>
             <div className="row"><b>{t.name}</b><span className="dim grow">{t.description}</span>
-              <button className="btn ghost" onClick={() => setD(asDraft)}>Edit</button>
+              <button className="btn ghost" onClick={() => navigate(href("Teams", [t.id]))}>Edit</button>
               <button className="btn ghost" onClick={() => { if (confirm(`Delete team "${t.name}"? Work items already made from it keep their members.`)) void remove(t.id); }}>Delete</button></div>
             <div className="gap mono">{by(t.developerAgentId)?.name ?? "?"} → verify → {t.reviewerAgentIds.map((id: string) => by(id)?.name ?? "?").join(" → ")} → you</div>
             {warnings(asDraft).map((w) => <div key={w} className="dim">⚠ {w}</div>)}
