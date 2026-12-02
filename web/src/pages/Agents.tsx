@@ -2,42 +2,100 @@ import { useState } from "react";
 import { get, post, put } from "../api";
 import { Err, useAction, useLoad } from "../ui";
 
-type Draft = { id?: string; name: string; role: string; model: string; instructions: string; tools: string[]; runProfiles: string[]; approvalRequired: string[];
-  maxIterations: number; maxToolCalls: number; maxDurationSeconds: number; toolTimeoutSeconds: number };
+type Tool = { name: string; kind: string; roles: string[] };
+type Drag = { type: "model" | "tool" | "profile"; value: string };
 
-const blank: Draft = { name: "", role: "General", model: "qwen2.5:7b", instructions: "", tools: [], runProfiles: [], approvalRequired: [], maxIterations: 12, maxToolCalls: 40, maxDurationSeconds: 600, toolTimeoutSeconds: 60 };
+const blank = { name: "", role: "General", model: "qwen2.5:7b", instructions: "", tools: [] as string[], runProfiles: [] as string[], approvalRequired: [] as string[],
+  maxIterations: 12, maxToolCalls: 40, maxDurationSeconds: 600, toolTimeoutSeconds: 60 };
+type Draft = typeof blank & { id?: string };
 
 const fromAgent = (a: any): Draft => ({ id: a.id, name: a.name, role: a.role, model: a.model, instructions: a.instructions, tools: a.grants.tools,
   runProfiles: a.grants.runProfiles, approvalRequired: a.grants.approvalRequired, maxIterations: a.maxIterations, maxToolCalls: a.maxToolCalls,
   maxDurationSeconds: a.maxDurationSeconds, toolTimeoutSeconds: a.toolTimeoutSeconds });
 
+const body = (d: Draft) => ({ name: d.name, role: d.role, model: d.model, instructions: d.instructions,
+  grants: { tools: d.tools, runProfiles: d.runProfiles, approvalRequired: d.approvalRequired.filter((t) => d.tools.includes(t)) },
+  maxIterations: d.maxIterations, maxToolCalls: d.maxToolCalls, maxDurationSeconds: d.maxDurationSeconds, toolTimeoutSeconds: d.toolTimeoutSeconds });
+
+const kindColour: Record<string, string> = { Read: "info", Write: "warn", Execute: "bad", Review: "ok" };
+
 export function Agents() {
   const agents = useLoad(() => get("/agents"), []);
-  const tools = useLoad(() => get("/tools"), []);
+  const tools = useLoad<Tool[]>(() => get("/tools"), []);
   const status = useLoad(() => get("/status"), []);
   const [d, setD] = useState<Draft | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   const act = useAction();
   const localModels: string[] = (status.data?.ollama.models ?? []).filter((m: any) => !m.remote).map((m: any) => m.name);
   const profiles: string[] = status.data?.runProfiles ?? [];
+  const toolList: Tool[] = tools.data ?? [];
 
-  const toggle = (k: "tools" | "runProfiles" | "approvalRequired", v: string) =>
-    setD((x) => x && ({ ...x, [k]: x[k].includes(v) ? x[k].filter((y) => y !== v) : [...x[k], v] }));
+  /** Why this drop would not be allowed, or null. A hint only: the server decides. */
+  const refusal = (a: any, g: Drag | null): string | null => {
+    if (!g) return null;
+    if (g.type === "model") return a.model === g.value ? "already uses this model" : null;
+    const needed = g.type === "profile" ? "run_profile" : g.value;
+    const t = toolList.find((x) => x.name === needed);
+    if (t && t.roles && !t.roles.includes(a.role)) return `${a.role} agents may not hold ${t.kind.toLowerCase()} tools`;
+    if (g.type === "tool" && a.grants.tools.includes(g.value)) return "already granted";
+    if (g.type === "profile" && a.grants.runProfiles.includes(g.value)) return "already granted";
+    return null;
+  };
+
+  const apply = (a: any, g: Drag) => act.run(async () => {
+    const x = fromAgent(a);
+    if (g.type === "model") x.model = g.value;
+    if (g.type === "tool") x.tools = [...new Set([...x.tools, g.value])];
+    if (g.type === "profile") { x.runProfiles = [...new Set([...x.runProfiles, g.value])]; x.tools = [...new Set([...x.tools, "run_profile"])]; }
+    await put("/agents/" + a.id, body(x)); await agents.reload();
+  });
+
+  const remove = (a: any, kind: "tool" | "profile", v: string) => act.run(async () => {
+    const x = fromAgent(a);
+    if (kind === "tool") { x.tools = x.tools.filter((t) => t !== v); x.approvalRequired = x.approvalRequired.filter((t) => t !== v); if (v === "run_profile") x.runProfiles = []; }
+    else x.runProfiles = x.runProfiles.filter((p) => p !== v);
+    await put("/agents/" + a.id, body(x)); await agents.reload();
+  });
+
+  const toggleApproval = (a: any, t: string) => act.run(async () => {
+    const x = fromAgent(a);
+    x.approvalRequired = x.approvalRequired.includes(t) ? x.approvalRequired.filter((y) => y !== t) : [...x.approvalRequired, t];
+    await put("/agents/" + a.id, body(x)); await agents.reload();
+  });
 
   const save = () => act.run(async () => {
     if (!d) return;
-    const body = { name: d.name, role: d.role, model: d.model, instructions: d.instructions,
-      grants: { tools: d.tools, runProfiles: d.runProfiles, approvalRequired: d.approvalRequired.filter((t) => d.tools.includes(t)) },
-      maxIterations: d.maxIterations, maxToolCalls: d.maxToolCalls, maxDurationSeconds: d.maxDurationSeconds, toolTimeoutSeconds: d.toolTimeoutSeconds };
-    if (d.id) await put("/agents/" + d.id, body); else await post("/agents", body);
+    if (d.id) await put("/agents/" + d.id, body(d)); else await post("/agents", body(d));
     setD(null); await agents.reload();
   });
+  const toggle = (k: "tools" | "runProfiles" | "approvalRequired", v: string) =>
+    setD((x) => x && ({ ...x, [k]: x[k].includes(v) ? x[k].filter((y) => y !== v) : [...x[k], v] }));
+
+  const chip = (g: Drag, label: string, cls: string, title?: string) => (
+    <span key={g.type + g.value} className={"chip " + cls} draggable title={title}
+      onDragStart={(e) => { e.dataTransfer.setData("text/plain", JSON.stringify(g)); e.dataTransfer.effectAllowed = "copy"; setDrag(g); }}
+      onDragEnd={() => { setDrag(null); setOver(null); }}>{label}</span>
+  );
 
   return (
     <>
       <h2>Agents</h2>
-      <Err e={agents.error} />
-      <div className="banner">Permissions are limited by role: a Reviewer can never hold a write or run tool, whatever is selected. The server refuses it.</div>
-      {!d && <button className="btn" onClick={() => setD(blank)}>New agent</button>}
+      <Err e={agents.error ?? act.error} />
+      <div className="banner">Drag a model, tool or run profile from the palette onto an agent. The server checks every change: a Reviewer can never hold a write or run tool, however it gets there.</div>
+
+      <div className="card palette">
+        <div className="pal-row"><b>Models</b> <span className="dim">local only</span>
+          {localModels.map((m) => chip({ type: "model", value: m }, m, "model"))}
+          {localModels.length === 0 && <span className="dim">none found (is Ollama running?)</span>}</div>
+        <div className="pal-row"><b>Tools</b>
+          {toolList.map((t) => chip({ type: "tool", value: t.name }, t.name, kindColour[t.kind], `${t.kind}${t.roles ? " · for: " + t.roles.join(", ") : ""}`))}</div>
+        <div className="pal-row"><b>Run profiles</b>
+          {profiles.map((p) => chip({ type: "profile", value: p }, p, "bad", "runs a fixed command in a container"))}
+          {profiles.length === 0 && <span className="dim">none configured</span>}</div>
+      </div>
+
+      {!d && <button className="btn" onClick={() => setD({ ...blank })}>New agent</button>}
       {d && (
         <div className="card">
           <Err e={act.error} />
@@ -49,7 +107,7 @@ export function Agents() {
           </div>
           <textarea className="gap" placeholder="instructions" value={d.instructions} onChange={(e) => setD({ ...d, instructions: e.target.value })} />
           <h3>Tools</h3>
-          <div className="row">{(tools.data ?? []).map((t: any) => (
+          <div className="row">{toolList.map((t) => (
             <label key={t.name}><input type="checkbox" checked={d.tools.includes(t.name)} onChange={() => toggle("tools", t.name)} /> {t.name} <span className="dim">({t.kind})</span>
               {d.tools.includes(t.name) && <label className="dim"> · <input type="checkbox" checked={d.approvalRequired.includes(t.name)} onChange={() => toggle("approvalRequired", t.name)} /> needs approval</label>}</label>
           ))}</div>
@@ -63,14 +121,32 @@ export function Agents() {
           <div className="row gap"><button className="btn" disabled={act.busy} onClick={save}>Save</button><button className="btn ghost" onClick={() => { setD(null); act.clear(); }}>Cancel</button></div>
         </div>
       )}
-      {(agents.data ?? []).map((a: any) => (
-        <div className="card" key={a.id}>
-          <div className="row"><b>{a.name}</b><span className="pill info">{a.role}</span><span className="dim mono">{a.model}</span><span className="grow" />
-            <button className="btn ghost" onClick={() => setD(fromAgent(a))}>Edit</button></div>
-          <div className="dim gap">{a.instructions.slice(0, 200)}{a.instructions.length > 200 ? "…" : ""}</div>
-          <div className="gap mono">{a.grants.tools.map((t: string) => t + (a.grants.approvalRequired.includes(t) ? " (approval)" : "")).join(", ") || "no tools"}{a.grants.runProfiles.length > 0 && " · run: " + a.grants.runProfiles.join(", ")}</div>
-        </div>
-      ))}
+
+      {(agents.data ?? []).map((a: any) => {
+        const why = refusal(a, drag);
+        const state = !drag ? "" : why ? "no" : over === a.id ? "yes hot" : "yes";
+        return (
+          <div className={"card agent " + state} key={a.id}
+            onDragOver={(e) => { if (drag && !why) { e.preventDefault(); setOver(a.id); } }}
+            onDragLeave={() => setOver((o) => (o === a.id ? null : o))}
+            onDrop={(e) => { e.preventDefault(); const g = drag; setDrag(null); setOver(null); if (g && !refusal(a, g)) void apply(a, g); }}>
+            <div className="row"><b>{a.name}</b><span className="pill info">{a.role}</span><span className="pill">{a.model}</span><span className="grow" />
+              <button className="btn ghost" onClick={() => setD(fromAgent(a))}>Edit</button></div>
+            <div className="dim gap">{a.instructions.slice(0, 160)}{a.instructions.length > 160 ? "…" : ""}</div>
+            <div className="gap chips">
+              {a.grants.tools.map((t: string) => {
+                const k = toolList.find((x) => x.name === t)?.kind ?? "Read"; const ap = a.grants.approvalRequired.includes(t);
+                return <span key={t} className={"chip static " + kindColour[k]}>
+                  <span title="click to require / stop requiring your approval" style={{ cursor: "pointer" }} onClick={() => toggleApproval(a, t)}>{t}{ap ? " ✋" : ""}</span>
+                  <button className="x" title="remove" onClick={() => remove(a, "tool", t)}>×</button></span>;
+              })}
+              {a.grants.runProfiles.map((p: string) => <span key={p} className="chip static bad">▶ {p}<button className="x" title="remove" onClick={() => remove(a, "profile", p)}>×</button></span>)}
+              {a.grants.tools.length === 0 && <span className="dim">no tools</span>}
+            </div>
+            {drag && <div className={"hint " + (why ? "bad" : "ok")}>{why ? "✖ " + why : "drop to add"}</div>}
+          </div>
+        );
+      })}
     </>
   );
 }

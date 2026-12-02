@@ -75,7 +75,12 @@ public static class Endpoints
         api.MapPost("/agents", async (AgentDto d, AgentService s, CancellationToken ct) => AgentView(await s.CreateAsync(d.ToInput(), ct)));
         api.MapPut("/agents/{id}", async (string id, AgentDto d, AgentService s, CancellationToken ct) =>
             await s.UpdateAsync(id, d.ToInput(), ct) is { } a ? Results.Ok(AgentView(a)) : Results.NotFound());
-        api.MapGet("/tools", () => ToolNames.Kinds.Select(k => new { name = k.Key, kind = k.Value.ToString() }));
+        api.MapGet("/tools", () => ToolNames.Kinds.Select(k => new
+        {
+            name = k.Key, kind = k.Value.ToString(),
+            // Which roles may hold the tool. Shown so the UI can guide drag-and-drop; the server still enforces it on save and on every call.
+            roles = Enum.GetValues<AgentRole>().Where(r => ToolNames.RoleMayUse(r, k.Key)).Select(r => r.ToString()),
+        }));
 
         // workspaces (sandboxes are Owner-created; worktrees come with work items)
         api.MapGet("/workspaces", async (Autonomix.Platform.Workspaces.WorkspaceService s, CancellationToken ct) => await s.ListAsync(ct));

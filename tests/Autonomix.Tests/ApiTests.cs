@@ -99,6 +99,11 @@ public class ApiTests : IClassFixture<ApiFixture>
         var names = agents.EnumerateArray().Select(a => a.GetProperty("name").GetString()).ToHashSet();
         Assert.Superset(new HashSet<string?> { "Assistant", "Developer", "Reviewer" }, names);
 
+        var tools = await c.GetFromJsonAsync<JsonElement>("/api/tools");
+        var write = tools.EnumerateArray().First(t => t.GetProperty("name").GetString() == "write_file").GetProperty("roles").EnumerateArray().Select(r => r.GetString()).ToList();
+        Assert.DoesNotContain("Reviewer", write);
+        Assert.Contains("Developer", write);
+
         var reviewer = agents.EnumerateArray().First(a => a.GetProperty("name").GetString() == "Reviewer");
         var body = new
         {
