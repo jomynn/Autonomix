@@ -54,6 +54,8 @@ public static class Endpoints
         app.MapHub<EventsHub>("/hub");
         var api = app.MapGroup("/api");
 
+        api.MapGet("/monitor", (MonitorService m, CancellationToken ct) => m.SnapshotAsync(ct));
+
         api.MapGet("/health", () => new { ok = true });
 
         api.MapGet("/status", async (IModelProvider models, EvidenceService ev, IOptions<AutonomixOptions> o, ApiProbe probe, CancellationToken ct) =>

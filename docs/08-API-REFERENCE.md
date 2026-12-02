@@ -23,6 +23,8 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5199/api/status
 |---|---|
 | `GET /health` | `{ "ok": true }`. No token needed. |
 | `GET /status` | Ollama status, Docker availability, evidence-chain check, run-profile ids |
+| `GET /monitor` | Team monitor snapshot: per-agent state, provider, queue, waiting approvals, 24 h counts; work items with verification and reviewer-chain progress. Names, statuses and counts only (no prompts or output). The UI also refreshes it on hub events. |
+| `GET /providers/detect` | Finds LM Studio, llama.cpp and vLLM on their default loopback ports. Detection only. |
 | `GET /settings` | Effective configuration, read-only (`editable: false`). Never includes the token. |
 
 ## Agents and tools

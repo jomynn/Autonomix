@@ -45,6 +45,8 @@ public static class ApiApp
 
         RequireLoopbackUrls(builder.Configuration["Urls"] ?? builder.Configuration["urls"] ?? "http://127.0.0.1:5199");
 
+        builder.Services.AddSingleton<MonitorService>();
+
         builder.Services.ConfigureHttpJsonOptions(o =>
         {
             o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;

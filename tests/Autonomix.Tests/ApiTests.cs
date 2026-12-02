@@ -47,6 +47,20 @@ public class ApiTests : IClassFixture<ApiFixture>
     public ApiTests(ApiFixture f) => _f = f;
 
     [Fact]
+    public async Task Monitor_lists_agents_without_prompts_or_instructions()
+    {
+        using var c = _f.Client();
+        var res = await c.GetAsync("/api/monitor");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var text = await res.Content.ReadAsStringAsync();
+        var doc = JsonDocument.Parse(text).RootElement;
+        Assert.True(doc.GetProperty("agents").GetArrayLength() >= 1);
+        Assert.Equal(0, doc.GetProperty("pendingApprovals").GetInt32());
+        Assert.DoesNotContain("instructions", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("prompt", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Token_file_is_private_and_the_API_needs_it()
     {
         var mode = File.GetUnixFileMode(Path.Combine(_f.DataDir, ApiApp.TokenFileName));
@@ -54,7 +68,7 @@ public class ApiTests : IClassFixture<ApiFixture>
 
         using var anon = _f.Client(auth: false);
         Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync("/api/health")).StatusCode);
-        foreach (var path in new[] { "/api/agents", "/api/approvals", "/api/evidence", "/api/work-items", "/api/settings", "/api/status" })
+        foreach (var path in new[] { "/api/agents", "/api/approvals", "/api/evidence", "/api/work-items", "/api/settings", "/api/status", "/api/monitor" })
             Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync(path)).StatusCode);
 
         using var wrong = _f.Client(auth: false);
