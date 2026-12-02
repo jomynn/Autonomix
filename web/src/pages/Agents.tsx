@@ -1,0 +1,76 @@
+import { useState } from "react";
+import { get, post, put } from "../api";
+import { Err, useAction, useLoad } from "../ui";
+
+type Draft = { id?: string; name: string; role: string; model: string; instructions: string; tools: string[]; runProfiles: string[]; approvalRequired: string[];
+  maxIterations: number; maxToolCalls: number; maxDurationSeconds: number; toolTimeoutSeconds: number };
+
+const blank: Draft = { name: "", role: "General", model: "qwen2.5:7b", instructions: "", tools: [], runProfiles: [], approvalRequired: [], maxIterations: 12, maxToolCalls: 40, maxDurationSeconds: 600, toolTimeoutSeconds: 60 };
+
+const fromAgent = (a: any): Draft => ({ id: a.id, name: a.name, role: a.role, model: a.model, instructions: a.instructions, tools: a.grants.tools,
+  runProfiles: a.grants.runProfiles, approvalRequired: a.grants.approvalRequired, maxIterations: a.maxIterations, maxToolCalls: a.maxToolCalls,
+  maxDurationSeconds: a.maxDurationSeconds, toolTimeoutSeconds: a.toolTimeoutSeconds });
+
+export function Agents() {
+  const agents = useLoad(() => get("/agents"), []);
+  const tools = useLoad(() => get("/tools"), []);
+  const status = useLoad(() => get("/status"), []);
+  const [d, setD] = useState<Draft | null>(null);
+  const act = useAction();
+  const localModels: string[] = (status.data?.ollama.models ?? []).filter((m: any) => !m.remote).map((m: any) => m.name);
+  const profiles: string[] = status.data?.runProfiles ?? [];
+
+  const toggle = (k: "tools" | "runProfiles" | "approvalRequired", v: string) =>
+    setD((x) => x && ({ ...x, [k]: x[k].includes(v) ? x[k].filter((y) => y !== v) : [...x[k], v] }));
+
+  const save = () => act.run(async () => {
+    if (!d) return;
+    const body = { name: d.name, role: d.role, model: d.model, instructions: d.instructions,
+      grants: { tools: d.tools, runProfiles: d.runProfiles, approvalRequired: d.approvalRequired.filter((t) => d.tools.includes(t)) },
+      maxIterations: d.maxIterations, maxToolCalls: d.maxToolCalls, maxDurationSeconds: d.maxDurationSeconds, toolTimeoutSeconds: d.toolTimeoutSeconds };
+    if (d.id) await put("/agents/" + d.id, body); else await post("/agents", body);
+    setD(null); await agents.reload();
+  });
+
+  return (
+    <>
+      <h2>Agents</h2>
+      <Err e={agents.error} />
+      <div className="banner">Permissions are limited by role: a Reviewer can never hold a write or run tool, whatever is selected. The server refuses it.</div>
+      {!d && <button className="btn" onClick={() => setD(blank)}>New agent</button>}
+      {d && (
+        <div className="card">
+          <Err e={act.error} />
+          <div className="row">
+            <input placeholder="name" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} />
+            <select value={d.role} disabled={!!d.id} onChange={(e) => setD({ ...d, role: e.target.value })}><option>General</option><option>Developer</option><option>Reviewer</option></select>
+            <select value={d.model} onChange={(e) => setD({ ...d, model: e.target.value })}>
+              {[...new Set([d.model, ...localModels])].map((m) => <option key={m}>{m}</option>)}</select>
+          </div>
+          <textarea className="gap" placeholder="instructions" value={d.instructions} onChange={(e) => setD({ ...d, instructions: e.target.value })} />
+          <h3>Tools</h3>
+          <div className="row">{(tools.data ?? []).map((t: any) => (
+            <label key={t.name}><input type="checkbox" checked={d.tools.includes(t.name)} onChange={() => toggle("tools", t.name)} /> {t.name} <span className="dim">({t.kind})</span>
+              {d.tools.includes(t.name) && <label className="dim"> · <input type="checkbox" checked={d.approvalRequired.includes(t.name)} onChange={() => toggle("approvalRequired", t.name)} /> needs approval</label>}</label>
+          ))}</div>
+          <h3>Run profiles</h3>
+          <div className="row">{profiles.map((p) => <label key={p}><input type="checkbox" checked={d.runProfiles.includes(p)} onChange={() => toggle("runProfiles", p)} /> {p}</label>)}{profiles.length === 0 && <span className="dim">none configured</span>}</div>
+          <h3>Limits</h3>
+          <div className="row">
+            {(["maxIterations", "maxToolCalls", "maxDurationSeconds", "toolTimeoutSeconds"] as const).map((k) => (
+              <label key={k} className="dim">{k} <input type="number" style={{ width: 80 }} value={d[k]} onChange={(e) => setD({ ...d, [k]: Number(e.target.value) })} /></label>))}
+          </div>
+          <div className="row gap"><button className="btn" disabled={act.busy} onClick={save}>Save</button><button className="btn ghost" onClick={() => { setD(null); act.clear(); }}>Cancel</button></div>
+        </div>
+      )}
+      {(agents.data ?? []).map((a: any) => (
+        <div className="card" key={a.id}>
+          <div className="row"><b>{a.name}</b><span className="pill info">{a.role}</span><span className="dim mono">{a.model}</span><span className="grow" />
+            <button className="btn ghost" onClick={() => setD(fromAgent(a))}>Edit</button></div>
+          <div className="dim gap">{a.instructions.slice(0, 200)}{a.instructions.length > 200 ? "…" : ""}</div>
+          <div className="gap mono">{a.grants.tools.map((t: string) => t + (a.grants.approvalRequired.includes(t) ? " (approval)" : "")).join(", ") || "no tools"}{a.grants.runProfiles.length > 0 && " · run: " + a.grants.runProfiles.join(", ")}</div>
+        </div>
+      ))}
+    </>
+  );
+}

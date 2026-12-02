@@ -8,3 +8,5 @@ data/
 *.sparseimage
 .env
 .env.*
+src/Autonomix.Api/wwwroot/
+web/node_modules/

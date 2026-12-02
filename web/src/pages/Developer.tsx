@@ -1,0 +1,118 @@
+import { useState } from "react";
+import { get, post } from "../api";
+import { Err, Pill, useAction, useLoad, when } from "../ui";
+import type { Live } from "../App";
+
+export function Developer({ live }: { live: Live }) {
+  const projects = useLoad(() => get("/projects"), []);
+  const items = useLoad(() => get("/work-items"), [live.tick]);
+  const settings = useLoad(() => get("/settings"), []);
+  const [sel, setSel] = useState<string | null>(null);
+  const [p, setP] = useState({ name: "", repoPath: "", baseRef: "main", verifyProfile: "" });
+  const [w, setW] = useState({ projectId: "", title: "", prompt: "", writeRoots: "src" });
+  const act = useAction();
+
+  const roots: string[] = settings.data?.allowedRepositoryRoots ?? [];
+  const profiles: string[] = (settings.data?.runProfiles ?? []).map((x: any) => x.id);
+
+  return (
+    <>
+      <h2>Developer</h2>
+      <Err e={act.error ?? projects.error ?? items.error} />
+      <div className="banner">The Developer works on a separate git worktree and branch. The platform runs the tests itself. Nothing is committed, pushed or merged: you decide.</div>
+      <div className="row" style={{ alignItems: "flex-start" }}>
+        <div className="grow" style={{ minWidth: 340 }}>
+          <h3>Projects</h3>
+          {(projects.data ?? []).map((x: any) => <div className="card" key={x.id}><b>{x.name}</b> <span className="dim mono">{x.repoPath} · {x.baseRef} · {x.verifyProfile}</span></div>)}
+          <details className="card"><summary>Add a project</summary>
+            <div className="dim">Repository must be inside: {roots.join(", ")}</div>
+            <div className="row gap"><input placeholder="name" value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} />
+              <input placeholder="base ref" value={p.baseRef} onChange={(e) => setP({ ...p, baseRef: e.target.value })} />
+              <select value={p.verifyProfile} onChange={(e) => setP({ ...p, verifyProfile: e.target.value })}><option value="">verify profile…</option>{profiles.map((x) => <option key={x}>{x}</option>)}</select></div>
+            <input className="wide mono gap" placeholder="absolute path of the disposable repository" value={p.repoPath} onChange={(e) => setP({ ...p, repoPath: e.target.value })} />
+            <div className="gap"><button className="btn" disabled={act.busy} onClick={() => act.run(async () => { await post("/projects", p); await projects.reload(); })}>Add project</button></div>
+          </details>
+          <h3>New work item</h3>
+          <div className="card">
+            <div className="row"><select value={w.projectId} onChange={(e) => setW({ ...w, projectId: e.target.value })}><option value="">project…</option>{(projects.data ?? []).map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+              <input className="grow" placeholder="title" value={w.title} onChange={(e) => setW({ ...w, title: e.target.value })} /></div>
+            <textarea className="gap" placeholder="What should change? Be specific." value={w.prompt} onChange={(e) => setW({ ...w, prompt: e.target.value })} />
+            <div className="row gap"><label className="dim">folders the Developer may write (comma separated) <input value={w.writeRoots} onChange={(e) => setW({ ...w, writeRoots: e.target.value })} /></label>
+              <button className="btn" disabled={act.busy || !w.projectId || !w.title || !w.prompt} onClick={() => act.run(async () => {
+                const wi = await post("/work-items", { ...w, writeRoots: w.writeRoots.split(",").map((s) => s.trim()) });
+                await items.reload(); setSel(wi.id);
+              })}>Create</button></div>
+          </div>
+          <h3>Work items</h3>
+          {(items.data ?? []).map((x: any) => (
+            <div className="card row" key={x.id} onClick={() => setSel(x.id)} style={{ cursor: "pointer", outline: sel === x.id ? "1px solid var(--accent)" : "none" }}>
+              <span className="grow">{x.title}</span><Pill v={x.status} /></div>
+          ))}
+        </div>
+        <div className="grow" style={{ minWidth: 420 }}>{sel ? <Detail id={sel} live={live} /> : <div className="dim">Select a work item.</div>}</div>
+      </div>
+    </>
+  );
+}
+
+function Detail({ id, live }: { id: string; live: Live }) {
+  const wi = useLoad(() => get("/work-items/" + id), [id, live.tick]);
+  const diff = useLoad(() => get(`/work-items/${id}/diff`).catch(() => null), [id, live.tick, wi.data?.status]);
+  const evidence = useLoad(() => (wi.data?.developerTaskId ? get(`/evidence?take=60&taskId=${wi.data.developerTaskId}`) : Promise.resolve([])), [wi.data?.developerTaskId, live.tick]);
+  const [note, setNote] = useState("");
+  const act = useAction();
+  const x = wi.data;
+  if (!x) return <Err e={wi.error} />;
+  const report = x.verificationJson ? JSON.parse(x.verificationJson) : null;
+  const call = (path: string, body?: unknown) => act.run(async () => { await post(`/work-items/${id}/${path}`, body); await wi.reload(); });
+  const busyStates = ["Developing", "Verifying", "Reviewing"];
+  return (
+    <>
+      <Err e={act.error} />
+      <div className="card">
+        <div className="row"><b className="grow">{x.title}</b><Pill v={x.status} /></div>
+        <div className="dim mono">branch {x.branch} · base {x.baseCommit.slice(0, 10)}</div>
+        <div className="gap" style={{ whiteSpace: "pre-wrap" }}>{x.prompt}</div>
+        {x.note && <div className="banner gap">{x.note}</div>}
+        <div className="row gap">
+          <button className="btn" disabled={act.busy || !["Created", "NeedsWork", "Failed"].includes(x.status)} onClick={() => call("start")}>{x.status === "Created" ? "Start Developer" : "Run Developer again"}</button>
+          <button className="btn ghost" disabled={act.busy || busyStates.includes(x.status) || x.status === "Created"} onClick={() => call("verify")}>Re-run verification</button>
+          <button className="btn ghost" disabled={act.busy || busyStates.includes(x.status) || !x.verificationPassed} onClick={() => call("review")}>Request review</button>
+        </div>
+      </div>
+
+      <h3>Verification <span className="dim">(run by the platform, not the agent)</span></h3>
+      <div className="card">{report ? (<>
+        <div className="row">{x.verificationPassed ? <span className="pill ok">passed</span> : <span className="pill bad">not passed</span>}
+          <span className="mono">{report.passed} passed · {report.failed} failed · {report.skipped} skipped · {report.total} total</span></div>
+        {report.failures?.length > 0 && <ul>{report.failures.map((f: string) => <li key={f}>{f}</li>)}</ul>}
+        <details><summary className="dim">test output</summary><pre>{report.outputTail}</pre></details>
+      </>) : <span className="dim">Not run yet.</span>}</div>
+
+      <h3>Diff</h3>
+      <div className="card">{diff.data?.files.length ? (<>
+        <div className="mono dim">{diff.data.files.join(", ")}</div>
+        <pre className="diff">{diff.data.patch.split("\n").map((l: string, i: number) => <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : l.startsWith("@@") ? "hunk" : ""}>{l || " "}</div>)}</pre>
+        {diff.data.truncated && <div className="dim">diff truncated</div>}
+      </>) : <span className="dim">No changes.</span>}</div>
+
+      <h3>Review <span className="dim">(advisory)</span></h3>
+      <div className="card">{x.reviewVerdict ? (<>
+        <Pill v={x.reviewVerdict} /> <span>{x.reviewSummary}</span>{x.reviewFindings && <pre>{x.reviewFindings}</pre>}
+      </>) : <span className="dim">No review yet.</span>}</div>
+
+      <h3>Owner decision</h3>
+      <div className="card">
+        {x.ownerDecision ? <><Pill v={x.ownerDecision} /> <span className="dim">{x.ownerNote}</span></> : (<>
+          <div className="dim">Accepting records your decision. It does not merge anything. Merge the branch yourself in git when you are satisfied.</div>
+          <input className="wide gap" placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div className="row gap"><button className="btn ok" disabled={act.busy || x.status !== "ReadyForOwner"} onClick={() => call("owner-decision", { accept: true, note })}>Accept</button>
+            <button className="btn bad" disabled={act.busy || busyStates.includes(x.status)} onClick={() => call("owner-decision", { accept: false, note })}>Reject</button>
+            {x.status !== "ReadyForOwner" && <span className="dim">Accept needs verification passed and a passing review of the same diff.</span>}</div></>)}
+      </div>
+
+      <h3>Developer evidence</h3>
+      <table><tbody>{(evidence.data ?? []).map((e: any) => <tr key={e.id}><td className={"kind-" + e.kind}>{e.kind}</td><td>{e.type}</td><td className="dim">{when(e.at)}</td></tr>)}</tbody></table>
+    </>
+  );
+}
