@@ -215,7 +215,7 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
 
         var none = await router.GetStatusAsync(default);
         Assert.False(none.Reachable);
-        Assert.Contains("Access & keys", none.Error);
+        Assert.Contains("Governance → Access", none.Error);
         Assert.Empty(cap.Requests);
 
         store.Set("lab", "stored-key-abcdef123456");
@@ -417,6 +417,80 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public void A_file_that_cannot_be_put_back_is_named_in_the_error()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var a = Path.Combine(dir, "provider-keys.json"); var b = Path.Combine(dir, "secrets.key");
+            File.WriteAllText(a, "A"); File.WriteAllText(b, "B");
+            var calls = 0;
+            // the second move fails, and so does moving the first one back
+            void Move(string from, string to) { if (++calls >= 2) throw new IOException("disk said no"); File.Move(from, to); }
+            var e = Assert.Throws<ProviderKeyStoreException>(() => ProviderKeyStore.MoveAllOrNothing([(a, a + ".bak"), (b, b + ".bak")], Move));
+            Assert.Contains(a + ".bak → " + a, e.Message);
+            Assert.Contains("disk said no", e.Message);
+            Assert.False(e.Damaged);                                         // not something another reset would fix
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void A_backup_name_that_is_taken_gets_a_suffix()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var f = Path.Combine(dir, "secrets.key");
+            Assert.Equal(f + ".reset-S", ProviderKeyStore.BackupName(f, "S"));
+            File.WriteAllText(f + ".reset-S", "");
+            Directory.CreateDirectory(f + ".reset-S-2");
+            Assert.Equal(f + ".reset-S-3", ProviderKeyStore.BackupName(f, "S"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Only_damaged_missing_or_folder_key_files_are_marked_damaged()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        var keys = Path.Combine(dir, "provider-keys.json");
+        try
+        {
+            Store(dir).Set("a", "key-a-abcdef123456");
+            var good = File.ReadAllText(keys);
+
+            File.WriteAllText(keys, "[]");
+            Assert.True(Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List()).Damaged);
+            File.WriteAllText(keys, good);
+
+            // keys are stored but secrets.key is gone: the list says so, as the model calls do
+            File.Move(Path.Combine(dir, "secrets.key"), Path.Combine(dir, "away"));
+            var missing = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
+            Assert.True(missing.Damaged);
+            Assert.Contains("secrets.key is missing", missing.Message);
+            File.Move(Path.Combine(dir, "away"), Path.Combine(dir, "secrets.key"));
+            Assert.Single(Store(dir).List());
+
+            if (!OperatingSystem.IsWindows() && Environment.UserName != "root")
+            {
+                // a file that cannot be read is a permissions problem, not damage: no reset is offered for it
+                File.SetUnixFileMode(keys, UnixFileMode.None);
+                var denied = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
+                Assert.False(denied.Damaged);
+                Assert.Contains("cannot be read or written", denied.Message);
+            }
+        }
+        finally
+        {
+            if (!OperatingSystem.IsWindows() && File.Exists(keys)) File.SetUnixFileMode(keys, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void Damage_messages_point_to_the_reset_on_the_Access_page()
     {
         var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
@@ -546,8 +620,8 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
         var router = new ProviderRouter(null!, cap, Options.Create(o), h.Get<EvidenceService>(), store);
         var req = new ChatRequest("@oa/m", [new("user", "hi")], []);
 
-        var e = await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(req, null, default));
-        Assert.Contains("Access & keys", e.Message);
+        var e = await Assert.ThrowsAsync<NoApiKeyException>(() => router.ChatAsync(req, null, default));
+        Assert.Contains("Governance → Access", e.Message);
         Assert.Empty(cap.Requests);
 
         store.Set("oa", "stored-key-abcdef123456");

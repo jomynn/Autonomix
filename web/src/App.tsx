@@ -27,6 +27,29 @@ const GROUPS: { title: string; items: Page[] }[] = [
   { title: "Governance", items: ["Approvals", "Evidence", "Access"] },
 ];
 
+/* 18px line icons, drawn with currentColor so they follow the active/hover state. */
+const ICON: Record<string, string> = {
+  Dashboard: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
+  Monitor: "M3 12h4l3-8 4 16 3-8h4",
+  Agents: "M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4 3.6-6 8-6s8 2 8 6",
+  Teams: "M8 8a3 3 0 100-6 3 3 0 000 6zM16 10a3 3 0 100-6 3 3 0 000 6zM2 20c0-3 2.7-5 6-5s6 2 6 5M14 15c3 0 8 .5 8 5",
+  Schedules: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+  "MCP servers": "M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4",
+  "MCP gateway": "M3 12h6M15 12h6M9 7l3 5-3 5M15 7l-3 5 3 5",
+  "Agent wiki": "M4 4h7a2 2 0 012 2v14a2 2 0 00-2-2H4zM20 4h-7a2 2 0 00-2 2v14a2 2 0 012-2h7z",
+  Chat: "M4 5h16v11H9l-5 4z",
+  Developer: "M9 7l-5 5 5 5M15 7l5 5-5 5",
+  Approvals: "M5 12l4 4 10-10",
+  Evidence: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
+  Access: "M14 7a4 4 0 11-4 4M10 11l-7 7v3h3l1-1v-2h2v-2h2l1-1",
+  Settings: "M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-2-4-2 1-2-1-1-2h-4l-1 2-2 1-2-1-2 4 2 1v2l-2 1 2 4 2-1 2 1 1 2h4l1-2 2-1 2 1 2-4-2-1z",
+  "Sign out": "M10 4H5v16h5M15 8l4 4-4 4M19 12H9",
+  Menu: "M4 7h16M4 12h16M4 17h16",
+};
+function Icon({ name }: { name: string }) {
+  return <svg className="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON[name]} /></svg>;
+}
+
 export type Live = { tick: number; deltas: Record<string, string>; last?: { name: string; payload: any } };
 
 export function App() {
@@ -65,6 +88,10 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   useEffect(() => { document.title = (page ?? "Not found") + " · Autonomix"; }, [page]);
   const [live, setLive] = useState<Live>({ tick: 0, deltas: {} });
   const [pending, setPending] = useState(0);
+  // Collapsed sidebar (icons only), remembered in this browser.
+  const [mini, setMini] = useState(() => localStorage.getItem("autonomix.sidebar") === "mini");
+  const toggleMini = () => setMini((m) => { localStorage.setItem("autonomix.sidebar", m ? "full" : "mini"); return !m; });
+  const group = GROUPS.find((g) => page && g.items.includes(page))?.title;
 
   useEffect(() => {
     const stop = connectEvents((name, payload) =>
@@ -84,36 +111,45 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   }, [live.tick]);
 
   return (
-    <div className="shell">
-      <header className="masthead">
-        <div className="mast-top">
-          <a className="wordmark" href={href("Dashboard")} onClick={linkClick(href("Dashboard"))}>Autonomix</a>
-          <span className="mast-sub">Owner&rsquo;s console</span>
+    <div className={"shell" + (mini ? " mini" : "")}>
+      <aside className="sidebar">
+        <a className="brand" href={href("Dashboard")} onClick={linkClick(href("Dashboard"))}><span className="logo" aria-hidden>A</span><span className="brand-name">Autonomix</span></a>
+        <nav aria-label="Sections">
+          {GROUPS.map((g) => (
+            <div className="navgroup" key={g.title}>
+              <div className="nav-title">{g.title}</div>
+              {g.items.map((p) => (
+                <a key={p} href={href(p)} title={mini ? p : undefined} className={"navlink" + (p === page ? " on" : "")} aria-current={p === page ? "page" : undefined} onClick={linkClick(href(p))}>
+                  <Icon name={p} /><span className="navlabel">{p}</span>
+                  {p === "Approvals" && pending > 0 && <span className="badge" title={`${pending} waiting for you`}>{pending}</span>}
+                </a>
+              ))}
+            </div>
+          ))}
+          <div className="navgroup nav-end">
+            <a href={href("Settings")} title={mini ? "Settings" : undefined} className={"navlink" + (page === "Settings" ? " on" : "")} aria-current={page === "Settings" ? "page" : undefined} onClick={linkClick(href("Settings"))}><Icon name="Settings" /><span className="navlabel">Settings</span></a>
+            <button className="navlink" title={mini ? "Sign out" : undefined} onClick={onSignOut}><Icon name="Sign out" /><span className="navlabel">Sign out</span></button>
+          </div>
+        </nav>
+      </aside>
+      <div className="frame">
+        <header className="topbar">
+          <button className="burger" onClick={toggleMini} aria-label={mini ? "Expand the sidebar" : "Collapse the sidebar"} aria-pressed={mini}><Icon name="Menu" /></button>
           <TopBar pending={pending}
             onBell={() => navigate(href("Approvals"))}
             onNew={() => navigate(href("Developer", ["new"]))}
             onOpen={(h) => navigate(
               h.kind === "Work item" ? href("Developer", [h.id]) : h.kind === "Agent" ? href("Agents", [h.id])
               : h.kind === "Team" ? href("Teams", [h.id]) : href("Evidence", [], { task: h.id }))} />
-          <span className="mast-links">
-            <a href={href("Settings")} className={"navlink" + (page === "Settings" ? " on" : "")} aria-current={page === "Settings" ? "page" : undefined} onClick={linkClick(href("Settings"))}>Settings</a>
-            <button className="navlink" onClick={onSignOut}>Sign out</button>
-          </span>
-        </div>
-        <nav className="sections" aria-label="Sections">
-          {GROUPS.map((g) => (
-            <div className="sec-group" key={g.title}>
-              <span className="sec-title">{g.title}</span>
-              {g.items.map((p) => (
-                <a key={p} href={href(p)} className={"navlink" + (p === page ? " on" : "")} aria-current={p === page ? "page" : undefined} onClick={linkClick(href(p))}>
-                  {p}{p === "Approvals" && pending > 0 && <sup className="badge" title={`${pending} waiting for you`}>{pending}</sup>}
-                </a>
-              ))}
+        </header>
+        <main>
+          {page && page !== "Dashboard" && (
+            <div className="crumbs" role="navigation" aria-label="Breadcrumb">
+              <a href={href("Dashboard")} onClick={linkClick(href("Dashboard"))}>Home</a>
+              {group && <><span aria-hidden>›</span><span>{group}</span></>}
+              <span aria-hidden>›</span><span aria-current="page">{page}</span>
             </div>
-          ))}
-        </nav>
-      </header>
-      <main>
+          )}
         {page === null && <NotFound path={route.path} />}
         {page === "Dashboard" && <Dashboard live={live} route={route} go={(p) => navigate(p.startsWith("/") ? p : href(p as Page))} />}
         {page === "Monitor" && <Monitor live={live} />}
@@ -130,7 +166,8 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         {page === "Evidence" && <Evidence live={live} route={route} />}
         {page === "Access" && <Access />}
         {page === "Settings" && <Settings />}
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

@@ -29,7 +29,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5199/api/status
 | `GET /api/provider-keys` | Providers that are cloud or name an `ApiKeyEnv`: `source` is `environment`, `stored` or `none`, plus a 4-character hint. Never the key. |
 | `PUT /api/provider-keys/{name}` | `{ key }` stores it encrypted. |
 | `DELETE /api/provider-keys/{name}` | Removes the stored key. |
-| `POST /api/provider-keys/reset` | Moves `provider-keys.json` and `secrets.key` aside as dated backups in the data folder (`*.reset-<time>`, never deleted) and starts with no stored keys. For key files that cannot be used as they are. Returns `{ backups[] }`. |
+| `POST /api/provider-keys/reset` | Moves `provider-keys.json` and `secrets.key` aside as dated backups in the data folder (`*.reset-<time>`, never deleted) and starts with no stored keys. Leftover `*.tmp` files are moved too. All or nothing: if one move fails, the others are put back. For key files that are damaged, missing or a folder: those errors (400) carry `"code": "provider_keys_damaged"`. A permissions or disk error has no code; fix the files' ownership instead of resetting. Returns `{ backups[] }`. |
 
 A stored key is always used for its provider: if it cannot be read, calls to that provider stop with the reason rather than going out without it. Remove the stored key to call the provider without one.
 
