@@ -11,7 +11,7 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
     <>
       <h2>Dashboard</h2>
       <Err e={status.error ?? tasks.error ?? items.error} />
-      <div className="row">
+      <div className="row cards">
         <div className="card grow"><b>Ollama (local)</b><div>{s?.ollama.reachable ? <span className="pill ok">reachable {s.ollama.version}</span> : <span className="pill bad">not reachable</span>}</div>
           <div className="dim">{s?.ollama.models.filter((m: any) => !m.remote).length ?? 0} local models{s?.ollama.models.some((m: any) => m.remote) ? " · cloud models are listed but blocked" : ""}</div></div>
         <div className="card grow"><b>Container runtime</b><div>{s?.docker.available ? <span className="pill ok">docker {s.docker.version}</span> : <span className="pill bad">unavailable</span>}</div>

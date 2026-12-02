@@ -28,3 +28,6 @@ pre { background:#0f1217; border:1px solid var(--line); border-radius:6px; paddi
 .kind-Claimed { color:var(--warn); } .kind-Observed { color:var(--dim); } .kind-Executed { color:var(--accent); } .kind-Verified { color:var(--ok); font-weight:600; }
 .login { max-width:420px; margin:12vh auto; }
 .banner { background:#3d3417; color:var(--warn); padding:6px 12px; border-radius:6px; margin-bottom:12px; font-size:13px; }
+a { color: var(--accent); }
+.row.cards { align-items: stretch; }
+.row.cards > .card { margin-bottom: 0; }
