@@ -148,19 +148,21 @@ public static class Endpoints
         api.MapGet("/settings", (IProviderKeyStore keys, IOptions<AutonomixOptions> o) =>
         {
             var v = o.Value;
-            // A stored key counts only if it can be decrypted now. A damaged key file must not take the whole page down.
-            string? StoredKeyProblem(string name)
+            // A stored key counts only if it can be decrypted now, and each is read once. A damaged key file must not take the
+            // whole page down, and its error is shown only where a stored key is what the provider would use.
+            var keyState = v.Providers.DistinctBy(p => p.Name).ToDictionary(p => p.Name, p =>
             {
-                try { return keys.Get(name) != null ? null : "none stored"; }
-                catch (ProviderException e) { return e.Message; }
-            }
+                var envSet = p.ApiKeyEnv.Length > 0 && Environment.GetEnvironmentVariable(p.ApiKeyEnv) is { Length: > 0 };
+                if (envSet) return (set: true, error: (string?)null);
+                try { return (set: keys.Get(p.Name) != null || p.ApiKeyEnv.Length == 0, error: null); }
+                catch (Exception e) { return (set: p.ApiKeyEnv.Length == 0, error: p.ApiKeyEnv.Length > 0 || p.Cloud ? e.Message : null); }
+            });
             return new
             {
                 editable = false,
                 note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
                 v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud, v.Wiki,
-                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = x.ApiKeyEnv.Length == 0 || Environment.GetEnvironmentVariable(x.ApiKeyEnv) is { Length: > 0 } || StoredKeyProblem(x.Name) == null,
-                    storedKeyError = StoredKeyProblem(x.Name) is { } why && why != "none stored" ? why : null }),
+                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = keyState[x.Name].set, storedKeyError = keyState[x.Name].error }),
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
         });

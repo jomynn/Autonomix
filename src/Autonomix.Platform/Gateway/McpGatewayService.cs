@@ -59,9 +59,12 @@ public sealed partial class McpGatewayService
     private readonly SemaphoreSlim _slots;
     private readonly ConcurrentDictionary<string, Queue<DateTime>> _calls = new();
 
-    public McpGatewayService(IDbContextFactory<AutonomixDb> factory, IModelProvider models, EvidenceService evidence, AgentService agents, IOptions<AutonomixOptions> opts)
+    private readonly Microsoft.Extensions.Logging.ILogger? _log;
+
+    public McpGatewayService(IDbContextFactory<AutonomixDb> factory, IModelProvider models, EvidenceService evidence, AgentService agents, IOptions<AutonomixOptions> opts,
+        Microsoft.Extensions.Logging.ILogger<McpGatewayService>? log = null)
     {
-        _factory = factory; _models = models; _evidence = evidence; _agents = agents; _opts = opts.Value;
+        _factory = factory; _models = models; _evidence = evidence; _agents = agents; _opts = opts.Value; _log = log;
         _slots = new SemaphoreSlim(Math.Max(1, _opts.McpGateway.MaxConcurrentCalls));
     }
 
@@ -198,7 +201,11 @@ public sealed partial class McpGatewayService
                 tokenId = caller.TokenId, tokenName = caller.TokenName, inputChars = message?.Length ?? 0, ok = false, error,
             }, CancellationToken.None);
         }
-        catch (Exception) { /* see above */ }
+        catch (Exception e)
+        {
+            if (_log != null) Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(_log, e,
+                "MCP gateway: could not record a refused call to tool {Tool} by token {TokenId}; the refusal was still returned", Cut(toolName, 64), caller.TokenId);
+        }
     }
 
     /// <summary>Cuts at most <paramref name="max"/> characters without splitting a surrogate pair (an emoji, say).</summary>
