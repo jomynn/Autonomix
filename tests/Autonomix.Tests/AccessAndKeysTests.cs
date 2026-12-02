@@ -283,6 +283,70 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    [Fact]
+    public void Setting_a_key_never_silently_orphans_the_other_stored_keys()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var s = Store(dir);
+            s.Set("a", "key-a-abcdef123456");
+            s.Set("b", "key-b-abcdef123456");
+            var secret = Path.Combine(dir, "secrets.key");
+            File.Move(secret, secret + ".away");
+
+            // a new master key would make b unreadable for good: refused, nothing written
+            var e = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("a", "new-key-a-abcdef1234"));
+            Assert.Contains("secrets.key is missing", e.Message);
+            Assert.False(File.Exists(secret));
+
+            // putting the old key back restores both
+            File.Move(secret + ".away", secret);
+            Assert.Equal("key-b-abcdef123456", Store(dir).Get("b"));
+
+            // with only its own entry left, replacing that key may start a new master key
+            Store(dir).Remove("b");
+            File.Delete(secret);
+            Store(dir).Set("a", "new-key-a-abcdef1234");
+            Assert.Equal("new-key-a-abcdef1234", Store(dir).Get("a"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void One_wrongly_typed_entry_damages_only_itself_and_unreadable_files_are_the_stores_error()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var s = Store(dir);
+            s.Set("good", "good-key-abcdef123456");
+            var keysFile = Path.Combine(dir, "provider-keys.json");
+            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(keysFile))!;
+            root["Keys"]!["bad"] = System.Text.Json.Nodes.JsonNode.Parse("{\"Nonce\":5}");
+            File.WriteAllText(keysFile, root.ToJsonString());
+
+            Assert.Equal("good-key-abcdef123456", Store(dir).Get("good"));
+            Assert.Contains("damaged", Assert.Throws<ProviderException>(() => Store(dir).Get("bad")).Message);
+            Assert.Equal(new[] { "bad", "good" }, Store(dir).List().Select(k => k.Provider));
+            Store(dir).Set("bad", "fixed-key-abcdef123456");                 // replacing the damaged entry works
+            Assert.Equal("fixed-key-abcdef123456", Store(dir).Get("bad"));
+            Assert.Equal("good-key-abcdef123456", Store(dir).Get("good"));
+
+            // Keys of the wrong type: the whole file is damaged (a clear error, not a crash)
+            File.WriteAllText(keysFile, "{\"Keys\":5}");
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
+
+            // a folder where the key file should be: the store's error (400), not a 500
+            File.Delete(keysFile);
+            Directory.CreateDirectory(keysFile);
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("x", "some-key-abcdef123456"));
+            Assert.Throws<ProviderException>(() => Store(dir).Get("good"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     [Theory]
     [InlineData("GET", "/api/agents", "read")]
     [InlineData("HEAD", "/api/evidence", "read")]
