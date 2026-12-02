@@ -28,7 +28,7 @@ public sealed class PolicyEngine
         var grants = agent.GetGrants();
 
         // 1. Role ceiling: whatever is stored in the agent's grants, a reviewer can only read and review.
-        if (!ToolNames.RoleMayUse(agent.Role, tool.Name))
+        if (!ToolNames.RoleMayUse(agent.Role, tool.Name, tool.Kind))
             return Deny($"role {agent.Role} may not use {tool.Name}");
 
         // 2. Explicit grant.
@@ -37,6 +37,15 @@ public sealed class PolicyEngine
         // 3. Review tools exist only inside review tasks.
         if (tool.Kind == ToolKind.Review && ctx.Task.Kind != TaskKind.Review)
             return Deny($"{tool.Name} can only be used in a review task");
+
+        // 3b. Tools from MCP servers: the feature must be on, and the tool must say it can run (server approved and unchanged).
+        // An External tool that is not an IExternalTool has no way to say so and is refused.
+        if (tool.Kind == ToolKind.External)
+        {
+            if (!_opts.Mcp.Enabled) return Deny("MCP tools are turned off");
+            if (tool is not IExternalTool ext) return Deny($"{tool.Name} is not a recognised external tool");
+            if (ext.BlockedReason is { } why) return Deny(why);
+        }
 
         // 4. Workspace state.
         if (tool.Kind == ToolKind.Write)
@@ -70,7 +79,9 @@ public sealed class PolicyEngine
 
         // 7. Approval.
         // A hand-off starts work for another agent, so the Owner always approves it, whatever the grants say.
-        var needs = grants.ApprovalRequired.Contains(tool.Name) || profile?.RequiresApproval == true || tool.Kind == ToolKind.Delegate;
+        // An MCP tool needs approval on every call unless the Owner allowed that one tool to run without it.
+        var needs = grants.ApprovalRequired.Contains(tool.Name) || profile?.RequiresApproval == true || tool.Kind == ToolKind.Delegate
+            || (tool is IExternalTool e && e.RequiresApproval);
         return needs
             ? new PolicyDecision(PolicyOutcome.RequireApproval, "the Owner must approve this call", call)
             : new PolicyDecision(PolicyOutcome.Allow, "allowed", call);

@@ -17,7 +17,7 @@ const body = (d: Draft) => ({ name: d.name, role: d.role, model: d.model, instru
   grants: { tools: d.tools, runProfiles: d.runProfiles, approvalRequired: d.approvalRequired.filter((t) => d.tools.includes(t)) },
   maxIterations: d.maxIterations, maxToolCalls: d.maxToolCalls, maxDurationSeconds: d.maxDurationSeconds, toolTimeoutSeconds: d.toolTimeoutSeconds });
 
-const kindColour: Record<string, string> = { Read: "info", Write: "warn", Execute: "bad", Review: "ok" };
+const kindColour: Record<string, string> = { Read: "info", Write: "warn", Execute: "bad", Review: "ok", External: "model" };
 
 export function Agents() {
   const agents = useLoad(() => get("/agents"), []);

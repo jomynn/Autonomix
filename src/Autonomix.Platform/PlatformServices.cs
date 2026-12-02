@@ -10,6 +10,7 @@ using Autonomix.Platform.Execution;
 using Autonomix.Platform.Policy;
 using Autonomix.Platform.Approvals;
 using Autonomix.Platform.Workspaces;
+using Autonomix.Platform.Mcp;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -55,6 +56,10 @@ public static class PlatformServices
         s.AddSingleton<ITool, HandOffTool>();
         s.AddSingleton<ScheduleService>();
         s.AddHostedService<ScheduleRunner>();
+        // MCP: registered always, inert unless Autonomix:Mcp:Enabled is true.
+        s.TryAddSingleton<IMcpSessionFactory, DockerMcpSessionFactory>();
+        s.AddSingleton<McpService>();
+        s.AddSingleton<IToolSource, McpToolSource>();
         s.AddSingleton<ToolRegistry>();
         s.AddSingleton<IToolExecutor, ToolExecutor>();
         s.AddSingleton<TaskEngine>();

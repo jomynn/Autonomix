@@ -23,11 +23,15 @@ public sealed class AgentService
     private readonly EvidenceService _evidence;
     private readonly AutonomixOptions _opts;
 
-    public AgentService(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence, IOptions<AutonomixOptions> opts)
+    private readonly Tools.IToolSource[] _sources;
+
+    public AgentService(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence, IOptions<AutonomixOptions> opts,
+        IEnumerable<Tools.IToolSource>? sources = null)
     {
         _factory = factory;
         _evidence = evidence;
         _opts = opts.Value;
+        _sources = sources?.ToArray() ?? [];
     }
 
     public async Task<List<AgentProfile>> ListAsync(CancellationToken ct = default)
@@ -72,6 +76,14 @@ public sealed class AgentService
 
         foreach (var t in i.Grants.Tools)
         {
+            if (ToolNames.IsMcpName(t))
+            {
+                // Only a tool the Owner has pinned from an approved server can be granted. The policy engine re-checks on every call.
+                var tool = _sources.SelectMany(s => s.Current()).FirstOrDefault(x => x.Name == t);
+                if (tool is not Tools.IExternalTool ext || ext.BlockedReason != null) throw new AgentValidationException($"unknown or unavailable MCP tool '{t}'");
+                if (!ToolNames.RoleMayUse(i.Role, t, tool.Kind)) throw new AgentValidationException($"role {i.Role} may not hold tool '{t}'");
+                continue;
+            }
             if (!ToolNames.Kinds.ContainsKey(t)) throw new AgentValidationException($"unknown tool '{t}'");
             if (!ToolNames.RoleMayUse(i.Role, t)) throw new AgentValidationException($"role {i.Role} may not hold tool '{t}'");
         }

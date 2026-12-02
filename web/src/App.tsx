@@ -5,6 +5,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { Agents } from "./pages/Agents";
 import { Monitor } from "./pages/Monitor";
 import { Schedules } from "./pages/Schedules";
+import { McpServers } from "./pages/McpServers";
 import { Teams } from "./pages/Teams";
 import { Chat } from "./pages/Chat";
 import { Developer } from "./pages/Developer";
@@ -12,12 +13,12 @@ import { Approvals } from "./pages/Approvals";
 import { Evidence } from "./pages/Evidence";
 import { Settings } from "./pages/Settings";
 
-const pages = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "Chat", "Developer", "Approvals", "Evidence", "Settings"] as const;
+const pages = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "MCP servers", "Chat", "Developer", "Approvals", "Evidence", "Settings"] as const;
 type Page = (typeof pages)[number];
 
 const GROUPS: { title: string; items: Page[] }[] = [
   { title: "Operations", items: ["Dashboard", "Monitor"] },
-  { title: "Build", items: ["Agents", "Teams", "Schedules"] },
+  { title: "Build", items: ["Agents", "Teams", "Schedules", "MCP servers"] },
   { title: "Work", items: ["Chat", "Developer"] },
   { title: "Governance", items: ["Approvals", "Evidence"] },
 ];
@@ -29,6 +30,7 @@ const ICON: Record<string, string> = {
   Agents: "M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4 3.6-6 8-6s8 2 8 6",
   Teams: "M8 8a3 3 0 100-6 3 3 0 000 6zM16 10a3 3 0 100-6 3 3 0 000 6zM2 20c0-3 2.7-5 6-5s6 2 6 5M14 15c3 0 8 .5 8 5",
   Schedules: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+  "MCP servers": "M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4",
   Chat: "M4 5h16v11H9l-5 4z",
   Developer: "M9 7l-5 5 5 5M15 7l5 5-5 5",
   Approvals: "M5 12l4 4 10-10",
@@ -120,6 +122,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         {page === "Agents" && <Agents />}
         {page === "Teams" && <Teams />}
         {page === "Schedules" && <Schedules />}
+        {page === "MCP servers" && <McpServers />}
         {page === "Chat" && <Chat live={live} />}
         {page === "Developer" && <Developer live={live} />}
         {page === "Approvals" && <Approvals live={live} />}
