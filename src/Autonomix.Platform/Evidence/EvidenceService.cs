@@ -96,4 +96,13 @@ public sealed class EvidenceService
         if (beforeId != null) q = q.Where(x => x.Id < beforeId);
         return await q.OrderByDescending(x => x.Id).Take(Math.Clamp(take, 1, 500)).ToListAsync(ct);
     }
+
+    /// <summary>The access log: access-token use, MCP gateway calls and publications, and pre-merge audits.</summary>
+    public async Task<List<EvidenceRecord>> ListActivityAsync(int take, CancellationToken ct = default)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        return await db.Evidence.AsNoTracking()
+            .Where(x => x.Type.StartsWith("access_token.") || x.Type.StartsWith("mcp_gateway.") || x.Type.StartsWith("audit_"))
+            .OrderByDescending(x => x.Id).Take(Math.Clamp(take, 1, 500)).ToListAsync(ct);
+    }
 }

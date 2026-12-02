@@ -68,6 +68,8 @@ public static class PlatformServices
         s.TryAddSingleton<IMcpSessionFactory, DockerMcpSessionFactory>();
         s.AddSingleton<McpService>();
         s.AddSingleton<IToolSource, McpToolSource>();
+        // MCP gateway (clients call Owner-published agents): registered always, inert unless Autonomix:McpGateway:Enabled is true.
+        s.AddSingleton<Autonomix.Platform.Gateway.McpGatewayService>();
         s.AddSingleton<ToolRegistry>();
         s.AddSingleton<IToolExecutor, ToolExecutor>();
         s.AddSingleton<TaskEngine>();

@@ -34,6 +34,37 @@ public sealed class AutonomixOptions
 
     /// <summary>Long-term memory: each agent's own wiki of markdown pages. Off unless the Owner turns it on in configuration.</summary>
     public WikiOptions Wiki { get; set; } = new();
+
+    /// <summary>Lets local MCP clients (a Roblox Studio plugin, Claude Desktop, scripts) call Owner-published agents. Off unless the Owner turns it on.</summary>
+    public McpGatewayOptions McpGateway { get; set; } = new();
+
+    /// <summary>The local audit a work item must pass, on its current diff, before the Owner can accept it.</summary>
+    public AuditOptions Audit { get; set; } = new();
+}
+
+public sealed class McpGatewayOptions
+{
+    /// <summary>Master switch. Off: POST /mcp answers 404 and nothing can be published.</summary>
+    public bool Enabled { get; set; }
+    public int MaxPublished { get; set; } = 20;
+    /// <summary>Calls one access token may make per minute (initialize and tools/list included). Over it: HTTP 429.</summary>
+    public int CallsPerMinutePerToken { get; set; } = 30;
+    /// <summary>Model calls running at once across all clients, so a game in a loop cannot starve the local model. Extra calls wait, then fail.</summary>
+    public int MaxConcurrentCalls { get; set; } = 2;
+    public int CallTimeoutSeconds { get; set; } = 60;
+    public int MaxRequestBytes { get; set; } = 65_536;
+    public int MaxOutputChars { get; set; } = 8_000;
+}
+
+public sealed class AuditOptions
+{
+    /// <summary>When true (default), accepting a work item needs a passed audit of the exact diff in the worktree now.</summary>
+    public bool Required { get; set; } = true;
+    /// <summary>Model for the security review. Empty: Ollama's default model. It must be local: cloud models and cloud fallbacks are refused.</summary>
+    public string Model { get; set; } = "";
+    /// <summary>The diff given to the model is cut at this many characters; a cut diff is reported and fails the review.</summary>
+    public int MaxDiffChars { get; set; } = 60_000;
+    public int TimeoutSeconds { get; set; } = 300;
 }
 
 public sealed class WikiOptions

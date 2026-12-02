@@ -32,7 +32,9 @@ public static class AccessScopes
     public const string Read = "read";
     public const string TasksCreate = "tasks:create";
     public const string WorkItemsRun = "work-items:run";
-    public static readonly string[] All = [Read, TasksCreate, WorkItemsRun];
+    /// <summary>Only POST /mcp (the MCP gateway). Grants nothing under /api.</summary>
+    public const string McpInvoke = "mcp:invoke";
+    public static readonly string[] All = [Read, TasksCreate, WorkItemsRun, McpInvoke];
 }
 
 public sealed class AccessTokenException(string message) : Exception(message);

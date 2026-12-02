@@ -156,7 +156,7 @@ public class InsightsTests
             .Call("replace_in_file", new { path = "src/calc.py", old_text = "return a - b", new_text = "return a + b" })
             .Call("run_profile", new { profile = "py" }).Say("fixed")
             .Call("submit_review", new { verdict = "pass", summary = "ok", findings = "" }).Say("reviewed");
-        using var h = Host(p);
+        using var h = Host(p, o => o.Audit.Required = false);   // the audit gate has its own tests
         await h.StartEngineAsync();
         await h.Get<AgentService>().SeedDefaultsAsync();
         var repo = await RepoFixture.CreateDisposableRepoAsync(Path.Combine(h.DataDir, "repos"));

@@ -429,10 +429,26 @@ public sealed class WorkItemService : ITaskListener
         await _evidence.AppendAsync(EvidenceKind.Observed, ready ? "work_item_ready_for_owner" : "work_item_needs_work", wi.DeveloperTaskId, new { wi.Id, current }, ct);
     }
 
+    /// <summary>Stores an audit report. Written only by <see cref="AuditService"/>, never by an agent.</summary>
+    public Task SaveAuditAsync(string id, AuditReport r, CancellationToken ct) => UpdateAsync(id, w =>
+    {
+        w.AuditJson = JsonSerializer.Serialize(r, JsonOpts.Default);
+        w.AuditPassed = r.Passed;
+        w.AuditedDiffSha = r.DiffSha;
+    }, ct);
+
     public async Task<WorkItem> RecordOwnerDecisionAsync(string id, bool accept, string note, string by, CancellationToken ct = default)
     {
         var wi = await GetAsync(id, ct) ?? throw new WorkItemException("unknown work item");
         if (accept && wi.Status != WorkItemStatus.ReadyForOwner) throw new WorkItemException("only a work item that is ready for the Owner can be accepted");
+        if (accept && _opts.Audit.Required)
+        {
+            var current = (await DiffAsync(wi, ct)).Sha;
+            if (wi.AuditPassed != true || wi.AuditedDiffSha != current)
+                throw new WorkItemException(wi.AuditedDiffSha == null ? "run the local audit first: accepting needs a passed audit of the current diff"
+                    : wi.AuditedDiffSha != current ? "the worktree changed after the audit; run the local audit again"
+                    : "the local audit did not pass; it must pass before this work item can be accepted");
+        }
         await UpdateAsync(id, w => { w.OwnerDecision = accept ? "accepted" : "rejected"; w.OwnerNote = note; }, ct);
         await _evidence.AppendAsync(EvidenceKind.Observed, accept ? "owner_accepted_work_item" : "owner_rejected_work_item", wi.DeveloperTaskId, new { wi.Id, wi.Branch, note, by }, ct);
         return (await GetAsync(id, ct))!;

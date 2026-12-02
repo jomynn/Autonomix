@@ -36,6 +36,11 @@ public sealed record TeamDto(string Name, string? Description, string DeveloperA
 public sealed record OwnerDecisionDto(bool Accept, string? Note);
 public sealed record AccessTokenDto(string Name, string[] Scopes, int ExpiresInDays);
 public sealed record ProviderKeyDto(string Key);
+public sealed record PublishDto(string ToolName, string Description, string AgentId, bool Enabled = true, int MaxInputChars = 2_000)
+{
+    public Autonomix.Platform.Gateway.PublishInput ToInput() => new(ToolName ?? "", Description ?? "", AgentId ?? "", Enabled, MaxInputChars);
+}
+public sealed record GatewayTestDto(string Message);
 public sealed record McpServerDto(string Name, string? Description, string Image, string[]? Command, Dictionary<string, string>? Env,
     McpTransport Transport = McpTransport.Stdio, int MemoryMb = 256, double Cpus = 0.5, int CallTimeoutSeconds = 30, int MaxResultChars = 12_000)
 {
@@ -55,6 +60,12 @@ public static class Endpoints
     /// <summary>Reads an OpenAI-style model list. Returns null for anything that is not that shape.</summary>
     public static List<string>? ParseModelList(string text) => Autonomix.Platform.Providers.ModelList.Parse(text);
 
+    private static object GatewayView(Autonomix.Platform.Gateway.PublishedAgent p) => new
+    {
+        p.Id, p.ToolName, p.Description, p.AgentId, p.Enabled, p.MaxInputChars, p.CreatedAt, p.UpdatedAt,
+        definition = McpGatewayEndpoint.ToolJson(p),
+    };
+
     public static void Map(WebApplication app)
     {
         app.UseExceptionHandler(b => b.Run(async ctx =>
@@ -62,7 +73,7 @@ public static class Endpoints
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             var (status, msg) = e switch
             {
-                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -157,6 +168,8 @@ public static class Endpoints
             var c = await s.CreateAsync(d.Name, d.Scopes ?? [], d.ExpiresInDays, ct);
             return new { token = TokenView(c.Token), secret = c.Secret };
         });
+        // Every use of an access token, every MCP gateway call and every pre-merge audit, newest first.
+        api.MapGet("/access-tokens/activity", async (EvidenceService ev, int? take, CancellationToken ct) => await ev.ListActivityAsync(take ?? 200, ct));
         api.MapDelete("/access-tokens/{id}", async (string id, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) => TokenView(await s.RevokeAsync(id, ct)));
 
         api.MapGet("/provider-keys", (IOptions<AutonomixOptions> o, IProviderKeyStore keys) =>
@@ -215,6 +228,24 @@ public static class Endpoints
         })));
 
         // MCP servers: registered, probed and approved by the Owner only. Every route refuses while Autonomix:Mcp:Enabled is false.
+        // ---- MCP gateway: the Owner publishes agents that local MCP clients may call at POST /mcp (see McpGatewayEndpoint)
+        api.MapGet("/mcp-gateway", async (Autonomix.Platform.Gateway.McpGatewayService g, HttpContext ctx, CancellationToken ct) => new
+        {
+            enabled = g.Enabled,
+            endpoint = $"http://{ctx.Request.Host}/mcp",
+            limits = g.Options,
+            tools = (await g.ListAsync(ct)).Select(GatewayView),
+        });
+        api.MapPost("/mcp-gateway/tools", async (PublishDto d, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) => GatewayView(await g.PublishAsync(d.ToInput(), ct)));
+        api.MapPut("/mcp-gateway/tools/{id}", async (string id, PublishDto d, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) => GatewayView(await g.UpdateAsync(id, d.ToInput(), ct)));
+        api.MapDelete("/mcp-gateway/tools/{id}", async (string id, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) => { await g.DeleteAsync(id, ct); return Results.NoContent(); });
+        // The Owner tries a published tool exactly as a client would call it (same model call, same limits, recorded as caller "owner").
+        api.MapPost("/mcp-gateway/tools/{name}/test", async (string name, GatewayTestDto d, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) =>
+        {
+            try { return Results.Ok(new { ok = true, text = await g.CallAsync(name, d.Message, new(null, null), ct) }); }
+            catch (Autonomix.Platform.Gateway.McpGatewayException e) { return Results.Ok(new { ok = false, text = e.Message }); }
+        });
+
         api.MapGet("/mcp/servers", async (McpService m, CancellationToken ct) => (await m.ListAsync(ct)).Select(McpView));
         api.MapPost("/mcp/servers", async (McpServerDto d, McpService m, CancellationToken ct) => McpView(new McpServerView(await m.CreateAsync(d.ToInput(), ct), [])));
         api.MapPost("/mcp/servers/{id}/probe", async (string id, McpService m, CancellationToken ct) =>
@@ -321,6 +352,7 @@ public static class Endpoints
             await w.GetAsync(id, ct) is { } x ? Results.Ok(await w.DiffAsync(x, ct)) : Results.NotFound());
         api.MapPost("/work-items/{id}/start", async (string id, WorkItemService w, CancellationToken ct) => await w.StartDeveloperAsync(id, ct));
         api.MapPost("/work-items/{id}/verify", async (string id, WorkItemService w, CancellationToken ct) => await w.VerifyAsync(id, ct));
+        api.MapPost("/work-items/{id}/audit", async (string id, AuditService a, CancellationToken ct) => await a.AuditAsync(id, ct));
         api.MapPost("/work-items/{id}/review", async (string id, WorkItemService w, CancellationToken ct) => await w.StartReviewAsync(id, ct));
         api.MapPost("/work-items/{id}/owner-decision", async (string id, OwnerDecisionDto d, WorkItemService w, CancellationToken ct) =>
             await w.RecordOwnerDecisionAsync(id, d.Accept, d.Note ?? "", "owner", ct));
@@ -340,7 +372,7 @@ public static class Endpoints
         {
             app.UseDefaultFiles();
             app.UseStaticFiles();
-            app.MapFallbackToFile("{*path:nonfile:regex(^(?!(api|hub)(/|$)))}", "index.html");
+            app.MapFallbackToFile("{*path:nonfile:regex(^(?!(api|hub|mcp)(/|$)))}", "index.html");
         }
     }
 

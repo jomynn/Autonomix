@@ -16,6 +16,7 @@ public static class DeveloperServices
         s.AddSingleton<GitService>();
         s.AddSingleton<TeamService>();
         s.AddSingleton<WorkItemService>();
+        s.AddSingleton<AuditService>();
         s.AddSingleton<ITaskListener>(sp => sp.GetRequiredService<WorkItemService>());
         s.AddSingleton<ITool, GetDiffTool>();
         s.AddSingleton<ITool, GetVerificationTool>();
