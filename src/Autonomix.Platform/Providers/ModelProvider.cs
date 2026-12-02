@@ -26,6 +26,9 @@ public sealed record LocalModel(string Name, long SizeBytes, bool Remote);
 
 public class ProviderException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>A provider that needs a key has none: not set in its environment variable, none stored. Nothing is broken; a key is just missing.</summary>
+public sealed class NoApiKeyException(string message) : ProviderException(message);
+
 /// <summary>The reply stopped at the output limit. A request/size problem, not an outage, so it never triggers failover.</summary>
 public sealed class OutputLimitException(string message) : ProviderException(message);
 

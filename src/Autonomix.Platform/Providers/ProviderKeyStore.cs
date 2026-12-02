@@ -22,8 +22,16 @@ public sealed record StoredKeyInfo(string Provider, string? Hint, DateTime Updat
 /// <summary>
 /// The key store's own files are unusable. From the key-management API it is a request error (400) saying what to do; where a key is
 /// read for a model call (<see cref="ProviderKeyStore.Get"/>) it becomes a <see cref="ProviderException"/> like any provider failure.
+/// <see cref="Damaged"/> is set only when one of the files is damaged, missing or a folder: the case that "Reset stored keys" fixes.
+/// A file that cannot be read (permissions, a disk error) is not damaged, and resetting would throw healthy keys away.
 /// </summary>
-public sealed class ProviderKeyStoreException(string message) : Exception(message);
+public sealed class ProviderKeyStoreException(string message, bool damaged = false) : Exception(message)
+{
+    public bool Damaged { get; } = damaged;
+    /// <summary>Where the Owner manages stored keys. Every message that sends them there uses this.</summary>
+    public const string Page = "Governance → Access → Provider API keys";
+    internal const string ResetAdvice = "Use \"Reset stored keys\" in " + Page + " (it keeps both files as backups), then enter the keys again.";
+}
 
 /// <summary>
 /// Keys are encrypted with AES-256-GCM in <c>provider-keys.json</c> in the data folder, under a random master key in
@@ -62,7 +70,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
                 var m = Load();
                 if (!m.Keys.TryGetValue(provider, out var e)) return null;
                 if (!Usable(e))
-                    throw new ProviderKeyStoreException($"the entry for '{provider}' in provider-keys.json is damaged. Enter the key again in Access & keys.");
+                    throw new ProviderKeyStoreException($"the entry for '{provider}' in provider-keys.json is damaged. Enter the key again in {ProviderKeyStoreException.Page}.");
                 var cipher = Convert.FromBase64String(e.Cipher);
                 var plain = new byte[cipher.Length];
                 using var aes = new AesGcm(MasterKey(create: false), 16);
@@ -75,7 +83,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             {
                 throw new ProviderException(x is ProviderKeyStoreException
                     ? $"the stored key for provider '{provider}' cannot be read: {x.Message}"
-                    : $"the stored key for provider '{provider}' cannot be read (the data folder's secrets.key changed or the file was edited); enter the key again in Settings → Access & keys");
+                    : $"the stored key for provider '{provider}' cannot be read (the data folder's secrets.key changed or the file was edited); enter the key again in {ProviderKeyStoreException.Page}");
             }
         }
     }
@@ -111,7 +119,14 @@ public sealed class ProviderKeyStore : IProviderKeyStore
     public IReadOnlyList<StoredKeyInfo> List()
     {
         // A damaged entry (null, or missing fields) is still listed, so the Owner can see it and replace or remove it.
-        lock (_lock) return FileAccess(() => Load().Keys.Select(kv => new StoredKeyInfo(kv.Key, kv.Value?.Hint, kv.Value?.UpdatedAt ?? default)).OrderBy(x => x.Provider).ToList());
+        // If keys are stored, secrets.key must be there to read them: a missing or damaged one is reported here, so the page that
+        // lists the keys says what the model calls say, instead of looking healthy.
+        lock (_lock) return FileAccess(() =>
+        {
+            var m = Load();
+            if (m.Keys.Values.Any(Usable)) MasterKey(create: false);
+            return m.Keys.Select(kv => new StoredKeyInfo(kv.Key, kv.Value?.Hint, kv.Value?.UpdatedAt ?? default)).OrderBy(x => x.Provider).ToList();
+        });
     }
 
     public IReadOnlyList<string> Reset()
@@ -122,8 +137,16 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             // under), plus temporary files an interrupted write left behind (secrets.key.tmp can hold an old master key).
             var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture);
             var present = new[] { _file, _keyFile, _file + ".tmp", _keyFile + ".tmp" }.Where(f => File.Exists(f) || Directory.Exists(f));
-            return MoveAllOrNothing(present.Select(f => (f, $"{f}.reset-{stamp}")).ToList(), MovePath);
+            return MoveAllOrNothing(present.Select(f => (f, BackupName(f, stamp))).ToList(), MovePath);
         });
+    }
+
+    /// <summary><c>{path}.reset-{stamp}</c>, or with <c>-2</c>, <c>-3</c>… added when that name is taken (two resets in the same millisecond).</summary>
+    public static string BackupName(string path, string stamp)
+    {
+        var name = $"{path}.reset-{stamp}";
+        for (var i = 2; File.Exists(name) || Directory.Exists(name); i++) name = $"{path}.reset-{stamp}-{i}";
+        return name;
     }
 
     private static void MovePath(string from, string to)
@@ -133,7 +156,8 @@ public sealed class ProviderKeyStore : IProviderKeyStore
 
     /// <summary>
     /// Moves each pair in order. If one fails, the ones already moved are moved back and the failure is rethrown: a half-done reset
-    /// would make every stored key look gone, with no record of where it went.
+    /// would make every stored key look gone, with no record of where it went. If a file cannot be moved back either, the error
+    /// names where it is now, so it can be moved back by hand.
     /// </summary>
     public static IReadOnlyList<string> MoveAllOrNothing(IReadOnlyList<(string From, string To)> moves, Action<string, string> move)
     {
@@ -142,11 +166,14 @@ public sealed class ProviderKeyStore : IProviderKeyStore
         {
             foreach (var m in moves) { move(m.From, m.To); done.Add(m); }
         }
-        catch
+        catch (Exception first)
         {
+            var stuck = new List<(string From, string To)>();
             foreach (var (from, to) in Enumerable.Reverse(done))
-                try { move(to, from); } catch { /* the original failure is what gets reported */ }
-            throw;
+                try { move(to, from); } catch { stuck.Add((from, to)); }
+            if (stuck.Count == 0) throw;
+            throw new ProviderKeyStoreException("the reset failed (" + first.GetType().Name + ": " + first.Message + ") and these files could not be put back. Move them back by hand: "
+                + string.Join("; ", stuck.Select(s => $"{s.To} → {s.From}")));
         }
         return done.Select(m => m.To).ToList();
     }
@@ -166,7 +193,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
     private FileModel Load()
     {
         // A folder in the file's place is not "no keys stored": the keys that were there are unreachable, and saying none are would hide it.
-        if (Directory.Exists(_file)) throw new ProviderKeyStoreException("provider-keys.json in the data folder is a folder, not a file. Use \"Reset stored keys\" on the Access page (it keeps both files as backups), then enter the keys again.");
+        if (Directory.Exists(_file)) throw new ProviderKeyStoreException("provider-keys.json in the data folder is a folder, not a file. " + ProviderKeyStoreException.ResetAdvice, damaged: true);
         if (!File.Exists(_file)) return new(1, new());
         // Read whole or not at all. Anything this store did not write (not an object, Keys missing or not an object, a field of the
         // wrong type, a provider listed twice) makes the file damaged, and a damaged file is never written back: rewriting what
@@ -176,7 +203,7 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             if (JsonSerializer.Deserialize<FileModel>(File.ReadAllText(_file), Strict) is { Keys: not null } m) return m;
         }
         catch (Exception x) when (x is JsonException or ArgumentException or NotSupportedException or InvalidOperationException) { /* damaged, below */ }
-        throw new ProviderKeyStoreException("provider-keys.json in the data folder is damaged, so stored provider keys cannot be read. Use \"Reset stored keys\" on the Access page (it keeps both files as backups), then enter the keys again.");
+        throw new ProviderKeyStoreException("provider-keys.json in the data folder is damaged, so stored provider keys cannot be read. " + ProviderKeyStoreException.ResetAdvice, damaged: true);
     }
 
     private static readonly JsonSerializerOptions Strict = new() { AllowDuplicateProperties = false };
@@ -219,12 +246,12 @@ public sealed class ProviderKeyStore : IProviderKeyStore
             // A key file left empty or short by an interrupted first write protects nothing yet: if no key is stored under it,
             // replace it. If keys are stored, they cannot be decrypted any more and the Owner has to enter them again.
             if (!create || Orphans(replacing))
-                throw new ProviderKeyStoreException("secrets.key in the data folder is damaged, so stored provider keys cannot be read. Use \"Reset stored keys\" on the Access page (it keeps both files as backups), then enter the keys again.");
+                throw new ProviderKeyStoreException("secrets.key in the data folder is damaged, so stored provider keys cannot be read. " + ProviderKeyStoreException.ResetAdvice, damaged: true);
         }
         // A new master key would leave every other stored key undecryptable for good (and break this one if the old secrets.key
         // came back). So it is made only when no other key is stored under the old one.
         else if (!create || Orphans(replacing))
-            throw new ProviderKeyStoreException("secrets.key is missing from the data folder, so stored provider keys cannot be read. Put it back, or use \"Reset stored keys\" on the Access page (it keeps both files as backups), then enter the keys again.");
+            throw new ProviderKeyStoreException("secrets.key is missing from the data folder, so stored provider keys cannot be read. Put it back if you have it. Otherwise: " + ProviderKeyStoreException.ResetAdvice, damaged: true);
         var key = RandomNumberGenerator.GetBytes(32);
         WriteAtomically(_keyFile, key);
         return key;
