@@ -97,13 +97,13 @@ function ProviderKeys() {
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const rows: any[] = data.data ?? [];
-  // Only the key store's own "damaged" refusal (400 naming one of its files) offers a reset. A network failure or an expired
-  // sign-in says nothing about the files, and resetting healthy files would throw every stored key away.
-  const damaged = data.error instanceof ApiError && data.error.status === 400 && /provider-keys\.json|secrets\.key/.test(data.error.message);
+  // Only the key store's own "damaged" refusal offers a reset. A permissions or disk error, a network failure or an expired sign-in
+  // says nothing is wrong with the files, and resetting healthy files would throw every stored key away.
+  const damaged = data.error instanceof ApiError && data.error.code === "provider_keys_damaged";
   return (
     <>
       <h3>Provider API keys</h3>
-      <Err e={(editing ? null : act.error) ?? data.error} />
+      <Err e={(editing ? null : act.error) ?? (damaged ? null : data.error)} />
       {(damaged || rows.length > 0) && (
         <div className={damaged ? "card" : "dim"} style={{ marginBottom: 8 }}>
           {damaged && <div style={{ marginBottom: 6 }}>The server says the stored key files cannot be used as they are: <i>{(data.error as ApiError).message}</i>. Resetting moves them aside as dated backups in the data folder (nothing is deleted); then enter the keys again.</div>}

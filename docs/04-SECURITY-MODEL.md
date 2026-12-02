@@ -156,7 +156,7 @@ The UI sign-in refuses an access token. *Tested:* the scope map (including case 
 expired and altered tokens, the 10-token cap, the secret absent from lists and evidence.
 **Limits:** tokens work on loopback only, like everything else; a token is a bearer secret, so anything that can read it can use it until it expires or is revoked.
 
-**Provider keys** can be entered in the UI (Access & keys) instead of only environment variables. They are encrypted with AES-256-GCM in
+**Provider keys** can be entered in the UI (Governance → Access → Provider API keys) instead of only environment variables. They are encrypted with AES-256-GCM in
 `<data>/provider-keys.json` under a random master key in `<data>/secrets.key`, both mode 0600, with the provider name bound in as associated data.
 The API never returns a key, only a last-4 hint; evidence records set/remove without the value. An environment variable, when set, is used instead.
 A stored key does not enable cloud use: the cloud gate (`AllowCloud`, decision Q3) is checked before any key is read.
