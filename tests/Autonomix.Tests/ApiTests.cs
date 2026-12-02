@@ -126,6 +126,10 @@ public class ApiTests : IClassFixture<ApiFixture>
         var bad = await c.PostAsJsonAsync("/api/tasks", new { agentId = dev, workspaceId = "nope", prompt = "hi" });
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
 
+        // listing the workspace root (no path) works; agents' own tools still require an explicit path
+        var root = await c.GetAsync($"/api/workspaces/{ws.GetProperty("id").GetString()}/files");
+        Assert.Equal(HttpStatusCode.OK, root.StatusCode);
+
         Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/tasks/none")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync("/api/workspaces/none/files")).StatusCode);
 

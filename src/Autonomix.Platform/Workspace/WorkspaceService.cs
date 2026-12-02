@@ -70,7 +70,7 @@ public sealed class WorkspaceService
     /// <summary>Directory listing for the UI. Same rules as the agent tools: hidden names are not listed.</summary>
     public List<FileEntry> List(Persistence.Workspace ws, string? rel)
     {
-        var r = PathGuard.Resolve(ws.RootPath, rel, Access.Read, [], allowRoot: true);
+        var r = PathGuard.Resolve(ws.RootPath, rel ?? "", Access.Read, [], allowRoot: true);   // the Owner's listing: no path means the root
         if (!r.Allowed) throw new UnauthorizedAccessException(r.Reason);
         if (!Directory.Exists(r.FullPath)) throw new DirectoryNotFoundException();
         var list = new List<FileEntry>();
