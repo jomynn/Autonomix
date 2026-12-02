@@ -10,6 +10,8 @@ using Autonomix.Platform.Execution;
 using Autonomix.Platform.Policy;
 using Autonomix.Platform.Approvals;
 using Autonomix.Platform.Workspaces;
+using Autonomix.Platform.Mcp;
+using Autonomix.Platform.Wiki;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -55,8 +57,19 @@ public static class PlatformServices
         s.AddSingleton<ContainerRunner>();
         s.AddSingleton<ITool, RunProfileTool>();
         s.AddSingleton<ITool, HandOffTool>();
+        // Agent wiki: registered always, inert unless Autonomix:Wiki:Enabled is true.
+        s.AddSingleton<WikiService>();
+        s.AddSingleton<ITool, WikiReadTool>();
+        s.AddSingleton<ITool, WikiSearchTool>();
+        s.AddSingleton<ITool, WikiWriteTool>();
         s.AddSingleton<ScheduleService>();
         s.AddHostedService<ScheduleRunner>();
+        // MCP: registered always, inert unless Autonomix:Mcp:Enabled is true.
+        s.TryAddSingleton<IMcpSessionFactory, DockerMcpSessionFactory>();
+        s.AddSingleton<McpService>();
+        s.AddSingleton<IToolSource, McpToolSource>();
+        // MCP gateway (clients call Owner-published agents): registered always, inert unless Autonomix:McpGateway:Enabled is true.
+        s.AddSingleton<Autonomix.Platform.Gateway.McpGatewayService>();
         s.AddSingleton<ToolRegistry>();
         s.AddSingleton<IToolExecutor, ToolExecutor>();
         s.AddSingleton<Kickoff.DocReviewService>();

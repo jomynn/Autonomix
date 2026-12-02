@@ -14,3 +14,5 @@ data-demo/
 
 # Personal Claude Code permissions (never shared)
 .claude/settings.local.json
+__pycache__/
+*.pyc

@@ -186,3 +186,61 @@ is built by the platform from checked data; only the overview and the readiness 
 running when Autonomix stopped is marked failed at the next start and never resumes on its own. Evidence records counts and sizes, never text.
 **Not claimed:** what the providers do with the text (their retention policies apply); that the reviewer's questions are complete; that a quote
 which exists in the documents really answers the question (the Owner reviews the table before approving).
+
+## MCP servers (added 2026-12-02, off by default)
+
+Tools from MCP servers are a new way for outside code and outside text to reach agents. The design keeps them inside the existing path: every MCP call goes through the same schema check, policy engine, approval and evidence as a built-in tool. Details and the Owner workflow: [12-MCP.md](12-MCP.md).
+
+- **Off unless the Owner turns it on** (`Mcp.Enabled`). Off means no MCP tool is listed, granted or run, and the MCP API refuses everything.
+- **Nothing is visible until the Owner approves.** A registered server is Pending. Approval pins the exact tool list (a SHA-256 over names, descriptions and schemas) and the image id the Owner reviewed. Approval is refused if the tool list or the image changed between the review and the approval.
+- **Drift turns a server off.** Each container start re-reads the tool list and image. Any difference marks the server Drifted, hides its tools and fails the call, until the Owner approves again. Agents only ever see the pinned descriptions, never the server's live text.
+- **Approval on every call by default.** Only a tool the Owner marks Read can be set to run without approval.
+- **Role ceiling.** Reviewers can never hold or call MCP tools. Built-in tool names cannot be taken by an MCP tool.
+- **Container.** stdio servers only, run with no network, read-only root, all capabilities dropped, no new privileges, user nobody, memory/CPU/process limits, and nothing of the host mounted. The image is never pulled.
+- **Output.** Redacted, cut to the server's limit and wrapped as `<tool-output … trust="untrusted">`. Images and binary content are dropped. Server stderr is discarded.
+- **Server requests are refused.** A server cannot ask the platform to call a model (sampling), list roots or ask the Owner anything.
+- **No credentials.** Environment values that look like credentials are refused, so the database never stores one.
+
+*Tested* (`McpTests.cs`, with a scripted server, no Docker): off by default, pending servers expose nothing and cannot be granted, approval pins the reviewed list, approval by default, auto-allow only for Read, reviewer refused on save and on call, description drift and image drift turn the server off, disabled server denied, timeout restarts the server, container arguments, unsafe server definitions refused, manifest hash, and the stdio JSON-RPC client (handshake, paging, refusing a server's sampling request, oversized message).
+
+*Live-checked* on 2 December 2026 with a real stdio server in a real container and a local model: approval flow in the UI, auto-allowed and approval-gated calls, container flags, drift on a rebuilt image, evidence chain. *Review fixes (PR #5):* approval also pins the reviewed image; starting gets its own time budget, separate from the call limit; a server that never lists its tools cannot hang a review; a call that waited is re-checked against the server's current status; malformed results become tool errors; the untrusted wrapper always keeps its closing tag; integer arguments must be numbers; agents keep MCP grants they already hold while the server is off. **Known limits:** argument checks cover the top level of a server's schema only (the server checks the rest); prompt injection in tool output is marked but cannot be prevented; remote (HTTP) servers and servers that need credentials are out of scope until a further Owner decision.
+
+## Agent wiki (added 2026-12-02, off by default)
+
+Each agent can keep long-term notes in its own wiki (details: [13-AGENT-WIKI.md](13-AGENT-WIKI.md)). Notes outlive the task that wrote them, so text an agent once read can come back in later tasks. Controls:
+
+- **Off unless the Owner turns it on** (`Wiki.Enabled`).
+- **Own wiki only.** The agent comes from the call context, never from the arguments.
+- **Role ceiling.** Writing is its own kind, `Memory`, which Reviewers can never hold or call.
+- **Same path as every tool.** Schema check, policy engine, optional approval, and evidence for every write, delete and restore.
+- **Untrusted markers.** Page content is marked untrusted, and a page cannot close its own marker. Titles and summaries (which reach the system prompt) are single lines without angle brackets.
+- **Redaction and budget.** Content is redacted before it is stored. The size budget (400,000 characters by default) is enforced on every write.
+- **Owner can undo.** Earlier versions are kept, and the Owner can see, edit, delete and restore every page.
+
+*Tested* in `WikiTests.cs`, mutation-checked. **Known limit:** persistent prompt injection is reduced, not prevented.
+
+## MCP gateway (added 2026-12-02, Owner-approved, off by default)
+
+The gateway lets programs outside Autonomix reach the local model. The Owner approved it with three limits: loopback only, Roblox Studio only, and a dedicated token scope. Guide: [14-MCP-GATEWAY.md](14-MCP-GATEWAY.md).
+
+- **Same request gate as the API.** `/mcp` goes through the same checks: a loopback host, a browser origin of this app or the dev server, then a token. Only an access token with `mcp:invoke` is accepted. That scope reaches nothing under `/api`, and the Owner token is refused at `/mcp`. *Tested* in `GatewayApiTests`.
+- **Text in, text out.** A call gets the agent's instructions, a fixed untrusted-input note and the message, with an empty tool list. A caller can make the model say things but cannot make it act. *Tested*: the model request has no tools.
+- **Local models only.** Publishing and every call check that the model and its fallback chain are local (`ProviderPolicy.WhyNotLocal`). *Tested*, including an agent moved to a cloud model after it was published.
+- **Bounded use.** Per-token requests per minute, a global cap on concurrent model calls, a call timeout, and size limits on the message, the request and the answer.
+- **Evidence without content.** Every request is `access_token.used`, and every call is `mcp_gateway.call` with lengths and a hash. Neither stores the text. *Tested*.
+
+**Known and accepted:**
+- Prompt injection by callers is expected. In a live test, `qwen2.5:7b` repeated its instructions when asked, so a published agent's instructions must hold nothing secret.
+- Anything on this machine holding a valid token can call the gateway. Revoke the token to stop it.
+- Published Roblox games cannot reach the gateway. That would need a public endpoint, which was not built.
+
+## Local audit before merge (added 2026-12-02, Owner-approved)
+
+Accepting a work item needs a passed audit of the exact diff in the worktree. The audit is bound by diff hash: any change after it means a new audit. Guide: [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md).
+
+- **Fixed checks.** The deterministic checks are platform verification of this diff and a scan of added lines for secrets. The scan stores the file and line, never the match. *Tested* in `AuditCheckTests` and the Docker workflow test: Accept is refused with no audit, refused after the worktree changes, and allowed once the content is back to exactly what was audited.
+- **Changed dependency manifests are a warning, not a pass.** There is no offline vulnerability data, so nothing is claimed about whether a package is safe.
+- **The local model's review can only block.** Its pass is a claim. A missing, unreadable or non-local verdict counts as a failure. *Tested*.
+
+**Known and accepted:** a determined diff could talk the local model into a pass. The deterministic checks and the Owner's own reading of the diff are what stand behind an Accept.
+

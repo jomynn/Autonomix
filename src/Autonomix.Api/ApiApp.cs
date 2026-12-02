@@ -67,6 +67,7 @@ public static class ApiApp
         var app = builder.Build();
         Security.Use(app);
         Endpoints.Map(app);
+        McpGatewayEndpoint.Map(app);
         return app;
     }
 

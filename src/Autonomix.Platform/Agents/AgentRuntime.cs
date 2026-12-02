@@ -31,10 +31,12 @@ public sealed class AgentRuntime
     private readonly EvidenceService _evidence;
     private readonly IEventPublisher _events;
     private readonly AutonomixOptions _opts;
+    private readonly Wiki.WikiService? _wiki;
 
     public AgentRuntime(IDbContextFactory<AutonomixDb> factory, IModelProvider provider, IToolExecutor tools,
-        EvidenceService evidence, IEventPublisher events, IOptions<AutonomixOptions> opts)
+        EvidenceService evidence, IEventPublisher events, IOptions<AutonomixOptions> opts, Wiki.WikiService? wiki = null)
     {
+        _wiki = wiki;
         _factory = factory;
         _provider = provider;
         _tools = tools;
@@ -99,6 +101,8 @@ public sealed class AgentRuntime
         system.Append(ws.ReadOnly || roots.Length == 0
             ? " You cannot write in this workspace."
             : " You may write only under: " + string.Join(", ", roots) + ".");
+        // Long-term memory: the index of the agent's own wiki (titles and summaries only; pages are read with wiki_read).
+        if (_wiki != null && await _wiki.PromptBlockAsync(agent, ct) is { } wikiBlock) system.Append("\n\n").Append(wikiBlock);
 
         await using var db = await _factory.CreateDbContextAsync(ct);
         var stored = await db.Messages.AsNoTracking().Where(m => m.SessionId == task.SessionId).OrderBy(m => m.Id).ToListAsync(ct);

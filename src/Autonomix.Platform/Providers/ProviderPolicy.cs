@@ -60,6 +60,23 @@ public static class ProviderPolicy
     public static bool CloudAllowedFor(AutonomixOptions o, string? purpose) =>
         purpose != null && CloudPurpose.All.Contains(purpose, StringComparer.Ordinal) && o.CloudScopes.Contains(purpose, StringComparer.Ordinal);
 
+    /// <summary>
+    /// Null when every model this reference could reach stays on this machine or private network: Ollama without a ":cloud" model, or a
+    /// provider not marked Cloud whose fallbacks are not Cloud either. Otherwise the reason. Used where the Owner asked for local only.
+    /// </summary>
+    public static string? WhyNotLocal(AutonomixOptions o, string model, int depth = 0)
+    {
+        if (depth > 3) return "the fallback chain is too long to check";
+        ModelRef r;
+        try { r = ModelRef.Parse(model); } catch (ProviderException e) { return e.Message; }
+        if (r.Provider == null) return OllamaGuard.LooksRemote(r.Model) ? $"'{model}' is an Ollama cloud model" : null;
+        var p = o.Providers.FirstOrDefault(x => string.Equals(x.Name, r.Provider, StringComparison.OrdinalIgnoreCase));
+        if (p == null) return $"provider '{r.Provider}' is not configured";
+        if (p.Cloud) return $"provider '{p.Name}' is a cloud provider";
+        if (OllamaGuard.LooksRemote(r.Model)) return $"'{model}' is served from the cloud";
+        return p.Fallback.Length > 0 ? WhyNotLocal(o, p.Fallback, depth + 1) is { } f ? $"its fallback is not local: {f}" : null : null;
+    }
+
     public static bool IsPrivateHost(Uri uri, bool resolveNames = true)
     {
         if (uri.IsLoopback) return true;

@@ -50,6 +50,27 @@ scripts/run.sh
 | `Engine.ApprovalTimeoutSeconds` | `600` | How long an approval waits before it expires. |
 | `Engine.MaxToolOutputChars` | `12000` | Cap on a tool result returned to the model. |
 | `Engine.MaxHistoryChars` | `24000` | Cap on conversation history sent to the model. |
+| `Mcp.Enabled` | `false` | Master switch for tools from MCP servers. Off: no MCP tool is listed, granted or run, and `/api/mcp/*` refuses every request. See [12-MCP.md](12-MCP.md). |
+| `Mcp.MaxServers` | `20` | Most MCP servers that can be registered. |
+| `Mcp.IdleStopSeconds` | `600` | An MCP server container with no call for this long is stopped. The next call starts it again. |
+| `Mcp.StartTimeoutSeconds` | `30` | Time an MCP server gets to start and list its tools, for a review and before its first call. Separate from each tool's call limit. |
+| `Wiki.Enabled` | `false` | Master switch for each agent's long-term wiki. Off: the wiki tools are not offered or run, no index is put in prompts, and the wiki API refuses. See [13-AGENT-WIKI.md](13-AGENT-WIKI.md). |
+| `Wiki.MaxTotalChars` | `400000` | Budget for one agent's whole wiki (titles, summaries and content), in characters. |
+| `Wiki.MaxPageChars` | `40000` | Most characters on one page. |
+| `Wiki.MaxPages` | `400` | Most pages in one agent's wiki. |
+| `Wiki.MaxIndexChars` | `6000` | The page index put in the agent's prompt is cut here; the agent can still search the rest. |
+| `Wiki.KeepRevisions` | `10` | Earlier versions kept per page, for the Owner to view and restore. |
+| `McpGateway.Enabled` | `false` | Master switch for the MCP gateway: local MCP clients calling agents you publish at `POST /mcp`. Off: `/mcp` answers 404 and nothing can be published. See [14-MCP-GATEWAY.md](14-MCP-GATEWAY.md). |
+| `McpGateway.CallsPerMinutePerToken` | `30` | Requests one access token may make per minute. Over it: HTTP 429. |
+| `McpGateway.MaxConcurrentCalls` | `2` | Gateway model calls running at once across all clients. |
+| `McpGateway.CallTimeoutSeconds` | `60` | Time a gateway model call may take. |
+| `McpGateway.MaxRequestBytes` | `65536` | Largest request body. |
+| `McpGateway.MaxOutputChars` | `8000` | Gateway answers are cut here. |
+| `McpGateway.MaxPublished` | `20` | Most agents that can be published. |
+| `Audit.Required` | `true` | Accepting a work item needs a passed local audit of its current diff. See [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md). |
+| `Audit.Model` | empty | Model for the audit's security review. Empty: `Ollama.DefaultModel`. Must be local. |
+| `Audit.MaxDiffChars` | `60000` | Larger diffs fail the security review. |
+| `Audit.TimeoutSeconds` | `300` | Time the security review may take. |
 
 Per-agent limits (`maxIterations`, `maxToolCalls`, `maxDurationSeconds`, `toolTimeoutSeconds`) are set on the agent, see [08-API-REFERENCE.md](08-API-REFERENCE.md).
 

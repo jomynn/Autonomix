@@ -155,6 +155,198 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
         await s.CreateAsync("after a revoke", [AccessScopes.Read], 1);
     }
 
+    [Fact]
+    public async Task A_null_scope_is_a_clear_error_and_concurrent_creates_cannot_pass_the_limit()
+    {
+        using var h = new TestHost();
+        var s = h.Get<AccessTokenService>();
+        var e = await Assert.ThrowsAsync<AccessTokenException>(() => s.CreateAsync("x", [null!], 1));
+        Assert.Contains("empty", e.Message);
+
+        var tries = Enumerable.Range(0, 25).Select(i => Task.Run(async () =>
+        {
+            try { await s.CreateAsync("c" + i, [AccessScopes.Read], 1); return true; } catch (AccessTokenException) { return false; }
+        })).ToList();
+        Assert.Equal(AccessTokenService.MaxActive, (await Task.WhenAll(tries)).Count(ok => ok));
+        Assert.Equal(AccessTokenService.MaxActive, (await s.ListAsync()).Count);
+    }
+
+    [Fact]
+    public async Task A_null_scope_over_the_API_is_a_400()
+    {
+        using var owner = _f.Client();
+        var r = await owner.PostAsync("/api/access-tokens", new StringContent("{\"name\":\"ci\",\"scopes\":[null],\"expiresInDays\":7}", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+    }
+
+    [Fact]
+    public void An_empty_key_file_from_an_interrupted_first_write_is_replaced_and_a_damaged_one_is_a_clear_error()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var keyFile = Path.Combine(dir, "secrets.key");
+            File.WriteAllBytes(keyFile, []);                               // what a crash between create and write used to leave
+            var s = Store(dir);
+            s.Set("p", "first-key-abcdef123456");
+            Assert.Equal(32, new FileInfo(keyFile).Length);
+            if (!OperatingSystem.IsWindows()) Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(keyFile));
+            Assert.Equal("first-key-abcdef123456", Store(dir).Get("p"));
+            Assert.False(File.Exists(keyFile + ".tmp"));
+
+            File.WriteAllBytes(keyFile, [1, 2, 3]);                        // damaged with a key stored under it: not silently replaced
+            var e = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("q", "second-key-abcdef123456"));
+            Assert.Contains("Move secrets.key", e.Message);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task The_status_check_uses_a_stored_key_like_a_chat_call_does()
+    {
+        using var h = new TestHost();
+        var env = "AMX_TEST_STATUS_KEY_" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        var o = new AutonomixOptions { DataDir = h.DataDir, Ollama = new() { DefaultModel = "@lab/m" },
+            Providers = [new() { Name = "lab", BaseUrl = "http://127.0.0.1:9/v1", ApiKeyEnv = env }] };
+        var store = Store(h.DataDir);
+        var cap = new Capture();
+        var router = new ProviderRouter(null!, cap, Options.Create(o), h.Get<EvidenceService>(), store);
+
+        var none = await router.GetStatusAsync(default);
+        Assert.False(none.Reachable);
+        Assert.Contains("Access & keys", none.Error);
+        Assert.Empty(cap.Requests);
+
+        store.Set("lab", "stored-key-abcdef123456");
+        await router.GetStatusAsync(default);
+        Assert.Equal("stored-key-abcdef123456", Assert.Single(cap.Requests).Headers.Authorization!.Parameter);
+    }
+
+    [Fact]
+    public async Task A_damaged_key_file_is_a_provider_error_for_calls_and_the_status_check()
+    {
+        using var h = new TestHost();
+        var o = new AutonomixOptions { DataDir = h.DataDir, Ollama = new() { DefaultModel = "@lab/m" },
+            Providers = [new() { Name = "lab", BaseUrl = "http://127.0.0.1:9/v1", ApiKeyEnv = "AMX_TEST_UNSET_" + Guid.NewGuid().ToString("N")[..6] }] };
+        var store = Store(h.DataDir);
+        store.Set("lab", "stored-key-abcdef123456");
+        var cap = new Capture();
+        var router = new ProviderRouter(null!, cap, Options.Create(o), h.Get<EvidenceService>(), store);
+
+        File.WriteAllBytes(Path.Combine(h.DataDir, "secrets.key"), [1, 2, 3]);
+        var e = await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(new ChatRequest("@lab/m", [new("user", "hi")], []), null, default));
+        Assert.Contains("secrets.key", e.Message);
+        var status = await router.GetStatusAsync(default);
+        Assert.False(status.Reachable);
+        Assert.Contains("secrets.key", status.Error);
+
+        File.WriteAllText(Path.Combine(h.DataDir, "provider-keys.json"), "{ not json");
+        var e2 = await Assert.ThrowsAsync<ProviderException>(() => router.ChatAsync(new ChatRequest("@lab/m", [new("user", "hi")], []), null, default));
+        Assert.Contains("provider-keys.json", e2.Message);
+        Assert.Throws<ProviderKeyStoreException>(() => store.List());            // the key API reports it as a 400
+        Assert.Empty(cap.Requests);
+    }
+
+    [Fact]
+    public void A_stored_key_that_cannot_be_used_is_an_error_never_a_missing_key()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var s = Store(dir);
+            s.Set("lab", "stored-key-abcdef123456");
+            var keysFile = Path.Combine(dir, "provider-keys.json");
+            var good = File.ReadAllText(keysFile);
+
+            // secrets.key lost: an error naming it, not null (a call would otherwise go out without its key)
+            File.Move(Path.Combine(dir, "secrets.key"), Path.Combine(dir, "secrets.key.away"));
+            Assert.Contains("secrets.key is missing", Assert.Throws<ProviderException>(() => Store(dir).Get("lab")).Message);
+            Assert.Null(Store(dir).Get("other"));                           // nothing stored for this one: still just null
+            File.Move(Path.Combine(dir, "secrets.key.away"), Path.Combine(dir, "secrets.key"));
+
+            foreach (var damaged in new[]
+            {
+                "{\"Version\":1,\"Keys\":{\"lab\":{}}}",                                   // fields missing
+                "{\"Version\":1,\"Keys\":{\"lab\":null}}",                                 // entry null
+                good.Replace("\"Nonce\":\"", "\"Nonce\":\"QUJD"),                         // nonce of the wrong length
+                good.Replace("\"Tag\":\"", "\"Tag\":\"!!"),                               // not base64
+            })
+            {
+                File.WriteAllText(keysFile, damaged);
+                Assert.Throws<ProviderException>(() => Store(dir).Get("lab"));
+                Assert.Equal("lab", Assert.Single(Store(dir).List()).Provider);   // still listed, so it can be replaced or removed
+            }
+            Store(dir).Set("lab", "replacement-key-abcdef1234");
+            Assert.Equal("replacement-key-abcdef1234", Store(dir).Get("lab"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Setting_a_key_never_silently_orphans_the_other_stored_keys()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var s = Store(dir);
+            s.Set("a", "key-a-abcdef123456");
+            s.Set("b", "key-b-abcdef123456");
+            var secret = Path.Combine(dir, "secrets.key");
+            File.Move(secret, secret + ".away");
+
+            // a new master key would make b unreadable for good: refused, nothing written
+            var e = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("a", "new-key-a-abcdef1234"));
+            Assert.Contains("secrets.key is missing", e.Message);
+            Assert.False(File.Exists(secret));
+
+            // putting the old key back restores both
+            File.Move(secret + ".away", secret);
+            Assert.Equal("key-b-abcdef123456", Store(dir).Get("b"));
+
+            // with only its own entry left, replacing that key may start a new master key
+            Store(dir).Remove("b");
+            File.Delete(secret);
+            Store(dir).Set("a", "new-key-a-abcdef1234");
+            Assert.Equal("new-key-a-abcdef1234", Store(dir).Get("a"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void One_wrongly_typed_entry_damages_only_itself_and_unreadable_files_are_the_stores_error()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var s = Store(dir);
+            s.Set("good", "good-key-abcdef123456");
+            var keysFile = Path.Combine(dir, "provider-keys.json");
+            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(keysFile))!;
+            root["Keys"]!["bad"] = System.Text.Json.Nodes.JsonNode.Parse("{\"Nonce\":5}");
+            File.WriteAllText(keysFile, root.ToJsonString());
+
+            Assert.Equal("good-key-abcdef123456", Store(dir).Get("good"));
+            Assert.Contains("damaged", Assert.Throws<ProviderException>(() => Store(dir).Get("bad")).Message);
+            Assert.Equal(new[] { "bad", "good" }, Store(dir).List().Select(k => k.Provider));
+            Store(dir).Set("bad", "fixed-key-abcdef123456");                 // replacing the damaged entry works
+            Assert.Equal("fixed-key-abcdef123456", Store(dir).Get("bad"));
+            Assert.Equal("good-key-abcdef123456", Store(dir).Get("good"));
+
+            // Keys of the wrong type: the whole file is damaged (a clear error, not a crash)
+            File.WriteAllText(keysFile, "{\"Keys\":5}");
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
+
+            // a folder where the key file should be: the store's error (400), not a 500
+            File.Delete(keysFile);
+            Directory.CreateDirectory(keysFile);
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
+            Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("x", "some-key-abcdef123456"));
+            Assert.Throws<ProviderException>(() => Store(dir).Get("good"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
     [Theory]
     [InlineData("GET", "/api/agents", "read")]
     [InlineData("HEAD", "/api/evidence", "read")]
@@ -206,10 +398,10 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
             Assert.Contains("enter the key again", Assert.Throws<ProviderException>(() => s.Get("gemini")).Message);
             Assert.True(s.Remove("gemini"));
 
-            // without the master key nothing is readable
+            // without the master key nothing is readable, and a stored key says so rather than looking absent
             s.Set("claude", key);
             File.Delete(Path.Combine(dir, "secrets.key"));
-            Assert.Null(s.Get("claude"));
+            Assert.Contains("secrets.key is missing", Assert.Throws<ProviderException>(() => s.Get("claude")).Message);
             Assert.True(s.Remove("claude"));
             Assert.Empty(s.List());
         }

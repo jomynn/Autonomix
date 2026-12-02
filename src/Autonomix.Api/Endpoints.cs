@@ -3,10 +3,12 @@ using Autonomix.Platform.Agents;
 using Autonomix.Platform.Approvals;
 using Autonomix.Platform.Config;
 using Autonomix.Platform.Evidence;
+using Autonomix.Platform.Mcp;
 using Autonomix.Platform.Persistence;
 using Autonomix.Platform.Providers;
 using Autonomix.Platform.Tasks;
 using Autonomix.Platform.Workspaces;
+using Autonomix.Platform.Wiki;
 using Microsoft.Extensions.Options;
 
 namespace Autonomix.Api;
@@ -34,6 +36,20 @@ public sealed record TeamDto(string Name, string? Description, string DeveloperA
 public sealed record OwnerDecisionDto(bool Accept, string? Note);
 public sealed record AccessTokenDto(string Name, string[] Scopes, int ExpiresInDays);
 public sealed record ProviderKeyDto(string Key);
+public sealed record PublishDto(string ToolName, string Description, string AgentId, bool Enabled = true, int MaxInputChars = 2_000)
+{
+    public Autonomix.Platform.Gateway.PublishInput ToInput() => new(ToolName ?? "", Description ?? "", AgentId ?? "", Enabled, MaxInputChars);
+}
+public sealed record GatewayTestDto(string Message);
+public sealed record McpServerDto(string Name, string? Description, string Image, string[]? Command, Dictionary<string, string>? Env,
+    McpTransport Transport = McpTransport.Stdio, int MemoryMb = 256, double Cpus = 0.5, int CallTimeoutSeconds = 30, int MaxResultChars = 12_000)
+{
+    public McpServerInput ToInput() => new(Name, Description, Image, Command, Env, Transport, MemoryMb, Cpus, CallTimeoutSeconds, MaxResultChars);
+}
+public sealed record McpApproveDto(string ManifestSha, string ImageId);
+public sealed record McpToolDto(McpRisk Risk, bool AutoAllow);
+public sealed record WikiPageDto(string Path, string Title, string? Summary, string? Content, int? BaseVersion);
+public sealed record WikiRestoreDto(int Version);
 
 /// <summary>
 /// REST surface for the Owner. Approvals and Owner decisions exist only here: no agent tool can reach them.
@@ -44,6 +60,12 @@ public static class Endpoints
     /// <summary>Reads an OpenAI-style model list. Returns null for anything that is not that shape.</summary>
     public static List<string>? ParseModelList(string text) => Autonomix.Platform.Providers.ModelList.Parse(text);
 
+    private static object GatewayView(Autonomix.Platform.Gateway.PublishedAgent p) => new
+    {
+        p.Id, p.ToolName, p.Description, p.AgentId, p.Enabled, p.MaxInputChars, p.CreatedAt, p.UpdatedAt,
+        definition = McpGatewayEndpoint.ToolJson(p),
+    };
+
     public static void Map(WebApplication app)
     {
         app.UseExceptionHandler(b => b.Run(async ctx =>
@@ -51,7 +73,7 @@ public static class Endpoints
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             var (status, msg) = e switch
             {
-                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or Autonomix.Platform.Kickoff.DocReviewException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Kickoff.DocReviewException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -123,15 +145,24 @@ public static class Endpoints
 
         api.MapGet("/insights", async (InsightsService m, int? hours, CancellationToken ct) => await m.BuildAsync(hours ?? 168, ct));
 
-        api.MapGet("/settings", (IOptions<AutonomixOptions> o) =>
+        api.MapGet("/settings", (IProviderKeyStore keys, IOptions<AutonomixOptions> o) =>
         {
             var v = o.Value;
+            // A stored key counts only if it can be decrypted now, and each is read once. A damaged key file must not take the
+            // whole page down, and its error is shown only where a stored key is what the provider would use.
+            var keyState = v.Providers.DistinctBy(p => p.Name).ToDictionary(p => p.Name, p =>
+            {
+                var envSet = p.ApiKeyEnv.Length > 0 && Environment.GetEnvironmentVariable(p.ApiKeyEnv) is { Length: > 0 };
+                if (envSet) return (set: true, error: (string?)null);
+                try { return (set: keys.Get(p.Name) != null || p.ApiKeyEnv.Length == 0, error: null); }
+                catch (Exception e) { return (set: p.ApiKeyEnv.Length == 0, error: p.ApiKeyEnv.Length > 0 || p.Cloud ? e.Message : null); }
+            });
             return new
             {
                 editable = false,
                 note = "Settings are owner configuration (appsettings / environment). Agents cannot change them.",
-                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud, v.CloudScopes, v.DocumentReview,
-                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = x.ApiKeyEnv.Length == 0 || Environment.GetEnvironmentVariable(x.ApiKeyEnv) is { Length: > 0 } }),
+                v.DataDir, v.Ollama, v.AllowedRepositoryRoots, v.Engine, v.AllowCloud, v.CloudScopes, v.DocumentReview, v.Wiki,
+                providers = v.Providers.Select(x => new { x.Name, x.Kind, baseUrl = Autonomix.Platform.Providers.ProviderPolicy.EffectiveBaseUrl(x), x.Cloud, x.Enabled, x.Fallback, keyFrom = x.ApiKeyEnv, keySet = keyState[x.Name].set, storedKeyError = keyState[x.Name].error }),
                 runProfiles = v.RunProfiles.Select(p => new { p.Id, p.Description, p.Image, p.ImageId, p.Command, p.TimeoutSeconds, p.MemoryMb, p.Cpus, p.PidsLimit, p.Network }),
             };
         });
@@ -146,6 +177,8 @@ public static class Endpoints
             var c = await s.CreateAsync(d.Name, d.Scopes ?? [], d.ExpiresInDays, ct);
             return new { token = TokenView(c.Token), secret = c.Secret };
         });
+        // Every use of an access token, every MCP gateway call and every pre-merge audit, newest first.
+        api.MapGet("/access-tokens/activity", async (EvidenceService ev, int? take, CancellationToken ct) => await ev.ListActivityAsync(take ?? 200, ct));
         api.MapDelete("/access-tokens/{id}", async (string id, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) => TokenView(await s.RevokeAsync(id, ct)));
 
         api.MapGet("/provider-keys", (IOptions<AutonomixOptions> o, IProviderKeyStore keys) =>
@@ -190,12 +223,91 @@ public static class Endpoints
         api.MapPost("/agents", async (AgentDto d, AgentService s, CancellationToken ct) => AgentView(await s.CreateAsync(d.ToInput(), ct)));
         api.MapPut("/agents/{id}", async (string id, AgentDto d, AgentService s, CancellationToken ct) =>
             await s.UpdateAsync(id, d.ToInput(), ct) is { } a ? Results.Ok(AgentView(a)) : Results.NotFound());
-        api.MapGet("/tools", () => ToolNames.Kinds.Select(k => new
+        api.MapGet("/tools", (McpService mcp, IOptions<AutonomixOptions> o) => ToolNames.Kinds
+            .Where(k => !ToolNames.IsWikiTool(k.Key) || o.Value.Wiki.Enabled)   // not offered for granting while the wiki is off
+            .Select(k => new
         {
             name = k.Key, kind = k.Value.ToString(),
             // Which roles may hold the tool. Shown so the UI can guide drag-and-drop; the server still enforces it on save and on every call.
             roles = Enum.GetValues<AgentRole>().Where(r => ToolNames.RoleMayUse(r, k.Key)).Select(r => r.ToString()),
-        }));
+        }).Concat(mcp.Catalog.Values.Where(e => e.Server.Status == McpServerStatus.Approved).OrderBy(e => e.Pin.ToolName).Select(e => new
+        {
+            name = e.Pin.ToolName, kind = ToolKind.External.ToString(),
+            roles = Enum.GetValues<AgentRole>().Where(r => ToolNames.RoleMayUse(r, e.Pin.ToolName, ToolKind.External)).Select(r => r.ToString()),
+        })));
+
+        // MCP servers: registered, probed and approved by the Owner only. Every route refuses while Autonomix:Mcp:Enabled is false.
+        // ---- MCP gateway: the Owner publishes agents that local MCP clients may call at POST /mcp (see McpGatewayEndpoint)
+        api.MapGet("/mcp-gateway", async (Autonomix.Platform.Gateway.McpGatewayService g, HttpContext ctx, CancellationToken ct) => new
+        {
+            enabled = g.Enabled,
+            endpoint = $"http://{ctx.Request.Host}/mcp",
+            limits = g.Options,
+            tools = (await g.ListAsync(ct)).Select(GatewayView),
+        });
+        api.MapPost("/mcp-gateway/tools", async (PublishDto d, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) => GatewayView(await g.PublishAsync(d.ToInput(), ct)));
+        api.MapPut("/mcp-gateway/tools/{id}", async (string id, PublishDto d, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) => GatewayView(await g.UpdateAsync(id, d.ToInput(), ct)));
+        api.MapDelete("/mcp-gateway/tools/{id}", async (string id, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) => { await g.DeleteAsync(id, ct); return Results.NoContent(); });
+        // The Owner tries a published tool exactly as a client would call it (same model call, same limits, recorded as caller "owner").
+        api.MapPost("/mcp-gateway/tools/{name}/test", async (string name, GatewayTestDto d, Autonomix.Platform.Gateway.McpGatewayService g, CancellationToken ct) =>
+        {
+            try { return Results.Ok(new { ok = true, text = await g.CallAsync(name, d.Message, new(null, null), ct) }); }
+            catch (Autonomix.Platform.Gateway.McpGatewayException e) { return Results.Ok(new { ok = false, text = e.Message }); }
+        });
+
+        api.MapGet("/mcp/servers", async (McpService m, CancellationToken ct) => (await m.ListAsync(ct)).Select(McpView));
+        api.MapPost("/mcp/servers", async (McpServerDto d, McpService m, CancellationToken ct) => McpView(new McpServerView(await m.CreateAsync(d.ToInput(), ct), [])));
+        api.MapPost("/mcp/servers/{id}/probe", async (string id, McpService m, CancellationToken ct) =>
+        {
+            var p = await m.ProbeAsync(id, ct);
+            return new
+            {
+                p.ImageId, manifestSha = p.Manifest.Sha,
+                tools = p.Manifest.Tools.Select(t => new { t.RemoteName, t.ToolName, t.Description, schema = t.Schema }),
+            };
+        });
+        api.MapPost("/mcp/servers/{id}/approve", async (string id, McpApproveDto d, McpService m, CancellationToken ct) => McpView(await m.ApproveAsync(id, d.ManifestSha, d.ImageId, ct)));
+        api.MapPost("/mcp/servers/{id}/disable", async (string id, McpService m, CancellationToken ct) =>
+            await m.DisableAsync(id, ct) is { } s ? Results.Ok(McpView(new McpServerView(s, []))) : Results.NotFound());
+        api.MapDelete("/mcp/servers/{id}", async (string id, McpService m, CancellationToken ct) =>
+            await m.DeleteAsync(id, ct) ? Results.Ok(new { deleted = true }) : Results.NotFound());
+        api.MapPut("/mcp/tools/{id}", async (string id, McpToolDto d, McpService m, CancellationToken ct) =>
+            await m.UpdateToolAsync(id, d.Risk, d.AutoAllow, ct) is { } p ? Results.Ok(p) : Results.NotFound());
+
+        // Agent wiki (long-term memory). The Owner can read, edit, delete and restore any page. Every route refuses while
+        // Autonomix:Wiki:Enabled is false.
+        api.MapGet("/agents/{id}/wiki", async (string id, WikiService w, AgentService agents, CancellationToken ct) =>
+        {
+            w.EnsureEnabled();
+            if (await agents.GetAsync(id, ct) == null) return Results.NotFound();
+            var idx = await w.IndexAsync(id, ct);
+            return Results.Ok(new { idx.UsedChars, idx.MaxChars, idx.MaxPages, maxPageChars = w.Options.MaxPageChars, pages = idx.Pages.Select(WikiPageView) });
+        });
+        api.MapPut("/agents/{id}/wiki", async (string id, WikiPageDto d, WikiService w, CancellationToken ct) =>
+        {
+            var r = await w.WriteAsync(id, new WikiPageInput(d.Path, d.Title, d.Summary ?? "", d.Content ?? ""), d.BaseVersion, "owner", null, ct);
+            return new { page = WikiPageView(r.Page), r.Redacted, r.UsedChars };
+        });
+        api.MapGet("/wiki/pages/{pageId}", async (string pageId, WikiService w, CancellationToken ct) =>
+        {
+            w.EnsureEnabled();
+            if (await w.GetByIdAsync(pageId, ct) is not { } p) return Results.NotFound();
+            var revs = await w.RevisionsAsync(pageId, ct);
+            return Results.Ok(new
+            {
+                page = WikiPageView(p), p.Content,
+                revisions = revs.Select(r => new { r.Version, r.Title, r.UpdatedBy, r.UpdatedAt, chars = r.Title.Length + r.Summary.Length + r.Content.Length, r.Sha }),
+            });
+        });
+        api.MapGet("/wiki/pages/{pageId}/revisions/{version:int}", async (string pageId, int version, WikiService w, CancellationToken ct) =>
+        {
+            w.EnsureEnabled();
+            return (await w.RevisionsAsync(pageId, ct)).FirstOrDefault(r => r.Version == version) is { } r ? Results.Ok(r) : Results.NotFound();
+        });
+        api.MapPost("/wiki/pages/{pageId}/restore", async (string pageId, WikiRestoreDto d, WikiService w, CancellationToken ct) =>
+            await w.RestoreAsync(pageId, d.Version, "owner", ct) is { } r ? Results.Ok(new { page = WikiPageView(r.Page), r.UsedChars }) : Results.NotFound());
+        api.MapDelete("/wiki/pages/{pageId}", async (string pageId, WikiService w, CancellationToken ct) =>
+            await w.DeleteAsync(pageId, "owner", ct) ? Results.Ok(new { deleted = true }) : Results.NotFound());
 
         // workspaces (sandboxes are Owner-created; worktrees come with work items)
         api.MapGet("/workspaces", async (Autonomix.Platform.Workspaces.WorkspaceService s, CancellationToken ct) => await s.ListAsync(ct));
@@ -249,6 +361,7 @@ public static class Endpoints
             await w.GetAsync(id, ct) is { } x ? Results.Ok(await w.DiffAsync(x, ct)) : Results.NotFound());
         api.MapPost("/work-items/{id}/start", async (string id, WorkItemService w, CancellationToken ct) => await w.StartDeveloperAsync(id, ct));
         api.MapPost("/work-items/{id}/verify", async (string id, WorkItemService w, CancellationToken ct) => await w.VerifyAsync(id, ct));
+        api.MapPost("/work-items/{id}/audit", async (string id, AuditService a, CancellationToken ct) => await a.AuditAsync(id, ct));
         api.MapPost("/work-items/{id}/review", async (string id, WorkItemService w, CancellationToken ct) => await w.StartReviewAsync(id, ct));
         api.MapPost("/work-items/{id}/owner-decision", async (string id, OwnerDecisionDto d, WorkItemService w, CancellationToken ct) =>
             await w.RecordOwnerDecisionAsync(id, d.Accept, d.Note ?? "", "owner", ct));
@@ -260,7 +373,8 @@ public static class Endpoints
         app.Use(async (ctx, next) =>
         {
             await next();
-            if (ctx.Response.StatusCode == 404 && !ctx.Response.HasStarted && ctx.Request.Path.StartsWithSegments("/api"))
+            // Only when no endpoint matched: an endpoint's own NotFound (an unknown work item, say) keeps its meaning.
+            if (ctx.Response.StatusCode == 404 && !ctx.Response.HasStarted && ctx.GetEndpoint() == null && ctx.Request.Path.StartsWithSegments("/api"))
                 await ctx.Response.WriteAsJsonAsync(new { error = "no such API endpoint: " + ctx.Request.Path });
         });
 
@@ -270,7 +384,7 @@ public static class Endpoints
         {
             app.UseDefaultFiles();
             app.UseStaticFiles();
-            app.MapFallbackToFile("{*path:nonfile:regex(^(?!(api|hub)(/|$)))}", "index.html");
+            app.MapFallbackToFile("{*path:nonfile:regex(^(?!(api|hub|mcp)(/|$)))}", "index.html");
         }
     }
 
@@ -280,6 +394,18 @@ public static class Endpoints
         status = t.RevokedAt != null ? "revoked" : t.ExpiresAt <= DateTime.UtcNow ? "expired" : "active",
     };
     private static object TeamView(Team t) => new { t.Id, t.Name, t.Description, t.DeveloperAgentId, reviewerAgentIds = t.GetReviewerIds(), t.CreatedAt };
+
+    private static object WikiPageView(WikiPage p) => new { p.Id, p.AgentId, p.Path, p.Title, p.Summary, p.Chars, p.Version, p.Sha, p.UpdatedBy, p.UpdatedAt, p.CreatedAt };
+
+    private static object McpView(McpServerView v) => new
+    {
+        v.Server.Id, v.Server.Name, v.Server.Description, transport = v.Server.Transport.ToString(), v.Server.Image,
+        command = v.Server.GetCommand(),
+        envNames = v.Server.GetEnv().Keys.Order(),            // values are not sent back
+        v.Server.MemoryMb, v.Server.Cpus, v.Server.CallTimeoutSeconds, v.Server.MaxResultChars,
+        status = v.Server.Status.ToString(), v.Server.StatusReason, v.Server.ImageId, v.Server.ManifestSha, v.Server.ApprovedAt, v.Server.CreatedAt,
+        tools = v.Tools.Select(p => new { p.Id, p.ToolName, p.RemoteName, p.Description, risk = p.Risk.ToString(), p.AutoAllow }),
+    };
 
     private static object AgentView(AgentProfile a) => new
     {

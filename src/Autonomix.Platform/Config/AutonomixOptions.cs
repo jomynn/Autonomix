@@ -37,6 +37,68 @@ public sealed class AutonomixOptions
     public List<RunProfile> RunProfiles { get; set; } = new();
 
     public EngineOptions Engine { get; set; } = new();
+
+    /// <summary>Tools from MCP servers. Off unless the Owner turns it on in configuration.</summary>
+    public McpOptions Mcp { get; set; } = new();
+
+    /// <summary>Long-term memory: each agent's own wiki of markdown pages. Off unless the Owner turns it on in configuration.</summary>
+    public WikiOptions Wiki { get; set; } = new();
+
+    /// <summary>Lets local MCP clients (a Roblox Studio plugin, Claude Desktop, scripts) call Owner-published agents. Off unless the Owner turns it on.</summary>
+    public McpGatewayOptions McpGateway { get; set; } = new();
+
+    /// <summary>The local audit a work item must pass, on its current diff, before the Owner can accept it.</summary>
+    public AuditOptions Audit { get; set; } = new();
+}
+
+public sealed class McpGatewayOptions
+{
+    /// <summary>Master switch. Off: POST /mcp answers 404 and nothing can be published.</summary>
+    public bool Enabled { get; set; }
+    public int MaxPublished { get; set; } = 20;
+    /// <summary>Calls one access token may make per minute (initialize and tools/list included). Over it: HTTP 429.</summary>
+    public int CallsPerMinutePerToken { get; set; } = 30;
+    /// <summary>Model calls running at once across all clients, so a game in a loop cannot starve the local model. Extra calls wait, then fail.</summary>
+    public int MaxConcurrentCalls { get; set; } = 2;
+    public int CallTimeoutSeconds { get; set; } = 60;
+    public int MaxRequestBytes { get; set; } = 65_536;
+    public int MaxOutputChars { get; set; } = 8_000;
+}
+
+public sealed class AuditOptions
+{
+    /// <summary>When true (default), accepting a work item needs a passed audit of the exact diff in the worktree now.</summary>
+    public bool Required { get; set; } = true;
+    /// <summary>Model for the security review. Empty: Ollama's default model. It must be local: cloud models and cloud fallbacks are refused.</summary>
+    public string Model { get; set; } = "";
+    /// <summary>The diff given to the model is cut at this many characters; a cut diff is reported and fails the review.</summary>
+    public int MaxDiffChars { get; set; } = 60_000;
+    public int TimeoutSeconds { get; set; } = 300;
+}
+
+public sealed class WikiOptions
+{
+    /// <summary>Master switch. Off: the wiki tools are not offered or run, no index is put in prompts, and the wiki endpoints refuse.</summary>
+    public bool Enabled { get; set; }
+    /// <summary>Budget for one agent's whole wiki: title, summary and content of every page, in characters (about 100k tokens).</summary>
+    public int MaxTotalChars { get; set; } = 400_000;
+    public int MaxPageChars { get; set; } = 40_000;
+    public int MaxPages { get; set; } = 400;
+    /// <summary>The page index put in the agent's prompt is cut at this many characters; the agent can still search the rest.</summary>
+    public int MaxIndexChars { get; set; } = 6_000;
+    /// <summary>Earlier versions kept per page so the Owner can see what changed and restore one.</summary>
+    public int KeepRevisions { get; set; } = 10;
+}
+
+public sealed class McpOptions
+{
+    /// <summary>Master switch. Off: no MCP tool is listed, granted or run, and the MCP endpoints refuse every request.</summary>
+    public bool Enabled { get; set; }
+    public int MaxServers { get; set; } = 20;
+    /// <summary>A server container with no call for this long is stopped; the next call starts it again.</summary>
+    public int IdleStopSeconds { get; set; } = 600;
+    /// <summary>Time allowed to start a server and read its tool list, separate from each tool's own call limit.</summary>
+    public int StartTimeoutSeconds { get; set; } = 30;
 }
 
 /// <summary>Purposes a model call can carry. Set only by platform code, never by an agent.</summary>

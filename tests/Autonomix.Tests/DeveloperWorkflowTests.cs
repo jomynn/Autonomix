@@ -68,7 +68,8 @@ public class DeveloperWorkflowTests
         var p = Dev(new FakeProvider())
             .Call("get_diff", new { })
             .Call("submit_review", new { verdict = "pass", summary = "Minimal, correct fix.", findings = "" })
-            .Say("Review submitted.");
+            .Say("Review submitted.")
+            .Say("{\"verdict\":\"pass\",\"findings\":[]}");          // the local audit's security review
         var s = await SetupAsync(p);
         using var _ = s.H;
 
@@ -109,6 +110,24 @@ public class DeveloperWorkflowTests
         var rEv = await s.H.Get<EvidenceService>().ListAsync(rtask.Id, 100);
         Assert.DoesNotContain(rEv, e => e.Type == "tool_executed" && e.DataJson.Contains("\"tool\":\"write_file\""));
         Assert.DoesNotContain(rEv, e => e.Type == "container_run");
+
+        // accepting needs a passed local audit of the diff in the worktree now
+        var noAudit = await Assert.ThrowsAsync<WorkItemException>(() => s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner"));
+        Assert.Contains("audit", noAudit.Message);
+        var audit = await s.H.Get<AuditService>().AuditAsync(wi.Id);
+        Assert.True(audit.Passed, string.Join("; ", audit.Checks.Select(c => $"{c.Name}={c.Status}: {c.Summary}")));
+        Assert.Equal(done.VerifiedDiffSha, audit.DiffSha);
+        Assert.Contains(p.Requests.Last().Messages, m => m.Content.Contains("Diff:") && m.Content.Contains("return a + b"));
+        Assert.Empty(p.Requests.Last().Tools);
+        Assert.Contains(await s.H.Get<EvidenceService>().ListAsync(null, 200), e => e.Type == "audit_passed");
+
+        // the worktree changes after the audit: refused; changed back to exactly what was audited: allowed
+        var calc = Path.Combine(done.WorktreePath, "src", "calc.py");
+        var original = await File.ReadAllTextAsync(calc);
+        await File.WriteAllTextAsync(calc, original + "\n# sneaked in after the audit\n");
+        var changed = await Assert.ThrowsAsync<WorkItemException>(() => s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner"));
+        Assert.Contains("changed after the audit", changed.Message);
+        await File.WriteAllTextAsync(calc, original);
 
         // only the Owner can accept, and accepting merges nothing
         var accepted = await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "looks good", "owner");

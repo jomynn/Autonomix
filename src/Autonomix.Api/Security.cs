@@ -36,7 +36,7 @@ public static class Security
                 "default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
 
             var path = ctx.Request.Path;
-            var protectedPath = path.StartsWithSegments("/api") || path.StartsWithSegments("/hub");
+            var protectedPath = path.StartsWithSegments("/api") || path.StartsWithSegments("/hub") || path.StartsWithSegments("/mcp");
             if (protectedPath && !path.StartsWithSegments("/api/health"))
             {
                 var presented = ctx.Request.Headers.Authorization.ToString();
@@ -54,13 +54,14 @@ public static class Security
                         await ctx.RequestServices.GetRequiredService<EvidenceService>().AppendAsync(EvidenceKind.Observed, "access_token.used", null,
                             new { tokenId = pat.Id, pat.Name, pat.Prefix, method = ctx.Request.Method, path = path.Value }, ctx.RequestAborted);
                     ctx.Items["actor"] = "token:" + pat.Name;
+                    ctx.Items["accessToken"] = pat;
                 }
             }
             await next();
         });
     }
 
-    private static readonly Regex WorkItemRun = new("^/api/work-items/[A-Za-z0-9_-]+/(start|verify|review)$", RegexOptions.Compiled);
+    private static readonly Regex WorkItemRun = new("^/api/work-items/[A-Za-z0-9_-]+/(start|verify|review|audit)$", RegexOptions.Compiled);
     private static readonly Regex TaskCancel = new("^/api/tasks/[A-Za-z0-9_-]+/cancel$", RegexOptions.Compiled);
 
     /// <summary>
@@ -70,6 +71,8 @@ public static class Security
     public static string? RequiredScope(string method, PathString path)
     {
         var p = (path.Value ?? "").TrimEnd('/');
+        // The MCP gateway is its own scope, and mcp:invoke reaches nothing else.
+        if (path.StartsWithSegments("/mcp")) return AccessScopes.McpInvoke;     // GET and DELETE then get 405 from the endpoint
         if (p.StartsWith("/api/access-tokens", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/provider-keys", StringComparison.OrdinalIgnoreCase)) return null;
         // Kickoff documents may be confidential and are sent to the cloud providers the Owner allowed for document review: Owner only, even to read.
         if (p.Equals("/api/kickoff", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/kickoff/", StringComparison.OrdinalIgnoreCase)) return null;

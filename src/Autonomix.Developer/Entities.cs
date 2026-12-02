@@ -53,6 +53,11 @@ public sealed class WorkItem : IEntity
     public string? ReviewFindings { get; set; }
     public string? ReviewedDiffSha { get; set; }
 
+    /// <summary>The local audit (<see cref="AuditReport"/>) of the diff with this hash. Accepting needs a passed audit of the current diff.</summary>
+    public string? AuditJson { get; set; }
+    public bool? AuditPassed { get; set; }
+    public string? AuditedDiffSha { get; set; }
+
     public string? OwnerDecision { get; set; }
     public string? OwnerNote { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

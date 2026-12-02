@@ -32,7 +32,9 @@ public static class AccessScopes
     public const string Read = "read";
     public const string TasksCreate = "tasks:create";
     public const string WorkItemsRun = "work-items:run";
-    public static readonly string[] All = [Read, TasksCreate, WorkItemsRun];
+    /// <summary>Only POST /mcp (the MCP gateway). Grants nothing under /api.</summary>
+    public const string McpInvoke = "mcp:invoke";
+    public static readonly string[] All = [Read, TasksCreate, WorkItemsRun, McpInvoke];
 }
 
 public sealed class AccessTokenException(string message) : Exception(message);
@@ -52,12 +54,24 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
     {
         name = (name ?? "").Trim();
         if (name.Length is < 1 or > 60) throw new AccessTokenException("give the token a name of 1 to 60 characters");
-        var s = (scopes ?? []).Select(x => x.Trim()).Distinct().ToArray();
+        var raw = (scopes ?? []).ToArray();
+        if (raw.Any(string.IsNullOrWhiteSpace)) throw new AccessTokenException("a scope cannot be empty");
+        var s = raw.Select(x => x.Trim()).Distinct().ToArray();
         if (s.Length == 0) throw new AccessTokenException("choose at least one scope");
         var unknown = s.Except(AccessScopes.All).ToList();
         if (unknown.Count > 0) throw new AccessTokenException($"unknown scope: {string.Join(", ", unknown)}. Allowed: {string.Join(", ", AccessScopes.All)}");
         if (expiresInDays is < 1 or > MaxDays) throw new AccessTokenException($"expiry must be 1 to {MaxDays} days");
 
+        // Count and insert under one lock, so two requests at once cannot both pass the limit (one process owns the database).
+        await _create.WaitAsync(ct);
+        try { return await InsertAsync(name, s, expiresInDays, ct); }
+        finally { _create.Release(); }
+    }
+
+    private readonly SemaphoreSlim _create = new(1, 1);
+
+    private async Task<CreatedAccessToken> InsertAsync(string name, string[] s, int expiresInDays, CancellationToken ct)
+    {
         await using var db = await factory.CreateDbContextAsync(ct);
         var now = DateTime.UtcNow;
         var active = await db.Set<AccessToken>().CountAsync(t => t.RevokedAt == null && t.ExpiresAt > now, ct);

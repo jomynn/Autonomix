@@ -21,6 +21,24 @@ public sealed record ResolvedPath(string Rel, string Full, Access Access, bool A
 /// <summary>Raised by a tool for an expected failure; the message is returned to the model.</summary>
 public sealed class ToolFailure(string message) : Exception(message);
 
+/// <summary>
+/// A tool served from outside the platform (an MCP server). The policy engine asks it, on every call, whether it may run at all
+/// and whether the Owner must approve the call.
+/// </summary>
+public interface IExternalTool
+{
+    /// <summary>Null when the tool may run now; otherwise why not (server disabled, changed since approval, feature off).</summary>
+    string? BlockedReason { get; }
+    /// <summary>True unless the Owner explicitly allowed this tool to run without approval.</summary>
+    bool RequiresApproval { get; }
+}
+
+/// <summary>A built-in tool that exists only while its feature is turned on. While unavailable it is not offered to any model.</summary>
+public interface IOptionalTool
+{
+    bool Available { get; }
+}
+
 public interface ITool
 {
     string Name { get; }

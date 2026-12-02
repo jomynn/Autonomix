@@ -31,11 +31,16 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(5));
             string? key = null;
-            if (cfg.ApiKeyEnv.Length > 0)
+            // Same order as a chat call: the environment variable, then a key stored in Access & keys.
+            if (cfg.ApiKeyEnv.Length > 0) key = Environment.GetEnvironmentVariable(cfg.ApiKeyEnv);
+            if (string.IsNullOrEmpty(key))
             {
-                key = Environment.GetEnvironmentVariable(cfg.ApiKeyEnv);
-                if (string.IsNullOrEmpty(key)) return new ProviderStatus(false, null, $"environment variable {cfg.ApiKeyEnv} for provider '{cfg.Name}' is not set", []);
+                try { key = keys?.Get(cfg.Name); }
+                catch (ProviderException e) { return new ProviderStatus(false, null, e.Message, []); }
             }
+            if (string.IsNullOrEmpty(key)) key = null;
+            if (key == null && cfg.ApiKeyEnv.Length > 0)
+                return new ProviderStatus(false, null, $"no API key for provider '{cfg.Name}': environment variable {cfg.ApiKeyEnv} is not set and no key is stored in Access & keys", []);
             using var req = new HttpRequestMessage(HttpMethod.Get, ProviderPolicy.EffectiveBaseUrl(cfg).TrimEnd('/') + "/models");
             if (key != null) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
             using var resp = await http.CreateClient("provider").SendAsync(req, cts.Token);

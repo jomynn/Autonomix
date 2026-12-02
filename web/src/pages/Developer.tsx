@@ -97,6 +97,8 @@ function Detail({ id, live }: { id: string; live: Live }) {
   const report = x.verificationJson ? JSON.parse(x.verificationJson) : null;
   const chain: string[] | null = x.reviewerChainJson ? JSON.parse(x.reviewerChainJson) : null;
   const reviews: any[] = x.reviewsJson ? JSON.parse(x.reviewsJson) : [];
+  const audit = x.auditJson ? JSON.parse(x.auditJson) : null;
+  const auditCurrent = !!audit && !!diff.data && audit.diffSha === diff.data.sha;
   const call = (path: string, body?: unknown) => act.run(async () => { await post(`/work-items/${id}/${path}`, body); await wi.reload(); });
   const busyStates = ["Developing", "Verifying", "Reviewing"];
   return (
@@ -139,6 +141,21 @@ function Detail({ id, live }: { id: string; live: Live }) {
         : <span className="dim">{x.status === "Reviewing" ? "Review in progress…" : "No review yet."}</span>}
         {chain && chain.length > 1 && reviews.length > 0 && reviews.length < chain.length && x.status === "Reviewing" && <div className="dim">{chain.length - reviews.length} more reviewer(s) to go. Reviewers are not shown each other's opinions.</div>}</div>
 
+      <h3>Local audit <span className="dim">(before merge, on this machine)</span></h3>
+      <div className="card">
+        {audit ? (<>
+          <div className="row">{audit.passed ? <span className="pill ok">passed</span> : <span className="pill bad">failed</span>}
+            {!auditCurrent && <span className="pill warn">the diff changed since this audit</span>}
+            <span className="dim grow">model {audit.model} · {Math.round(audit.ms / 100) / 10}s · {when(audit.at)}</span></div>
+          <table className="gap"><tbody>{audit.checks.map((c: any) => (
+            <tr key={c.name}><td><b>{c.name}</b></td><td><span className={"pill " + (c.status === "pass" ? "ok" : c.status === "fail" ? "bad" : "warn")}>{c.status}</span></td>
+              <td>{c.summary}{c.details.length > 0 && <details><summary className="dim">{c.details.length} detail(s)</summary><pre style={{ whiteSpace: "pre-wrap" }}>{c.details.join("\n")}</pre></details>}</td></tr>
+          ))}</tbody></table>
+        </>) : <div className="dim">Not run yet. Checks: verification of this exact diff, secrets in added lines, changed dependencies (read them), and a security review by a local model. The model's pass is a claim; it can only block.</div>}
+        <div className="row gap"><button className="btn" disabled={act.busy || x.status !== "ReadyForOwner" || !!x.ownerDecision} onClick={() => call("audit")}>{audit ? "Run audit again" : "Run local audit"}</button>
+          {x.status !== "ReadyForOwner" && <span className="dim">The audit runs once verification and review have passed.</span>}</div>
+      </div>
+
       <h3>Owner decision</h3>
       <div className="card">
         {x.ownerDecision ? <><Pill v={x.ownerDecision} /> <span className="dim">{x.ownerNote}</span></> : (<>
@@ -146,7 +163,8 @@ function Detail({ id, live }: { id: string; live: Live }) {
           <input className="wide gap" placeholder="note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="row gap"><button className="btn ok" disabled={act.busy || x.status !== "ReadyForOwner"} onClick={() => call("owner-decision", { accept: true, note })}>Accept</button>
             <button className="btn bad" disabled={act.busy || busyStates.includes(x.status)} onClick={() => call("owner-decision", { accept: false, note })}>Reject</button>
-            {x.status !== "ReadyForOwner" && <span className="dim">Accept needs verification passed and a passing review of the same diff.</span>}</div></>)}
+            {x.status !== "ReadyForOwner" ? <span className="dim">Accept needs verification passed and a passing review of the same diff.</span>
+              : !(audit?.passed && auditCurrent) && <span className="dim">Accept also needs a passed local audit of the current diff.</span>}</div></>)}
       </div>
 
       <h3>Developer evidence</h3>
