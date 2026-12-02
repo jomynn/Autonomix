@@ -32,6 +32,8 @@ public sealed record TeamDto(string Name, string? Description, string DeveloperA
     public TeamInput ToInput() => new(Name, Description ?? "", DeveloperAgentId, ReviewerAgentIds ?? []);
 }
 public sealed record OwnerDecisionDto(bool Accept, string? Note);
+public sealed record AccessTokenDto(string Name, string[] Scopes, int ExpiresInDays);
+public sealed record ProviderKeyDto(string Key);
 
 /// <summary>
 /// REST surface for the Owner. Approvals and Owner decisions exist only here: no agent tool can reach them.
@@ -49,7 +51,7 @@ public static class Endpoints
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
             var (status, msg) = e switch
             {
-                AgentValidationException or TaskValidationException or WorkItemException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -135,6 +137,45 @@ public static class Endpoints
         });
 
         // schedules (Owner only: agents cannot create or change them)
+        // ---- access tokens and provider keys: Owner token only (Security.RequiredScope never grants these paths to a token)
+        api.MapGet("/access-tokens", async (Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) =>
+            new { scopes = Autonomix.Platform.AccessTokens.AccessScopes.All, maxActive = Autonomix.Platform.AccessTokens.AccessTokenService.MaxActive,
+                  maxDays = Autonomix.Platform.AccessTokens.AccessTokenService.MaxDays, tokens = (await s.ListAsync(ct)).Select(TokenView) });
+        api.MapPost("/access-tokens", async (AccessTokenDto d, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) =>
+        {
+            var c = await s.CreateAsync(d.Name, d.Scopes ?? [], d.ExpiresInDays, ct);
+            return new { token = TokenView(c.Token), secret = c.Secret };
+        });
+        api.MapDelete("/access-tokens/{id}", async (string id, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) => TokenView(await s.RevokeAsync(id, ct)));
+
+        api.MapGet("/provider-keys", (IOptions<AutonomixOptions> o, IProviderKeyStore keys) =>
+        {
+            var stored = keys.List().ToDictionary(k => k.Provider);
+            return o.Value.Providers.Where(p => p.Cloud || p.ApiKeyEnv.Length > 0 || stored.ContainsKey(p.Name)).Select(p =>
+            {
+                var envSet = p.ApiKeyEnv.Length > 0 && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(p.ApiKeyEnv));
+                stored.TryGetValue(p.Name, out var st);
+                return new { provider = p.Name, p.Kind, p.Cloud, p.Enabled, apiKeyEnv = p.ApiKeyEnv, envSet, stored = st != null, hint = st?.Hint, updatedAt = st?.UpdatedAt,
+                             source = envSet ? "environment" : st != null ? "stored" : "none" };
+            });
+        });
+        api.MapPut("/provider-keys/{name}", async (string name, ProviderKeyDto d, IOptions<AutonomixOptions> o, IProviderKeyStore keys, EvidenceService ev, CancellationToken ct) =>
+        {
+            if (!o.Value.Providers.Any(p => p.Name == name)) return Results.NotFound(new { error = $"no provider named '{name}' is configured" });
+            var key = (d.Key ?? "").Trim();
+            if (key.Length is < 8 or > 4096 || key.Any(char.IsWhiteSpace) || key.Any(char.IsControl))
+                return Results.BadRequest(new { error = "the key must be 8 to 4096 characters with no spaces or line breaks" });
+            keys.Set(name, key);
+            await ev.AppendAsync(EvidenceKind.Executed, "provider_key.set", null, new { provider = name, hint = ProviderKeyStore.HintOf(key) }, ct);
+            return Results.Ok(new { provider = name, hint = ProviderKeyStore.HintOf(key) });
+        });
+        api.MapDelete("/provider-keys/{name}", async (string name, IProviderKeyStore keys, EvidenceService ev, CancellationToken ct) =>
+        {
+            if (!keys.Remove(name)) return Results.NotFound(new { error = "no stored key for that provider" });
+            await ev.AppendAsync(EvidenceKind.Executed, "provider_key.removed", null, new { provider = name }, ct);
+            return Results.Ok(new { provider = name });
+        });
+
         api.MapGet("/schedules", async (Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) => await s.ListAsync(ct));
         api.MapPost("/schedules", async (ScheduleDto d, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) => await s.CreateAsync(d.ToInput(), ct));
         api.MapPut("/schedules/{id}", async (string id, ScheduleDto d, Autonomix.Platform.Schedules.ScheduleService s, CancellationToken ct) =>
@@ -222,6 +263,11 @@ public static class Endpoints
         }
     }
 
+    private static object TokenView(Autonomix.Platform.AccessTokens.AccessToken t) => new
+    {
+        t.Id, t.Name, t.Prefix, scopes = t.GetScopes(), t.CreatedAt, t.ExpiresAt, t.LastUsedAt, t.RevokedAt,
+        status = t.RevokedAt != null ? "revoked" : t.ExpiresAt <= DateTime.UtcNow ? "expired" : "active",
+    };
     private static object TeamView(Team t) => new { t.Id, t.Name, t.Description, t.DeveloperAgentId, reviewerAgentIds = t.GetReviewerIds(), t.CreatedAt };
 
     private static object AgentView(AgentProfile a) => new

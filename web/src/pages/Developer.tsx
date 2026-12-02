@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { get, post } from "../api";
 import { Err, Pill, useAction, useLoad, when } from "../ui";
 import type { Live } from "../App";
 
-export function Developer({ live }: { live: Live }) {
+export function Developer({ live, intent }: { live: Live; intent?: { openId?: string; compose?: boolean; n: number } }) {
+  const titleBox = useRef<HTMLInputElement>(null);
   const projects = useLoad(() => get("/projects"), []);
   const items = useLoad(() => get("/work-items"), [live.tick]);
   const settings = useLoad(() => get("/settings"), []);
@@ -13,6 +14,11 @@ export function Developer({ live }: { live: Live }) {
   const [p, setP] = useState({ name: "", repoPath: "", baseRef: "main", verifyProfile: "" });
   const [w, setW] = useState({ projectId: "", title: "", prompt: "", writeRoots: "src", developerAgentId: "", reviewerAgentId: "", teamId: "" });
   const act = useAction();
+  useEffect(() => {      // the header bar can open a work item or jump to the new-item form
+    if (!intent?.n) return;
+    if (intent.openId) setSel(intent.openId);
+    if (intent.compose) setTimeout(() => { titleBox.current?.scrollIntoView({ block: "center", behavior: "smooth" }); titleBox.current?.focus(); }, 50);
+  }, [intent?.n]);
 
   const devAgents = (agents.data ?? []).filter((a: any) => a.role === "Developer");
   const revAgents = (agents.data ?? []).filter((a: any) => a.role === "Reviewer");
@@ -39,7 +45,7 @@ export function Developer({ live }: { live: Live }) {
           <h3>New work item</h3>
           <div className="card">
             <div className="row"><select value={w.projectId} onChange={(e) => setW({ ...w, projectId: e.target.value })}><option value="">project…</option>{(projects.data ?? []).map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-              <input className="grow" placeholder="title" value={w.title} onChange={(e) => setW({ ...w, title: e.target.value })} /></div>
+              <input ref={titleBox} className="grow" placeholder="title" value={w.title} onChange={(e) => setW({ ...w, title: e.target.value })} /></div>
             <textarea className="gap" placeholder="What should change? Be specific." value={w.prompt} onChange={(e) => setW({ ...w, prompt: e.target.value })} />
             <div className="row gap">
               <label className="dim">Team <select value={w.teamId} onChange={(e) => setW({ ...w, teamId: e.target.value, developerAgentId: "", reviewerAgentId: "" })}>

@@ -1,8 +1,14 @@
+using System.Text.RegularExpressions;
+using Autonomix.Platform.AccessTokens;
+using Autonomix.Platform.Evidence;
+using Autonomix.Platform.Persistence;
+
 namespace Autonomix.Api;
 
 /// <summary>
 /// Request gate, in this order: Host must be loopback (stops DNS rebinding), Origin of browser requests must be this
 /// app or the local dev server (stops other websites driving the API), then the Owner token is required for /api and /hub.
+/// A personal access token is accepted in its place only for the routes its scopes cover (<see cref="RequiredScope"/>).
 /// </summary>
 public static class Security
 {
@@ -36,10 +42,41 @@ public static class Security
                 var presented = ctx.Request.Headers.Authorization.ToString();
                 if (presented.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) presented = presented[7..];
                 else presented = path.StartsWithSegments("/hub") ? ctx.Request.Query["access_token"].ToString() : "";
-                if (!token.Matches(presented)) { await Deny(ctx, 401, "owner token required"); return; }
+                if (!token.Matches(presented))
+                {
+                    if (!presented.StartsWith(AccessTokenService.SecretPrefix, StringComparison.Ordinal)) { await Deny(ctx, 401, "owner token required"); return; }
+                    var pat = await ctx.RequestServices.GetRequiredService<AccessTokenService>().ValidateAsync(presented, ctx.RequestAborted);
+                    if (pat == null) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
+                    var need = RequiredScope(ctx.Request.Method, path);
+                    if (need == null) { await Deny(ctx, 403, "this action needs the Owner token; access tokens cannot do it"); return; }
+                    if (!pat.GetScopes().Contains(need)) { await Deny(ctx, 403, $"access token lacks the '{need}' scope"); return; }
+                    if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && !path.StartsWithSegments("/hub"))
+                        await ctx.RequestServices.GetRequiredService<EvidenceService>().AppendAsync(EvidenceKind.Observed, "access_token.used", null,
+                            new { tokenId = pat.Id, pat.Name, pat.Prefix, method = ctx.Request.Method, path = path.Value }, ctx.RequestAborted);
+                    ctx.Items["actor"] = "token:" + pat.Name;
+                }
             }
             await next();
         });
+    }
+
+    private static readonly Regex WorkItemRun = new("^/api/work-items/[A-Za-z0-9_-]+/(start|verify|review)$", RegexOptions.Compiled);
+    private static readonly Regex TaskCancel = new("^/api/tasks/[A-Za-z0-9_-]+/cancel$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// The scope an access token needs for a request, or null when only the Owner token may make it. Anything not listed here is
+    /// Owner-only: approvals, Owner decisions, agents, teams, projects, schedules, settings, model checks and key management.
+    /// </summary>
+    public static string? RequiredScope(string method, PathString path)
+    {
+        var p = (path.Value ?? "").TrimEnd('/');
+        if (p.StartsWith("/api/access-tokens", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/provider-keys", StringComparison.OrdinalIgnoreCase)) return null;
+        if (path.StartsWithSegments("/hub")) return AccessScopes.Read;                 // live events (negotiate is a POST)
+        if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) return AccessScopes.Read;
+        if (!HttpMethods.IsPost(method)) return null;
+        if (p is "/api/tasks" or "/api/work-items" || TaskCancel.IsMatch(p)) return AccessScopes.TasksCreate;
+        if (WorkItemRun.IsMatch(p)) return AccessScopes.WorkItemsRun;
+        return null;
     }
 
     private static bool OriginAllowed(string origin, HostString host)

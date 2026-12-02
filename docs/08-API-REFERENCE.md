@@ -11,10 +11,35 @@ Base URL: `http://127.0.0.1:5199` (loopback only). All paths below are under `/a
 | Host | Must be `127.0.0.1`, `localhost` or `[::1]`, otherwise `421`. |
 | Origin | If present it must be this app or the local dev server over `http`, otherwise `403`. |
 | Missing or wrong token | `401 {"error":"owner token required"}` |
+| Access token | `Authorization: Bearer amx_pat_…` is accepted in place of the Owner token only for the routes its scopes cover (below). Otherwise `403`. Unknown, expired or revoked: `401`. |
 
 ```sh
 TOKEN=$(cat data/owner-token)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5199/api/status
+```
+
+## Access tokens and provider keys (Owner token only)
+
+| Call | Does |
+|---|---|
+| `GET /api/access-tokens` | `{ scopes, maxActive, maxDays, tokens[] }`. Each token: id, name, prefix, scopes, created/expires/last used/revoked, status. Never the secret or its hash. |
+| `POST /api/access-tokens` | `{ name, scopes[], expiresInDays }` (1 to 90 days, at most 10 active). Returns `{ token, secret }`. The secret is returned only here. |
+| `DELETE /api/access-tokens/{id}` | Revoke. Takes effect on the next request. |
+| `GET /api/provider-keys` | Providers that are cloud or name an `ApiKeyEnv`: `source` is `environment`, `stored` or `none`, plus a 4-character hint. Never the key. |
+| `PUT /api/provider-keys/{name}` | `{ key }` stores it encrypted. |
+| `DELETE /api/provider-keys/{name}` | Removes the stored key. |
+
+Access token scopes:
+
+| Scope | Routes |
+|---|---|
+| `read` | Every `GET`/`HEAD` under `/api` (except the two groups above) and `/hub` |
+| `tasks:create` | `POST /api/tasks`, `POST /api/tasks/{id}/cancel`, `POST /api/work-items` |
+| `work-items:run` | `POST /api/work-items/{id}/start`, `/verify`, `/review` |
+| none | Everything else: approvals, Owner decisions, agents, teams, projects, schedules, settings, model checks, token and key management |
+
+```sh
+curl -s -H "Authorization: Bearer amx_pat_…" http://127.0.0.1:5199/api/work-items
 ```
 
 ## Status and settings

@@ -10,7 +10,7 @@ namespace Autonomix.Platform.Providers;
 /// configured provider after <see cref="ProviderPolicy"/> approves it. Every call to a cloud provider is recorded
 /// in the evidence log (provider, model, message and tool counts; never message content or keys).
 /// </summary>
-public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory http, IOptions<AutonomixOptions> opts, EvidenceService evidence) : IModelProvider
+public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory http, IOptions<AutonomixOptions> opts, EvidenceService evidence, IProviderKeyStore? keys = null) : IModelProvider
 {
     /// <summary>
     /// Status of the default model's provider. When the default is "@name/model" (as in the Docker setup), the built-in Ollama
@@ -79,11 +79,12 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
 
         var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider!, model: r.Model);
         string? key = null;
-        if (!string.IsNullOrEmpty(cfg.ApiKeyEnv))
-        {
-            key = Environment.GetEnvironmentVariable(cfg.ApiKeyEnv);
-            if (string.IsNullOrEmpty(key)) throw new ProviderException($"environment variable {cfg.ApiKeyEnv} for provider '{cfg.Name}' is not set");
-        }
+        // The environment variable wins; otherwise a key the Owner stored in Settings. A provider with neither keeps working
+        // without a key (local servers), unless it names an environment variable, which means it needs one.
+        if (!string.IsNullOrEmpty(cfg.ApiKeyEnv)) key = Environment.GetEnvironmentVariable(cfg.ApiKeyEnv);
+        if (string.IsNullOrEmpty(key)) key = keys?.Get(cfg.Name);
+        if (string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(cfg.ApiKeyEnv))
+            throw new ProviderException($"no API key for provider '{cfg.Name}': set the environment variable {cfg.ApiKeyEnv} or add a key in Settings → Access & keys");
 
         if (cfg.Cloud)
             await evidence.AppendAsync(EvidenceKind.Executed, "provider.cloud_call", null,
