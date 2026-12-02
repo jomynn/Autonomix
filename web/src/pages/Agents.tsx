@@ -26,6 +26,7 @@ export function Agents() {
   const [d, setD] = useState<Draft | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  const [checks, setChecks] = useState<Record<string, any>>({});
   const act = useAction();
   const localModels: string[] = (status.data?.ollama.models ?? []).filter((m: any) => !m.remote).map((m: any) => m.name);
   const profiles: string[] = status.data?.runProfiles ?? [];
@@ -63,6 +64,11 @@ export function Agents() {
     x.approvalRequired = x.approvalRequired.includes(t) ? x.approvalRequired.filter((y) => y !== t) : [...x.approvalRequired, t];
     await put("/agents/" + a.id, body(x)); await agents.reload();
   });
+
+  const checkModel = (model: string) => {
+    setChecks((c) => ({ ...c, [model]: { running: true } }));
+    return post("/models/check", { model }).then((r) => setChecks((c) => ({ ...c, [model]: r })), (e) => setChecks((c) => ({ ...c, [model]: { ok: false, note: String(e.message ?? e) } })));
+  };
 
   const save = () => act.run(async () => {
     if (!d) return;
@@ -130,7 +136,11 @@ export function Agents() {
             onDragOver={(e) => { if (drag && !why) { e.preventDefault(); setOver(a.id); } }}
             onDragLeave={() => setOver((o) => (o === a.id ? null : o))}
             onDrop={(e) => { e.preventDefault(); const g = drag; setDrag(null); setOver(null); if (g && !refusal(a, g)) void apply(a, g); }}>
-            <div className="row"><b>{a.name}</b><span className="pill info">{a.role}</span><span className="pill">{a.model}</span><span className="grow" />
+            <div className="row"><b>{a.name}</b><span className="pill info">{a.role}</span><span className="pill">{a.model}</span>
+              <button className="btn ghost" style={{ padding: "2px 10px" }} disabled={checks[a.model]?.running} onClick={() => checkModel(a.model)} title="Sends one probe to the model and checks that it makes a real tool call">Test tool calls</button>
+              {checks[a.model] && !checks[a.model].running && <span className={"pill " + (checks[a.model].ok ? "ok" : "bad")} title={checks[a.model].note}>{checks[a.model].ok ? `tool calls work · ${(checks[a.model].ms / 1000).toFixed(1)}s` : "cannot call tools"}</span>}
+              {checks[a.model]?.running && <span className="pill warn">testing…</span>}
+              <span className="grow" />
               <button className="btn ghost" onClick={() => setD(fromAgent(a))}>Edit</button></div>
             <div className="dim gap">{a.instructions.slice(0, 160)}{a.instructions.length > 160 ? "…" : ""}</div>
             <div className="gap chips">
@@ -143,6 +153,7 @@ export function Agents() {
               {a.grants.runProfiles.map((p: string) => <span key={p} className="chip static bad">▶ {p}<button className="x" title="remove" onClick={() => remove(a, "profile", p)}>×</button></span>)}
               {a.grants.tools.length === 0 && <span className="dim">no tools</span>}
             </div>
+            {checks[a.model] && !checks[a.model].running && !checks[a.model].ok && <div className="hint bad">✖ {checks[a.model].note}{checks[a.model].preview ? ` · it said: "${checks[a.model].preview}"` : ""}</div>}
             {drag && <div className={"hint " + (why ? "bad" : "ok")}>{why ? "✖ " + why : "drop to add"}</div>}
           </div>
         );

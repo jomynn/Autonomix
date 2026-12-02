@@ -82,7 +82,51 @@ public static class DbBootstrap
         await using var db = await factory.CreateDbContextAsync(ct);
         await db.Database.EnsureCreatedAsync(ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        await AddMissingTablesAsync(db, ct);
         await AddMissingColumnsAsync(db, ct);
+    }
+
+    /// <summary>Creates tables (and their indexes) that the model has and an older database lacks. Existing tables are never touched.</summary>
+    public static async Task<List<string>> AddMissingTablesAsync(AutonomixDb db, CancellationToken ct = default)
+    {
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync(ct);
+        var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table'";
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct)) have.Add(r.GetString(0));
+        }
+        var missing = db.Model.GetEntityTypes().Select(e => e.GetTableName()).Where(t => t != null && !have.Contains(t!)).Select(t => t!).Distinct().ToList();
+        if (missing.Count == 0) return [];
+
+        await BackupAsync(conn, ct);
+        var script = db.Database.GenerateCreateScript();
+        foreach (var raw in System.Text.RegularExpressions.Regex.Split(script, ";\\s*\\r?\\n"))
+        {
+            var stmt = raw.Trim();
+            if (!stmt.StartsWith("CREATE ", StringComparison.OrdinalIgnoreCase)) continue;
+            var isTable = stmt.StartsWith("CREATE TABLE", StringComparison.OrdinalIgnoreCase);
+            var m = isTable
+                ? System.Text.RegularExpressions.Regex.Match(stmt, "^CREATE TABLE (?:IF NOT EXISTS )?\"([^\"]+)\"")
+                : System.Text.RegularExpressions.Regex.Match(stmt, "^CREATE (?:UNIQUE )?INDEX (?:IF NOT EXISTS )?\"[^\"]+\" ON \"([^\"]+)\"");
+            if (!m.Success || !missing.Contains(m.Groups[1].Value, StringComparer.OrdinalIgnoreCase)) continue;
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = stmt;
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        return missing;
+    }
+
+    private static async Task BackupAsync(System.Data.Common.DbConnection conn, CancellationToken ct)
+    {
+        var file = conn.DataSource;
+        if (string.IsNullOrEmpty(file) || !File.Exists(file)) return;
+        var bak = $"{file}.before-upgrade-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"VACUUM INTO '{bak.Replace("'", "''")}'";
+        await cmd.ExecuteNonQueryAsync(ct);
     }
 
     public static async Task<List<string>> AddMissingColumnsAsync(AutonomixDb db, CancellationToken ct = default)
@@ -113,14 +157,7 @@ public static class DbBootstrap
         }
         if (missing.Count == 0) return [];
 
-        var file = conn.DataSource;
-        if (!string.IsNullOrEmpty(file) && File.Exists(file))
-        {
-            var bak = $"{file}.before-upgrade-{DateTime.UtcNow:yyyyMMddHHmmss}";
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"VACUUM INTO '{bak.Replace("'", "''")}'";
-            await cmd.ExecuteNonQueryAsync(ct);
-        }
+        await BackupAsync(conn, ct);
         foreach (var (table, col, type) in missing)
         {
             await using var cmd = conn.CreateCommand();

@@ -72,7 +72,7 @@ public sealed class WorkItemService : ITaskListener
     // ---------- work items ----------
 
     public async Task<WorkItem> CreateWorkItemAsync(string projectId, string title, string prompt, IReadOnlyList<string> writeRoots,
-        string? developerAgentId = null, string? reviewerAgentId = null, CancellationToken ct = default)
+        string? developerAgentId = null, string? reviewerAgentId = null, string? teamId = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(title) || title.Length > 120) throw new WorkItemException("title must be 1-120 characters");
         if (string.IsNullOrWhiteSpace(prompt)) throw new WorkItemException("prompt is empty");
@@ -85,13 +85,26 @@ public sealed class WorkItemService : ITaskListener
 
         developerAgentId = string.IsNullOrWhiteSpace(developerAgentId) ? null : developerAgentId;
         reviewerAgentId = string.IsNullOrWhiteSpace(reviewerAgentId) ? null : reviewerAgentId;
+        teamId = string.IsNullOrWhiteSpace(teamId) ? null : teamId;
+        string[]? chain = null;
+        if (teamId != null)
+        {
+            if (developerAgentId != null || reviewerAgentId != null) throw new WorkItemException("choose a team or individual agents, not both");
+            await using var tdb = await _factory.CreateDbContextAsync(ct);
+            var team = await tdb.Set<Team>().AsNoTracking().FirstOrDefaultAsync(t => t.Id == teamId, ct) ?? throw new WorkItemException("unknown team");
+            developerAgentId = team.DeveloperAgentId;
+            chain = team.GetReviewerIds();
+            await RequireRoleAsync(developerAgentId, AgentRole.Developer, ct);
+            foreach (var rid in chain) await RequireRoleAsync(rid, AgentRole.Reviewer, ct);
+        }
         if (developerAgentId != null) await RequireRoleAsync(developerAgentId, AgentRole.Developer, ct);
         if (reviewerAgentId != null) await RequireRoleAsync(reviewerAgentId, AgentRole.Reviewer, ct);
 
         await using var db = await _factory.CreateDbContextAsync(ct);
         var project = await db.Set<Project>().AsNoTracking().FirstOrDefaultAsync(p => p.Id == projectId, ct) ?? throw new WorkItemException("unknown project");
 
-        var wi = new WorkItem { ProjectId = project.Id, Title = title.Trim(), Prompt = prompt, DeveloperAgentId = developerAgentId, ReviewerAgentId = reviewerAgentId };
+        var wi = new WorkItem { ProjectId = project.Id, Title = title.Trim(), Prompt = prompt, DeveloperAgentId = developerAgentId, ReviewerAgentId = reviewerAgentId, TeamId = teamId };
+        if (chain != null) wi.ReviewerChainJson = JsonSerializer.Serialize(chain, JsonOpts.Default);
         wi.SetWriteRoots(roots);
         wi.Branch = "autonomix/wi-" + wi.Id[..10];
         wi.WorktreePath = Path.Combine(PathGuard.Canonicalize(Directory.CreateDirectory(_workspaces.WorktreesRoot).FullName), wi.Id);
@@ -110,7 +123,7 @@ public sealed class WorkItemService : ITaskListener
         db.Set<WorkItem>().Add(wi);
         await db.SaveChangesAsync(ct);
         await _evidence.AppendAsync(EvidenceKind.Observed, "work_item_created", null,
-            new { wi.Id, wi.Title, project = project.Name, wi.Branch, wi.BaseCommit, writeRoots = roots, developerAgentId, reviewerAgentId }, ct);
+            new { wi.Id, wi.Title, project = project.Name, wi.Branch, wi.BaseCommit, writeRoots = roots, developerAgentId, reviewerAgentId, teamId, reviewerChain = chain }, ct);
         return wi;
     }
 
@@ -180,7 +193,7 @@ public sealed class WorkItemService : ITaskListener
         {
             w.DeveloperTaskId = taskId; w.Status = WorkItemStatus.Developing; w.Note = null;
             w.VerificationJson = null; w.VerificationPassed = null; w.VerifiedDiffSha = null;
-            w.ReviewVerdict = null; w.ReviewSummary = null; w.ReviewFindings = wi.ReviewFindings; w.ReviewedDiffSha = null; w.ReviewerTaskId = null;
+            w.ReviewVerdict = null; w.ReviewSummary = null; w.ReviewFindings = wi.ReviewFindings; w.ReviewedDiffSha = null; w.ReviewerTaskId = null; w.ReviewsJson = null;
         }, ct);
         try
         {
@@ -250,6 +263,7 @@ public sealed class WorkItemService : ITaskListener
             w.VerificationJson = JsonSerializer.Serialize(report, JsonOpts.Default);
             w.VerificationPassed = passed;
             w.VerifiedDiffSha = diff.Sha;
+            w.ReviewsJson = null;
             w.Status = passed ? WorkItemStatus.Verifying : WorkItemStatus.NeedsWork;
             w.Note = passed ? null : string.Join("; ", failures);
         }, ct);
@@ -258,13 +272,36 @@ public sealed class WorkItemService : ITaskListener
 
     // ---------- review ----------
 
+    /// <summary>Starts a fresh review round: the first reviewer of the chain. Earlier reviews of this work item are discarded.</summary>
     public async Task<AgentTask> StartReviewAsync(string workItemId, CancellationToken ct = default)
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
+        if (wi.ReviewsJson != null) await UpdateAsync(wi.Id, w => w.ReviewsJson = null, ct);
+        return await StartReviewStepAsync(workItemId, 0, ct);
+    }
+
+    /// <summary>The reviewers of this work item, in order: the team's chain, else the chosen reviewer, else the agent named Reviewer.</summary>
+    private async Task<List<AgentProfile>> ResolveChainAsync(WorkItem wi, CancellationToken ct)
+    {
+        var ids = wi.GetReviewerChain();
+        var list = new List<AgentProfile>();
+        if (ids != null)
+            foreach (var id in ids) list.Add(await _agents.GetAsync(id, ct) ?? throw new WorkItemException("a reviewer of this work item's team no longer exists"));
+        else
+            list.Add((wi.ReviewerAgentId != null ? await _agents.GetAsync(wi.ReviewerAgentId, ct) : await _agents.GetByNameAsync(AgentService.ReviewerName, ct))
+                ?? throw new WorkItemException("the Reviewer agent for this work item is missing"));
+        foreach (var r in list)
+            if (r.Role != AgentRole.Reviewer) throw new WorkItemException($"agent '{r.Name}' does not have the Reviewer role");
+        return list;
+    }
+
+    private async Task<AgentTask> StartReviewStepAsync(string workItemId, int step, CancellationToken ct)
+    {
+        var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         if (wi.VerificationJson == null) throw new WorkItemException("the work item has not been verified yet");
-        var reviewer = (wi.ReviewerAgentId != null ? await _agents.GetAsync(wi.ReviewerAgentId, ct) : await _agents.GetByNameAsync(AgentService.ReviewerName, ct))
-            ?? throw new WorkItemException("the Reviewer agent for this work item is missing");
-        if (reviewer.Role != AgentRole.Reviewer) throw new WorkItemException("the chosen agent does not have the Reviewer role");
+        var chain = await ResolveChainAsync(wi, ct);
+        if (step < 0 || step >= chain.Count) throw new WorkItemException("no such review step");
+        var reviewer = chain[step];
 
         var diff = await _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
         if (diff.Sha != wi.VerifiedDiffSha) throw new WorkItemException("the worktree changed after verification; verify again before review");
@@ -273,6 +310,7 @@ public sealed class WorkItemService : ITaskListener
         var devTask = wi.DeveloperTaskId == null ? null : await _tasks.GetAsync(wi.DeveloperTaskId, ct);
         var prompt = new StringBuilder()
             .AppendLine($"Review work item: {wi.Title}")
+            .AppendLine(chain.Count > 1 ? $"You are reviewer {step + 1} of {chain.Count}. Judge the work yourself; you are not shown the other reviewers' opinions." : "")
             .AppendLine().AppendLine("## The task the developer was given").AppendLine(wi.Prompt)
             .AppendLine().AppendLine($"Allowed write folders: {string.Join(", ", wi.GetWriteRoots())}")
             .AppendLine().AppendLine("## Developer's own report (a CLAIM, not verified)").AppendLine(devTask?.Result ?? "(none)")
@@ -283,7 +321,7 @@ public sealed class WorkItemService : ITaskListener
                 "You can read files and the diff. You cannot change anything. Finish by calling submit_review once.");
 
         var taskId = Guid.NewGuid().ToString("N");
-        await UpdateAsync(wi.Id, w => { w.ReviewerTaskId = taskId; w.Status = WorkItemStatus.Reviewing; }, ct);
+        await UpdateAsync(wi.Id, w => { w.ReviewerTaskId = taskId; w.Status = WorkItemStatus.Reviewing; w.ReviewVerdict = null; w.ReviewSummary = null; w.ReviewFindings = null; w.ReviewedDiffSha = null; }, ct);
         try
         {
             return await _tasks.CreateAsync(new CreateTaskRequest(reviewer.Id, wi.ReviewerWorkspaceId, prompt.ToString(),
@@ -291,7 +329,7 @@ public sealed class WorkItemService : ITaskListener
         }
         catch
         {
-            await UpdateAsync(wi.Id, w => { w.Status = wi.Status; w.ReviewerTaskId = wi.ReviewerTaskId; }, CancellationToken.None);
+            await UpdateAsync(wi.Id, w => { w.Status = wi.Status; w.ReviewerTaskId = wi.ReviewerTaskId; w.ReviewVerdict = wi.ReviewVerdict; w.ReviewSummary = wi.ReviewSummary; w.ReviewFindings = wi.ReviewFindings; w.ReviewedDiffSha = wi.ReviewedDiffSha; }, CancellationToken.None);
             throw;
         }
     }
@@ -345,7 +383,22 @@ public sealed class WorkItemService : ITaskListener
         {
             if (task.Status != AgentTaskStatus.Succeeded || wi.ReviewVerdict == null)
             {
-                await UpdateAsync(wi.Id, w => { w.Status = WorkItemStatus.Failed; w.Note = $"the reviewer produced no verdict ({task.Status}: {task.Error})"; }, ct);
+                await UpdateAsync(wi.Id, w => { w.Status = WorkItemStatus.Failed; w.Note = $"the reviewer produced no verdict ({task.Status}{(string.IsNullOrEmpty(task.Error) ? "" : ": " + task.Error)})" + (task.ToolCalls == 0 ? ". It made no tool calls at all; its model may not support tool calls (use Test tool calls on the Agents page)." : ""); }, ct);
+                return;
+            }
+            // Keep this reviewer's verdict, then either hand over to the next reviewer or finish.
+            var agent = await _agents.GetAsync(task.AgentId, ct);
+            var rec = new ReviewRecord(task.AgentId, agent?.Name ?? "?", agent?.Model ?? "?", task.Id, wi.ReviewVerdict!, wi.ReviewSummary ?? "", wi.ReviewFindings ?? "", wi.ReviewedDiffSha ?? "");
+            var reviews = wi.GetReviews(); reviews.Add(rec);
+            await UpdateAsync(wi.Id, w => w.SetReviews(reviews), ct);
+            try
+            {
+                var chain = await ResolveChainAsync(wi, ct);
+                if (rec.Verdict == "pass" && reviews.Count < chain.Count) { await StartReviewStepAsync(wi.Id, reviews.Count, ct); return; }
+            }
+            catch (WorkItemException e)
+            {
+                await UpdateAsync(wi.Id, w => { w.Status = WorkItemStatus.NeedsWork; w.Note = "the next review could not start: " + e.Message; }, ct);
                 return;
             }
             await FinaliseAsync(wi.Id, ct);
@@ -360,13 +413,17 @@ public sealed class WorkItemService : ITaskListener
     {
         var wi = (await GetAsync(id, ct))!;
         var current = (await DiffAsync(wi, ct)).Sha;
-        var ready = wi.VerificationPassed == true && wi.ReviewVerdict == "pass" && wi.VerifiedDiffSha == current && wi.ReviewedDiffSha == current;
+        var chainLength = (await ResolveChainAsync(wi, ct)).Count;
+        var reviews = wi.GetReviews();
+        var allPass = reviews.Count == chainLength && reviews.All(r => r.Verdict == "pass");
+        var allCurrent = reviews.All(r => r.DiffSha == current);
+        var ready = wi.VerificationPassed == true && allPass && wi.VerifiedDiffSha == current && allCurrent;
         await UpdateAsync(id, w =>
         {
             w.Status = ready ? WorkItemStatus.ReadyForOwner : WorkItemStatus.NeedsWork;
-            w.Note = ready ? "verification passed and the reviewer found no blocking issue; waiting for the Owner"
+            w.Note = ready ? (chainLength > 1 ? $"verification passed and all {chainLength} reviewers found no blocking issue; waiting for the Owner" : "verification passed and the reviewer found no blocking issue; waiting for the Owner")
                 : w.VerificationPassed != true ? "verification did not pass"
-                : w.ReviewVerdict != "pass" ? "the reviewer asked for changes"
+                : reviews.Any(r => r.Verdict != "pass") ? "a reviewer asked for changes"
                 : "the worktree changed after verification or review";
         }, ct);
         await _evidence.AppendAsync(EvidenceKind.Observed, ready ? "work_item_ready_for_owner" : "work_item_needs_work", wi.DeveloperTaskId, new { wi.Id, current }, ct);

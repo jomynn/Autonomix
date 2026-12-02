@@ -8,9 +8,10 @@ export function Developer({ live }: { live: Live }) {
   const items = useLoad(() => get("/work-items"), [live.tick]);
   const settings = useLoad(() => get("/settings"), []);
   const agents = useLoad(() => get("/agents"), []);
+  const teams = useLoad(() => get("/teams"), []);
   const [sel, setSel] = useState<string | null>(null);
   const [p, setP] = useState({ name: "", repoPath: "", baseRef: "main", verifyProfile: "" });
-  const [w, setW] = useState({ projectId: "", title: "", prompt: "", writeRoots: "src", developerAgentId: "", reviewerAgentId: "" });
+  const [w, setW] = useState({ projectId: "", title: "", prompt: "", writeRoots: "src", developerAgentId: "", reviewerAgentId: "", teamId: "" });
   const act = useAction();
 
   const devAgents = (agents.data ?? []).filter((a: any) => a.role === "Developer");
@@ -41,14 +42,18 @@ export function Developer({ live }: { live: Live }) {
               <input className="grow" placeholder="title" value={w.title} onChange={(e) => setW({ ...w, title: e.target.value })} /></div>
             <textarea className="gap" placeholder="What should change? Be specific." value={w.prompt} onChange={(e) => setW({ ...w, prompt: e.target.value })} />
             <div className="row gap">
+              <label className="dim">Team <select value={w.teamId} onChange={(e) => setW({ ...w, teamId: e.target.value, developerAgentId: "", reviewerAgentId: "" })}>
+                <option value="">none: choose agents below</option>{(teams.data ?? []).map((t: any) => <option key={t.id} value={t.id}>{t.name} ({t.reviewerAgentIds.length} reviewer{t.reviewerAgentIds.length > 1 ? "s" : ""})</option>)}</select></label>
+            </div>
+            {!w.teamId && <div className="row gap">
               <label className="dim">Developer <select value={w.developerAgentId} onChange={(e) => setW({ ...w, developerAgentId: e.target.value })}>
                 <option value="">default (agent named Developer)</option>{devAgents.map((a: any) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}</select></label>
               <label className="dim">Reviewer <select value={w.reviewerAgentId} onChange={(e) => setW({ ...w, reviewerAgentId: e.target.value })}>
                 <option value="">default (agent named Reviewer)</option>{revAgents.map((a: any) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}</select></label>
-            </div>
+            </div>}
             <div className="row gap"><label className="dim">folders the Developer may write (comma separated) <input value={w.writeRoots} onChange={(e) => setW({ ...w, writeRoots: e.target.value })} /></label>
               <button className="btn" disabled={act.busy || !w.projectId || !w.title || !w.prompt} onClick={() => act.run(async () => {
-                const wi = await post("/work-items", { ...w, developerAgentId: w.developerAgentId || null, reviewerAgentId: w.reviewerAgentId || null, writeRoots: w.writeRoots.split(",").map((s) => s.trim()) });
+                const wi = await post("/work-items", { ...w, developerAgentId: w.developerAgentId || null, reviewerAgentId: w.reviewerAgentId || null, teamId: w.teamId || null, writeRoots: w.writeRoots.split(",").map((s) => s.trim()) });
                 await items.reload(); setSel(wi.id);
               })}>Create</button></div>
           </div>
@@ -74,6 +79,8 @@ function Detail({ id, live }: { id: string; live: Live }) {
   const x = wi.data;
   if (!x) return <Err e={wi.error} />;
   const report = x.verificationJson ? JSON.parse(x.verificationJson) : null;
+  const chain: string[] | null = x.reviewerChainJson ? JSON.parse(x.reviewerChainJson) : null;
+  const reviews: any[] = x.reviewsJson ? JSON.parse(x.reviewsJson) : [];
   const call = (path: string, body?: unknown) => act.run(async () => { await post(`/work-items/${id}/${path}`, body); await wi.reload(); });
   const busyStates = ["Developing", "Verifying", "Reviewing"];
   return (
@@ -82,7 +89,7 @@ function Detail({ id, live }: { id: string; live: Live }) {
       <div className="card">
         <div className="row"><b className="grow">{x.title}</b><Pill v={x.status} /></div>
         <div className="dim mono">branch {x.branch} · base {x.baseCommit.slice(0, 10)}</div>
-        <div className="dim">Developer: {agentLabel(agents.data, x.developerAgentId, "Developer")} · Reviewer: {agentLabel(agents.data, x.reviewerAgentId, "Reviewer")}</div>
+        <div className="dim">Developer: {agentLabel(agents.data, x.developerAgentId, "Developer")} · {chain ? "Reviewers: " + chain.map((id: string) => agentLabel(agents.data, id, "")).join(" → ") : "Reviewer: " + agentLabel(agents.data, x.reviewerAgentId, "Reviewer")}</div>
         <div className="gap" style={{ whiteSpace: "pre-wrap" }}>{x.prompt}</div>
         {x.note && <div className="banner gap">{x.note}</div>}
         <div className="row gap">
@@ -108,9 +115,13 @@ function Detail({ id, live }: { id: string; live: Live }) {
       </>) : <span className="dim">No changes.</span>}</div>
 
       <h3>Review <span className="dim">(advisory)</span></h3>
-      <div className="card">{x.reviewVerdict ? (<>
-        <Pill v={x.reviewVerdict} /> <span>{x.reviewSummary}</span>{x.reviewFindings && <pre>{x.reviewFindings}</pre>}
-      </>) : <span className="dim">No review yet.</span>}</div>
+      <div className="card">{reviews.length > 0 ? reviews.map((r: any, i: number) => (
+        <div key={r.taskId} style={{ marginBottom: 8 }}>
+          <b>{chain && chain.length > 1 ? `Reviewer ${i + 1} of ${chain.length}: ` : ""}{r.agentName}</b> <span className="dim mono">{r.model}</span> <Pill v={r.verdict} /> <span>{r.summary}</span>
+          {r.findings && <pre>{r.findings}</pre>}</div>
+      )) : x.reviewVerdict ? (<><Pill v={x.reviewVerdict} /> <span>{x.reviewSummary}</span>{x.reviewFindings && <pre>{x.reviewFindings}</pre>}</>)
+        : <span className="dim">{x.status === "Reviewing" ? "Review in progress…" : "No review yet."}</span>}
+        {chain && chain.length > 1 && reviews.length > 0 && reviews.length < chain.length && x.status === "Reviewing" && <div className="dim">{chain.length - reviews.length} more reviewer(s) to go. Reviewers are not shown each other's opinions.</div>}</div>
 
       <h3>Owner decision</h3>
       <div className="card">
