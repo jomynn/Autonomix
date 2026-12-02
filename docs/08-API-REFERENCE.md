@@ -53,6 +53,30 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5199/api/status
 
 Saving is refused when a tool is unknown, a run profile does not exist, the role ceiling is exceeded (a Reviewer cannot hold write or run tools), or the model is a cloud model.
 
+## Teams
+
+A team is a saved line-up: one Developer-role agent and 1 to 3 ordered Reviewer-role agents. See [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md#teams).
+
+| Method and path | Body | Purpose |
+|---|---|---|
+| `GET /teams` | | list teams, by name |
+| `POST /teams` | `TeamDto` | create a team |
+| `PUT /teams/{id}` | `TeamDto` | replace a team's name, description and members; `404` if unknown |
+| `DELETE /teams/{id}` | | delete the saved line-up, returns `{ "deleted": true }`; `404` if unknown |
+
+`TeamDto`:
+
+```json
+{
+  "name": "Careful team",              // 1-60 characters, unique
+  "description": "optional",            // up to 500 characters
+  "developerAgentId": "<agent-id>",     // must have the Developer role
+  "reviewerAgentIds": ["<id1>", "<id2>"] // 1-3 distinct agents, each with the Reviewer role, in review order
+}
+```
+
+A team view contains `id`, `name`, `description`, `developerAgentId`, `reviewerAgentIds` and `createdAt`. Saving is refused for a wrong role, an unknown agent, a duplicate reviewer, zero or more than three reviewers, or a name already in use. Creating, updating and deleting a team each write an `Observed` evidence record. Deleting a team does not affect work items already created from it.
+
 ## Workspaces and files
 
 | Method and path | Purpose |
@@ -102,12 +126,12 @@ Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
 | `GET /projects` | | list projects |
 | `POST /projects` | `{ "name", "repoPath", "baseRef", "verifyProfile" }` | register a repository (must be strictly inside an allowed root) |
 | `GET /work-items?projectId=` | | list work items |
-| `POST /work-items` | `{ "projectId", "title", "prompt", "writeRoots", "developerAgentId"?, "reviewerAgentId"? }` | create a work item |
+| `POST /work-items` | `{ "projectId", "title", "prompt", "writeRoots", "developerAgentId"?, "reviewerAgentId"?, "teamId"? }` | create a work item. `teamId` cannot be combined with `developerAgentId` or `reviewerAgentId` (`400`). |
 | `GET /work-items/{id}` | | one work item |
 | `GET /work-items/{id}/diff` | | current diff of the worktree |
 | `POST /work-items/{id}/start` | | run the Developer agent in a new worktree and branch |
 | `POST /work-items/{id}/verify` | | platform runs the verify profile on a snapshot |
-| `POST /work-items/{id}/review` | | run the Reviewer agent |
+| `POST /work-items/{id}/review` | | start a fresh review round with the first reviewer; earlier reviews are discarded. Later reviewers in a team start automatically. |
 | `POST /work-items/{id}/owner-decision` | `{ "accept": true, "note"? }` | record the Owner's decision |
 
 States and meaning: [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md).

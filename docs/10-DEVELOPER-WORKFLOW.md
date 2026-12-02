@@ -21,9 +21,9 @@ Created → Developing → Verifying → Reviewing → ReadyForOwner
 | `Created` | work item exists, nothing has run |
 | `Developing` | the Developer agent is editing the worktree |
 | `Verifying` | the platform is running the verify profile |
-| `Reviewing` | the Reviewer agent is inspecting the diff |
-| `ReadyForOwner` | verification passed **and** review passed, both for the same diff |
-| `NeedsWork` | the reviewer asked for changes or verification found a problem |
+| `Reviewing` | a Reviewer agent is inspecting the diff (with a team, one reviewer after another) |
+| `ReadyForOwner` | verification passed **and** every review passed, all for the same diff |
+| `NeedsWork` | a reviewer asked for changes, verification found a problem, or the worktree changed after verification or review |
 | `Failed` | the run could not complete |
 
 ## Step by step
@@ -69,11 +69,34 @@ The platform runs the project's test profile on a snapshot of the worktree in a 
 
 The result (counts, changed files, image id, snapshot hash) is stored with the work item and in the evidence log as `Verified` or `Executed`.
 
-`ReadyForOwner` requires verification and review to refer to the **same diff hash**. Any edit to the worktree afterwards invalidates both.
+`ReadyForOwner` requires verification and every review to refer to the **same diff hash**. Any edit to the worktree afterwards invalidates them. Running verification again, or starting the Developer again, discards the reviews already recorded.
 
 ## Reviewer
 
 A separate agent in a separate session with a **read-only** workspace on the same worktree. Tools: `list_files`, `read_file`, `search_files`, `get_diff`, `get_verification`, `submit_review`. It cannot write, run anything, decide approvals, or change its verdict once submitted. Its verdict is recorded as a `Claimed` statement and is advisory.
+
+## Teams
+
+A team saves a line-up so you do not pick agents each time: one Developer agent and 1 to 3 ordered Reviewer agents. The shape of the pipeline is fixed and a team cannot change it: **Develop, then platform Verify (always), then each reviewer in order, then the Owner (always last).**
+
+```sh
+# create a team from existing agents (see GET /api/agents for ids)
+curl -s -H "$H" -H "$J" -d '{"name":"Careful team","developerAgentId":"<dev-id>","reviewerAgentIds":["<rev1-id>","<rev2-id>"]}' $U/teams
+
+# create a work item from the team instead of naming agents
+curl -s -H "$H" -H "$J" -d '{"projectId":"<project-id>","title":"Fix add()","prompt":"…","writeRoots":["src"],"teamId":"<team-id>"}' $U/work-items
+```
+
+How a team behaves:
+
+- `teamId` and `developerAgentId` / `reviewerAgentId` are mutually exclusive. Pick one way.
+- The team's members are **copied** into the work item when it is created. Editing or deleting the team later does not change a work item already made from it.
+- `POST /work-items/{id}/review` starts the first reviewer. When a reviewer passes, the next one starts automatically; you do not call review again.
+- Reviewers do not see each other's opinions. Each is told only its position (for example "reviewer 2 of 3").
+- The chain stops at the first reviewer that does not pass, and the work item becomes `NeedsWork`. It becomes `ReadyForOwner` only when verification and **all** reviewers passed on the current diff.
+- If a later reviewer in the chain has been deleted or no longer has the Reviewer role, the item moves to `NeedsWork` with a note saying the next review could not start.
+
+Using several reviewers adds more opinions, not more independence: if they run on the same model they can share blind spots. Choose reviewers on different models if you have them.
 
 ## Limits
 
