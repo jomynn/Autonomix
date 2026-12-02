@@ -35,6 +35,8 @@ scripts/run.sh --demo
 
 Full walkthrough, including a first developer run: [docs/06-GETTING-STARTED.md](docs/06-GETTING-STARTED.md).
 
+**Docker:** `docker compose up -d --build` runs Autonomix plus Ollama. Agent test runs are not available there. See [docs/11-DOCKER.md](docs/11-DOCKER.md).
+
 ## Tests
 
 ```sh
@@ -65,6 +67,7 @@ docs/                    documentation (index below)
 | [docs/08-API-REFERENCE.md](docs/08-API-REFERENCE.md) | every REST endpoint, auth, SignalR events |
 | [docs/09-CONFIGURATION.md](docs/09-CONFIGURATION.md) | settings, run profiles, data folder |
 | [docs/10-DEVELOPER-WORKFLOW.md](docs/10-DEVELOPER-WORKFLOW.md) | work item states, verification, review, Owner decision |
+| [docs/11-DOCKER.md](docs/11-DOCKER.md) | run with Docker Compose, what is and is not available |
 | [docs/04-SECURITY-MODEL.md](docs/04-SECURITY-MODEL.md) | what is trusted, each control, residual risks |
 | [docs/05-DEFINITION-OF-DONE-REPORT.md](docs/05-DEFINITION-OF-DONE-REPORT.md) | status against the specification |
 | [docs/README.md](docs/README.md) | full index including the design-history documents |

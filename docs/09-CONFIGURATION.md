@@ -38,6 +38,7 @@ scripts/run.sh
 | `DataDir` | empty, `run.sh` uses `./data` | Database, Owner token, workspaces, worktrees, run snapshots. Never mounted into a container. |
 | `Ollama.BaseUrl` | `http://127.0.0.1:11434` | Must be loopback, or startup fails. |
 | `AllowCloud` | `false` | Master switch. Cloud providers are refused while it is off. |
+| `ContainerListen` | `false` | Lets the API listen on all interfaces, but only inside a container. Used by the Docker image; publish the port on the host's loopback address only. |
 | `Providers` | none | List of extra OpenAI-compatible providers (see below). |
 | `Ollama.DefaultModel` | `qwen2.5:7b` | Must support native tool calls. Names ending `:cloud` and remote-served models are refused. |
 | `Ollama.NumCtx` | `8192` | Context window requested from Ollama. |

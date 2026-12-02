@@ -44,11 +44,23 @@ public class ProviderPolicyTests
     [InlineData("http://172.20.0.1/v1", true)]
     [InlineData("http://8.8.8.8/v1", false)]
     [InlineData("http://api.example.com/v1", false)]
+    [InlineData("http://localhost:1234/v1", true)]                       // resolves to loopback
+    [InlineData("http://this-name-does-not-resolve.invalid/v1", false)]  // unresolvable is refused
     public void Local_providers_must_be_on_private_addresses(string url, bool ok)
     {
         var c = new ProviderConfig { Name = "p", BaseUrl = url };
         if (ok) Assert.Equal("p", ProviderPolicy.Resolve(Opts(false, c), "p").Name);
         else Assert.Throws<ProviderException>(() => ProviderPolicy.Resolve(Opts(false, c), "p"));
+    }
+
+    [Fact]
+    public void Host_names_are_checked_per_call_not_when_saving()
+    {
+        var c = new ProviderConfig { Name = "p", BaseUrl = "http://this-name-does-not-resolve.invalid/v1" };
+        Assert.Equal("p", ProviderPolicy.Resolve(Opts(false, c), "p", resolveNames: false).Name);   // saving an agent: no DNS
+        Assert.Throws<ProviderException>(() => ProviderPolicy.Resolve(Opts(false, c), "p"));         // calling: refused
+        c.BaseUrl = "http://8.8.8.8/v1";                                                              // IP literals are still checked when saving
+        Assert.Throws<ProviderException>(() => ProviderPolicy.Resolve(Opts(false, c), "p", resolveNames: false));
     }
 
     private sealed class Stub(string body) : HttpMessageHandler

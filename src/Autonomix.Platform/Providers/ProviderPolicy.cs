@@ -19,7 +19,8 @@ public readonly record struct ModelRef(string? Provider, string Model)
 /// <summary>Decides whether a provider may be used. Used both when an agent is saved and on every call.</summary>
 public static class ProviderPolicy
 {
-    public static ProviderConfig Resolve(AutonomixOptions o, string name)
+    /// <param name="resolveNames">False when saving an agent: host names are then checked only on each call, so startup does not depend on the provider being reachable.</param>
+    public static ProviderConfig Resolve(AutonomixOptions o, string name, bool resolveNames = true)
     {
         var p = o.Providers.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))
             ?? throw new ProviderException($"provider '{name}' is not configured");
@@ -31,15 +32,28 @@ public static class ProviderPolicy
             if (!o.AllowCloud) throw new ProviderException($"provider '{name}' is a cloud provider and AllowCloud is off");
             if (uri.Scheme != "https") throw new ProviderException($"cloud provider '{name}' must use https");
         }
-        else if (!IsPrivateHost(uri))
+        else if (!IsPrivateHost(uri, resolveNames))
             throw new ProviderException($"provider '{name}' is marked local but '{uri.Host}' is not a loopback or private-network address; mark it Cloud");
         return p;
     }
 
-    public static bool IsPrivateHost(Uri uri)
+    public static bool IsPrivateHost(Uri uri, bool resolveNames = true)
     {
         if (uri.IsLoopback) return true;
-        if (!IPAddress.TryParse(uri.Host, out var ip)) return false;
+        if (IPAddress.TryParse(uri.Host, out var ip)) return IsPrivate(ip);
+        if (!resolveNames) return true;
+        // A host name (for example a container service name) is private only if every address it resolves to is private.
+        // Names that do not resolve are refused. The check runs again on every call.
+        try
+        {
+            var all = Dns.GetHostAddresses(uri.Host);
+            return all.Length > 0 && all.All(IsPrivate);
+        }
+        catch (System.Net.Sockets.SocketException) { return false; }
+    }
+
+    private static bool IsPrivate(IPAddress ip)
+    {
         if (IPAddress.IsLoopback(ip)) return true;
         var b = ip.GetAddressBytes();
         if (b.Length != 4) return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal;

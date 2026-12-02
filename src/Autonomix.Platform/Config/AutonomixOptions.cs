@@ -16,6 +16,12 @@ public sealed class AutonomixOptions
     /// <summary>Master switch for cloud providers. Off unless the Owner turns it on in configuration.</summary>
     public bool AllowCloud { get; set; }
 
+    /// <summary>
+    /// Lets the API listen on all addresses, but only inside a container (DOTNET_RUNNING_IN_CONTAINER=true). The container's published port
+    /// must be bound to the host's loopback address. Outside a container this setting has no effect and startup still refuses non-loopback addresses.
+    /// </summary>
+    public bool ContainerListen { get; set; }
+
     /// <summary>Repositories may only be registered below one of these folders (disposable areas).</summary>
     public List<string> AllowedRepositoryRoots { get; set; } = new();
 
