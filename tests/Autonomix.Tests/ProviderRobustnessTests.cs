@@ -130,3 +130,21 @@ public class ProviderRobustnessTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => Task.FromResult(f(r));
     }
 }
+
+public class DetectParsingTests
+{
+    [Theory]
+    [InlineData("{\"data\":[{\"id\":\"a\"},{\"id\":\"b\"}]}", "a,b")]
+    [InlineData("{\"data\":[]}", "")]
+    [InlineData("{\"data\":[{\"id\":5},{\"id\":\"ok\"},{\"x\":1},\"str\",null]}", "ok")]   // odd entries are skipped
+    public void Reads_model_ids(string json, string expected) =>
+        Assert.Equal(expected, string.Join(",", Autonomix.Api.Endpoints.ParseModelList(json)!));
+
+    [Theory]
+    [InlineData("{\"data\":{\"items\":[]}}")]    // data is not an array
+    [InlineData("[1,2,3]")]
+    [InlineData("<html>not json</html>")]
+    [InlineData("\"just a string\"")]
+    [InlineData("")]
+    public void Anything_else_is_not_a_model_server(string text) => Assert.Null(Autonomix.Api.Endpoints.ParseModelList(text));
+}

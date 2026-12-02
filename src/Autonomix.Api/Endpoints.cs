@@ -39,6 +39,19 @@ public sealed record OwnerDecisionDto(bool Accept, string? Note);
 /// </summary>
 public static class Endpoints
 {
+    /// <summary>Reads an OpenAI-style model list ({"data":[{"id":...}]}). Returns null for anything that is not that shape.</summary>
+    public static List<string>? ParseModelList(string text)
+    {
+        System.Text.Json.Nodes.JsonNode? json;
+        try { json = System.Text.Json.Nodes.JsonNode.Parse(text); }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (json is not System.Text.Json.Nodes.JsonObject o || o["data"] is not System.Text.Json.Nodes.JsonArray data) return null;
+        var ids = new List<string>();
+        foreach (var m in data)
+            if (m is System.Text.Json.Nodes.JsonObject mo && mo["id"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var id)) ids.Add(id);
+        return ids;
+    }
+
     public static void Map(WebApplication app)
     {
         app.UseExceptionHandler(b => b.Run(async ctx =>
@@ -107,11 +120,11 @@ public static class Endpoints
                 {
                     using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     cts.CancelAfter(TimeSpan.FromSeconds(2));
-                    var json = System.Text.Json.Nodes.JsonNode.Parse(await f.CreateClient("provider").GetStringAsync(url + "/models", cts.Token));
-                    var models = json?["data"]?.AsArray().Select(m => m?["id"]?.GetValue<string>()).Where(x => x != null).ToList() ?? [];
-                    found.Add(new { name, baseUrl = url, models });
+                    // Anything else on these common ports (a dev server, another API) is skipped rather than failing the whole request.
+                    var models = ParseModelList(await f.CreateClient("provider").GetStringAsync(url + "/models", cts.Token));
+                    if (models != null) found.Add(new { name, baseUrl = url, models });
                 }
-                catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
             }
             return found;
         });
