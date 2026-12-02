@@ -29,6 +29,10 @@ function useTip() {
   return { on, node };
 }
 
+function Kpi({ icon, label, value, chip }: { icon: string; label: string; value: string; chip?: { t: string; c: "ok" | "warn" | "plain" } }) {
+  return <div className="kpi"><span className="kpi-ico" aria-hidden>{icon}</span><div><div className="dim">{label}</div><div className="kpi-v">{value}</div></div>{chip && <span className={"kchip " + chip.c}>{chip.t}</span>}</div>;
+}
+
 function Stat({ label, value, note, hero }: { label: string; value: string; note?: string; hero?: boolean }) {
   return <div className={"stat" + (hero ? " hero" : "")}><div className="stat-l">{label}</div><div className="stat-v">{value}</div>{note && <div className="stat-n">{note}</div>}</div>;
 }
@@ -135,8 +139,9 @@ function Timeline({ rows }: { rows: any[] }) {
       <div className="row"><span className="legend dim">Time spent by stage</span><span className="grow" />
         {Object.keys(STAGE_NAME).map((k) => <span key={k} className="legend"><i style={{ background: STAGE_COLOUR[k] }} /> {STAGE_NAME[k]}</span>)}</div>
       <div className="tl-axis"><div className="tl-name" /><div className="tl-track axis-row">{ticks.map((t) => <span key={t} style={{ left: `${t * 100}%` }}>{dur(max * t)}</span>)}</div><div className="tl-end" /></div>
-      {rows.map((r) => (
-        <div className="tl-row" key={r.id}>
+      {[...rows].sort((x, y) => (x.team ?? "~").localeCompare(y.team ?? "~")).map((r, i, arr) => (
+        <div key={r.id}>{(i === 0 || (arr[i - 1].team ?? "") !== (r.team ?? "")) && <div className="lane">{r.team ? `Team ${r.team}` : "Solo runs"}</div>}
+        <div className="tl-row">
           <div className="tl-name"><div title={r.title}>{r.title}</div><div className="dim">{r.team ? `team ${r.team} · ` : ""}<Pill v={r.status} /></div></div>
           <div className="tl-track">
             {ticks.map((t) => <i key={t} className="tl-grid" style={{ left: `${t * 100}%` }} />)}
@@ -152,10 +157,95 @@ function Timeline({ rows }: { rows: any[] }) {
             {r.owner && (r.owner.waiting ? <div className="pill warn tl-wait">✋ waiting for you {dur(r.owner.seconds)}</div>
               : r.owner.decision ? <div className="dim">{r.owner.decision} after {dur(r.owner.seconds)}</div> : null)}
           </div>
-        </div>
+        </div></div>
       ))}
       <div className="dim gap">Bars show machine time on one shared scale. Time spent waiting for you is shown separately so a long wait cannot hide the stages. A pulsing segment is still running.</div>
       {node}
+    </div>
+  );
+}
+
+
+/* Pipeline board: one column per work-item stage, one card per item. Everything shown is read from the same snapshot as the timeline. */
+const COLS: { key: string; title: string; hint: string; statuses: string[] }[] = [
+  { key: "new", title: "Created", hint: "not started", statuses: ["Created"] },
+  { key: "dev", title: "Developing", hint: "agent is working", statuses: ["Developing"] },
+  { key: "ver", title: "Verifying", hint: "platform tests", statuses: ["Verifying"] },
+  { key: "rev", title: "In review", hint: "reviewer chain", statuses: ["Reviewing"] },
+  { key: "own", title: "Ready for you", hint: "your decision", statuses: ["ReadyForOwner"] },
+  { key: "fix", title: "Needs work", hint: "revise or failed", statuses: ["NeedsWork", "Failed"] },
+];
+const FILTERS: { key: string; label: string; test: (r: any) => boolean }[] = [
+  { key: "all", label: "Everyone", test: () => true },
+  { key: "wait", label: "Waiting for you", test: (r) => !!r.owner?.waiting },
+  { key: "run", label: "Running now", test: (r) => ["Developing", "Verifying", "Reviewing"].includes(r.status) },
+  { key: "fix", label: "Needs work", test: (r) => ["NeedsWork", "Failed"].includes(r.status) },
+];
+const LANE = ["var(--s1)", "var(--s2)", "var(--s3)", "#a78bfa"];
+
+function Initial({ name }: { name: string }) {
+  return <span className="avatar" aria-hidden>{(name || "?").trim().charAt(0).toUpperCase()}</span>;
+}
+
+function callout(r: any): { tone: "warn" | "bad"; text: string } | null {
+  if (r.owner?.waiting) return { tone: "warn", text: `Waiting for you ${dur(r.owner.seconds)}. Review the diff and decide.` };
+  if (r.status === "NeedsWork") return { tone: "bad", text: "A check or reviewer asked for changes. Re-run or edit the task." };
+  if (r.status === "Failed") return { tone: "bad", text: "The run failed or was interrupted. See Evidence for the reason." };
+  return null;
+}
+
+function Pipeline({ rows, go }: { rows: any[]; go: (p: string) => void }) {
+  const [filter, setFilter] = useState("all");
+  const [team, setTeam] = useState<string>("");
+  const [sel, setSel] = useState<string | null>(null);
+  const teams = Array.from(new Set(rows.map((r) => r.team).filter(Boolean))) as string[];
+  const f = FILTERS.find((x) => x.key === filter)!;
+  const shown = rows.filter((r) => f.test(r) && (!team || r.team === team));
+  const picked = rows.find((r) => r.id === sel) ?? null;
+  if (rows.length === 0) return <div className="card dim">No work items in this period. Create one on the Developer page.</div>;
+  return (
+    <div className="card board-wrap">
+      <div className="chips">
+        {FILTERS.map((x) => <button key={x.key} className={"chip" + (filter === x.key ? " on" : "")} onClick={() => setFilter(x.key)}>{x.label} <span className="count">{rows.filter(x.test).length}</span></button>)}
+        {teams.length > 0 && <span className="chip-sep" />}
+        {teams.map((t, i) => <button key={t} className={"chip" + (team === t ? " on" : "")} onClick={() => setTeam(team === t ? "" : t)}><i className="dot" style={{ background: LANE[i % LANE.length] }} /> {t}</button>)}
+        <span className="grow" /><span className="dim">Showing {shown.length} of {rows.length} work items</span>
+      </div>
+      <div className="board">
+        {COLS.map((c) => {
+          const cards = shown.filter((r) => c.statuses.includes(r.status));
+          return (
+            <section className={"col col-" + c.key} key={c.key} aria-label={c.title}>
+              <header><b>{c.title}</b><span className="count">{cards.length}</span><span className="grow" /><span className="dim">{c.hint}</span></header>
+              {cards.length === 0 && <div className="empty">Nothing here</div>}
+              {cards.map((r) => {
+                const co = callout(r);
+                return (
+                  <button key={r.id} className={"wcard" + (sel === r.id ? " on" : "") + (co ? " " + co.tone : "")} onClick={() => setSel(sel === r.id ? null : r.id)}>
+                    <div className="wc-title">{r.title}</div>
+                    <div className="wc-meta"><Initial name={r.team ?? r.title} /><span className="dim">{r.team ? `team ${r.team}` : "solo"}</span>
+                      <span className="grow" /><span className={"timechip" + (r.owner?.waiting ? " warn" : "")}>◷ {dur(r.owner?.waiting ? r.owner.seconds : r.machineSeconds)}</span></div>
+                    {co && <div className={"callout " + co.tone}>{co.text}</div>}
+                  </button>
+                );
+              })}
+            </section>
+          );
+        })}
+      </div>
+      {picked && (
+        <div className="detail" role="region" aria-label="Work item detail">
+          <div className="row"><b>{picked.title}</b><Pill v={picked.status} /><span className="grow" /><button className="btn ghost" onClick={() => setSel(null)}>Close</button></div>
+          <div className="dim">{picked.team ? `Team ${picked.team}` : "Solo run"} · machine time {dur(picked.machineSeconds)}</div>
+          <div className="detail-bar">
+            {picked.segments.map((sg: any, i: number) => <div key={i} className="tl-seg" style={{ flex: Math.max(1, sg.seconds), background: STAGE_COLOUR[sg.stage] }} title={`${sg.label}: ${dur(sg.seconds)}`} />)}
+          </div>
+          <div className="detail-stages">{picked.segments.map((sg: any, i: number) => (
+            <div key={i}><span className="legend"><i style={{ background: STAGE_COLOUR[sg.stage] }} /> {sg.label}</span> <b>{dur(sg.seconds)}</b> <span className="dim">{[sg.agent, sg.model, sg.status].filter(Boolean).join(" · ")}</span></div>
+          ))}</div>
+          <div className="row gap"><button className="btn" onClick={() => go("Developer")}>Open in Developer</button><button className="btn ghost" onClick={() => go("Evidence")}>Open Evidence</button></div>
+        </div>
+      )}
     </div>
   );
 }
@@ -192,21 +282,23 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
           <h3>Needs attention</h3>
           <Alerts alerts={d.alerts} go={go} />
 
-          <div className="row cards gap">
-            <div className="card grow"><b>Ollama (local)</b><div>{d.health.ollama.reachable ? <span className="pill ok">reachable {d.health.ollama.version}</span> : <span className="pill bad">✖ not reachable</span>}</div><div className="dim">{d.health.ollama.models} local models</div></div>
-            <div className="card grow"><b>Container runtime</b><div>{d.health.docker.available ? <span className="pill ok">docker {d.health.docker.version}</span> : <span className="pill bad">✖ unavailable</span>}</div></div>
-            <div className="card grow"><b>Evidence chain</b><div>{d.health.chain.ok ? <span className="pill ok">intact</span> : <span className="pill bad">✖ broken</span>}</div><div className="dim">{d.health.chain.records} records · tamper-evident</div></div>
-            <div className="card grow"><b>Task queue</b><div>{d.totals.active > 0 ? <span className="pill warn">{d.totals.active} active</span> : <span className="pill ok">idle</span>}</div><div className="dim">one task runs at a time</div></div>
+          <div className="kpis">
+            <Kpi icon="✋" label="Waiting for you" value={String(d.totals.pendingApprovals)} chip={d.totals.pendingApprovals > 0 ? { t: "needs you", c: "warn" } : { t: "clear", c: "ok" }} />
+            <Kpi icon="▶" label="Running now" value={String(d.totals.active)} chip={d.totals.active > 0 ? { t: "busy", c: "warn" } : { t: "idle", c: "ok" }} />
+            <Kpi icon="✓" label="Tasks finished OK" value={pct(d.totals.successRate)} chip={d.totals.finished ? { t: `${d.totals.succeeded} of ${d.totals.finished}`, c: "plain" } : undefined} />
+            <Kpi icon="◷" label="Average task time" value={dur(d.totals.avgSeconds)} chip={{ t: `${d.totals.tasks} tasks`, c: "plain" }} />
+            <Kpi icon="⛨" label="Refused tool calls" value={String(d.totals.deniedCalls)} chip={{ t: `${d.totals.allowedCalls} allowed`, c: "plain" }} />
+          </div>
+          <div className="healthrow">
+            {d.health.ollama.reachable ? <span className="pill ok">● Ollama {d.health.ollama.version} · {d.health.ollama.models} models</span> : <span className="pill bad">✖ Ollama not reachable</span>}
+            {d.health.docker.available ? <span className="pill ok">● Docker {d.health.docker.version}</span> : <span className="pill bad">✖ Docker unavailable</span>}
+            {d.health.chain.ok ? <span className="pill ok">● Evidence intact · {d.health.chain.records} records</span> : <span className="pill bad">✖ Evidence chain broken</span>}
+            <span className="pill">one task runs at a time</span>
           </div>
 
-          <h3>Activity</h3>
-          <div className="stats">
-            <Stat hero label="Tasks that finished OK" value={pct(d.totals.successRate)} note={d.totals.finished ? `${d.totals.succeeded} of ${d.totals.finished} finished` : "no finished tasks yet"} />
-            <Stat label="Tasks" value={String(d.totals.tasks)} note={`${d.totals.failed} failed or interrupted`} />
-            <Stat label="Average task time" value={dur(d.totals.avgSeconds)} />
-            <Stat label="Refused tool calls" value={String(d.totals.deniedCalls)} note={`${d.totals.allowedCalls} allowed`} />
-            <Stat label="Waiting for you" value={String(d.totals.pendingApprovals)} note="approvals" />
-          </div>
+          <h3>Pipeline</h3>
+          <Pipeline rows={d.timelines} go={go} />
+
           <DailyChart daily={d.daily} />
 
           <h3>Models side by side</h3>
