@@ -408,7 +408,10 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
             File.WriteAllText(a, "A"); File.WriteAllText(b, "B");
             var calls = 0;
             void Move(string from, string to) { if (++calls == 2) throw new IOException("cannot move the second file"); File.Move(from, to); }
-            Assert.Throws<IOException>(() => ProviderKeyStore.MoveAllOrNothing([(a, a + ".bak"), (b, b + ".bak")], Move));
+            var e = Assert.Throws<ProviderKeyStoreException>(() => ProviderKeyStore.MoveAllOrNothing([(a, a + ".bak"), (b, b + ".bak")], Move));
+            Assert.Contains("nothing was changed", e.Message);              // not a permissions hint: the reset was tried and undone
+            Assert.Contains("cannot move the second file", e.Message);
+            Assert.Null(e.Code);
             Assert.Equal("A", File.ReadAllText(a));                        // the first move was undone
             Assert.Equal("B", File.ReadAllText(b));
             Assert.False(File.Exists(a + ".bak"));
@@ -431,7 +434,7 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
             var e = Assert.Throws<ProviderKeyStoreException>(() => ProviderKeyStore.MoveAllOrNothing([(a, a + ".bak"), (b, b + ".bak")], Move));
             Assert.Contains(a + ".bak → " + a, e.Message);
             Assert.Contains("disk said no", e.Message);
-            Assert.False(e.Damaged);                                         // not something another reset would fix
+            Assert.Null(e.Code);                                             // not something another reset would fix
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
@@ -453,7 +456,24 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public void Only_damaged_missing_or_folder_key_files_are_marked_damaged()
+    public void A_folder_in_place_of_secrets_key_is_damage_even_with_no_keys_stored()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "secrets.key"));
+            var e = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).Set("a", "key-a-abcdef123456"));
+            Assert.Equal(ProviderKeyStoreException.DamagedCode, e.Code);        // so the Access page offers the reset
+            Assert.Contains("secrets.key in the data folder is a folder", e.Message);
+            Assert.Contains(Store(dir).Reset(), b => Path.GetFileName(b).StartsWith("secrets.key.reset-"));
+            Store(dir).Set("a", "key-a-abcdef123456");
+            Assert.Equal("key-a-abcdef123456", Store(dir).Get("a"));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void Each_key_file_problem_gets_the_code_that_says_what_to_do()
     {
         var dir = Path.Combine(Path.GetTempPath(), "amx-keys-" + Guid.NewGuid().ToString("N"));
         var keys = Path.Combine(dir, "provider-keys.json");
@@ -463,23 +483,34 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
             var good = File.ReadAllText(keys);
 
             File.WriteAllText(keys, "[]");
-            Assert.True(Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List()).Damaged);
+            Assert.Equal(ProviderKeyStoreException.DamagedCode, Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List()).Code);
+            Assert.Equal(ProviderKeyStoreException.DamagedCode, Store(dir).Problem()?.Code);
             File.WriteAllText(keys, good);
+            Assert.Null(Store(dir).Problem());
 
-            // keys are stored but secrets.key is gone: the list says so, as the model calls do
-            File.Move(Path.Combine(dir, "secrets.key"), Path.Combine(dir, "away"));
-            var missing = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
-            Assert.True(missing.Damaged);
-            Assert.Contains("secrets.key is missing", missing.Message);
-            File.Move(Path.Combine(dir, "away"), Path.Combine(dir, "secrets.key"));
+            // keys are stored but secrets.key is gone: the keys are still listed, and the problem says to restore it first
+            var secret = Path.Combine(dir, "secrets.key");
+            File.Move(secret, Path.Combine(dir, "away"));
             Assert.Single(Store(dir).List());
+            var missing = Store(dir).Problem()!;
+            Assert.Equal(ProviderKeyStoreException.SecretMissingCode, missing.Code);
+            Assert.Contains("put it back", missing.Message);
+
+            // a folder in place of secrets.key is damage, not "missing"
+            Directory.CreateDirectory(secret);
+            Assert.Equal(ProviderKeyStoreException.DamagedCode, Store(dir).Problem()?.Code);
+            Assert.Contains("is a folder", Store(dir).Problem()!.Message);
+            Directory.Delete(secret);
+            File.Move(Path.Combine(dir, "away"), secret);
+            Assert.Null(Store(dir).Problem());
 
             if (!OperatingSystem.IsWindows() && Environment.UserName != "root")
             {
                 // a file that cannot be read is a permissions problem, not damage: no reset is offered for it
                 File.SetUnixFileMode(keys, UnixFileMode.None);
                 var denied = Assert.Throws<ProviderKeyStoreException>(() => Store(dir).List());
-                Assert.False(denied.Damaged);
+                Assert.Null(denied.Code);
+                Assert.Null(Store(dir).Problem()!.Code);
                 Assert.Contains("cannot be read or written", denied.Message);
             }
         }
@@ -667,7 +698,8 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
 
             var list = await c.GetStringAsync("/api/provider-keys");
             Assert.DoesNotContain("SECRETVALUE", list);
-            var row = JsonDocument.Parse(list).RootElement.EnumerateArray().Single();
+            var row = JsonDocument.Parse(list).RootElement.GetProperty("keys").EnumerateArray().Single();
+            Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(list).RootElement.GetProperty("problem").ValueKind);
             Assert.Equal("stored", row.GetProperty("source").GetString());
             Assert.Equal("…wxyz", row.GetProperty("hint").GetString());
             Assert.Equal(key, app.Services.GetRequiredService<IProviderKeyStore>().Get("claude"));
@@ -678,7 +710,7 @@ public class AccessAndKeysTests : IClassFixture<ApiFixture>
             Assert.DoesNotContain("SECRETVALUE", await c.GetStringAsync("/api/settings"));
 
             Assert.Equal(HttpStatusCode.OK, (await c.DeleteAsync("/api/provider-keys/claude")).StatusCode);
-            Assert.Equal("none", JsonDocument.Parse(await c.GetStringAsync("/api/provider-keys")).RootElement[0].GetProperty("source").GetString());
+            Assert.Equal("none", JsonDocument.Parse(await c.GetStringAsync("/api/provider-keys")).RootElement.GetProperty("keys")[0].GetProperty("source").GetString());
         }
         finally { await app.StopAsync(); }
     }

@@ -26,10 +26,20 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5199/api/status
 | `POST /api/access-tokens` | `{ name, scopes[], expiresInDays }` (1 to 90 days, at most 10 active). Returns `{ token, secret }`. The secret is returned only here. |
 | `DELETE /api/access-tokens/{id}` | Revoke. Takes effect on the next request. |
 | `GET /api/access-tokens/activity?take=` | Newest first, up to 500: evidence records of access-token use (`access_token.*`), MCP gateway calls and changes (`mcp_gateway.*`) and pre-merge audits (`audit_*`). |
-| `GET /api/provider-keys` | Providers that are cloud or name an `ApiKeyEnv`: `source` is `environment`, `stored` or `none`, plus a 4-character hint. Never the key. |
+| `GET /api/provider-keys` | `{ keys[], problem }`. `keys` lists providers that are cloud or name an `ApiKeyEnv`: `source` is `environment`, `stored` or `none`, plus a 4-character hint. Never the key. `problem` is null, or `{ message, code }` when the key files cannot be used; the providers are listed either way. Codes are below. |
 | `PUT /api/provider-keys/{name}` | `{ key }` stores it encrypted. |
 | `DELETE /api/provider-keys/{name}` | Removes the stored key. |
-| `POST /api/provider-keys/reset` | Moves `provider-keys.json` and `secrets.key` aside as dated backups in the data folder (`*.reset-<time>`, never deleted) and starts with no stored keys. Leftover `*.tmp` files are moved too. All or nothing: if one move fails, the others are put back. For key files that are damaged, missing or a folder: those errors (400) carry `"code": "provider_keys_damaged"`. A permissions or disk error has no code; fix the files' ownership instead of resetting. Returns `{ backups[] }`. |
+| `POST /api/provider-keys/reset` | Moves `provider-keys.json` and `secrets.key` aside as dated backups in the data folder (`*.reset-<time>`, never deleted) and starts with no stored keys. Leftover `*.tmp` files are moved too. All or nothing: if one move fails, the others are put back. Returns `{ backups[] }`. A failed reset is a 400 saying whether anything was left moved. |
+
+The key-file problem codes, in `problem.code` and in 400 errors from these routes:
+
+| Code | When | What to do |
+|---|---|---|
+| `provider_keys_damaged` | `provider-keys.json` is not valid or is a folder; `secrets.key` has the wrong length or is a folder | Reset |
+| `provider_keys_secret_missing` | `secrets.key` is missing while usable keys are stored | Restore `secrets.key` from a backup; reset if you cannot |
+| none | Anything else, for example a file that cannot be read (permissions, a disk error) | Fix the cause; do not reset, the files may be healthy |
+
+A missing `provider-keys.json` is not a problem: it means no keys are stored.
 
 A stored key is always used for its provider: if it cannot be read, calls to that provider stop with the reason rather than going out without it. Remove the stored key to call the provider without one.
 
