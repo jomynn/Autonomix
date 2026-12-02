@@ -23,11 +23,15 @@ public sealed class AgentService
     private readonly EvidenceService _evidence;
     private readonly AutonomixOptions _opts;
 
-    public AgentService(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence, IOptions<AutonomixOptions> opts)
+    private readonly Tools.IToolSource[] _sources;
+
+    public AgentService(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence, IOptions<AutonomixOptions> opts,
+        IEnumerable<Tools.IToolSource>? sources = null)
     {
         _factory = factory;
         _evidence = evidence;
         _opts = opts.Value;
+        _sources = sources?.ToArray() ?? [];
     }
 
     public async Task<List<AgentProfile>> ListAsync(CancellationToken ct = default)
@@ -48,7 +52,10 @@ public sealed class AgentService
         return await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Name == name, ct);
     }
 
-    public void Validate(AgentInput i)
+    /// <param name="alreadyHeld">On update, the agent's current grants. A tool it already holds is kept even while it is unavailable
+    /// (an MCP server off, drifted or deleted, MCP turned off, or the wiki turned off), so unrelated edits still save; the policy engine
+    /// refuses the call itself. Only a newly added MCP or wiki grant must name a tool that is available now.</param>
+    public void Validate(AgentInput i, IReadOnlyCollection<string>? alreadyHeld = null)
     {
         if (string.IsNullOrWhiteSpace(i.Name) || i.Name.Length > 60) throw new AgentValidationException("name must be 1-60 characters");
         if (string.IsNullOrWhiteSpace(i.Model)) throw new AgentValidationException("model is required");
@@ -72,7 +79,19 @@ public sealed class AgentService
 
         foreach (var t in i.Grants.Tools)
         {
+            if (ToolNames.IsMcpName(t))
+            {
+                if (!ToolNames.RoleMayUse(i.Role, t, ToolKind.External)) throw new AgentValidationException($"role {i.Role} may not hold tool '{t}'");
+                if (alreadyHeld?.Contains(t) == true) continue;
+                // A new grant must name a tool the Owner has pinned from an approved server. The policy engine re-checks on every call.
+                var tool = _sources.SelectMany(s => s.Current()).FirstOrDefault(x => x.Name == t);
+                if (tool is not Tools.IExternalTool ext || ext.BlockedReason != null) throw new AgentValidationException($"unknown or unavailable MCP tool '{t}'");
+                if (!ToolNames.RoleMayUse(i.Role, t, tool.Kind)) throw new AgentValidationException($"role {i.Role} may not hold tool '{t}'");
+                continue;
+            }
             if (!ToolNames.Kinds.ContainsKey(t)) throw new AgentValidationException($"unknown tool '{t}'");
+            if (ToolNames.IsWikiTool(t) && !_opts.Wiki.Enabled && alreadyHeld?.Contains(t) != true)
+                throw new AgentValidationException($"tool '{t}' cannot be granted while the agent wiki is turned off");
             if (!ToolNames.RoleMayUse(i.Role, t)) throw new AgentValidationException($"role {i.Role} may not hold tool '{t}'");
         }
         foreach (var t in i.Grants.ApprovalRequired)
@@ -98,10 +117,10 @@ public sealed class AgentService
 
     public async Task<AgentProfile?> UpdateAsync(string id, AgentInput i, CancellationToken ct = default)
     {
-        Validate(i);
         await using var db = await _factory.CreateDbContextAsync(ct);
         var a = await db.Agents.FirstOrDefaultAsync(x => x.Id == id, ct);
-        if (a == null) return null;
+        if (a == null) { Validate(i); return null; }
+        Validate(i, a.GetGrants().Tools);
         if (a.Role != i.Role) throw new AgentValidationException("role cannot be changed after creation");
         if (await db.Agents.AnyAsync(x => x.Name == i.Name && x.Id != id, ct)) throw new AgentValidationException("an agent with this name exists");
         Apply(a, i);

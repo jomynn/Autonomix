@@ -47,6 +47,38 @@ public class ApiTests : IClassFixture<ApiFixture>
     public ApiTests(ApiFixture f) => _f = f;
 
     [Fact]
+    public async Task MCP_routes_need_the_Owner_token_and_refuse_while_MCP_is_off()
+    {
+        using var anon = _f.Client(auth: false);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync("/api/mcp/servers")).StatusCode);
+
+        using var c = _f.Client();
+        var list = await c.GetAsync("/api/mcp/servers");
+        Assert.Equal(HttpStatusCode.BadRequest, list.StatusCode);
+        Assert.Contains("turned off", await list.Content.ReadAsStringAsync());
+        var create = await c.PostAsJsonAsync("/api/mcp/servers", new { name = "docs", image = "local/docs-mcp:1" });
+        Assert.Equal(HttpStatusCode.BadRequest, create.StatusCode);
+
+        var tools = await c.GetFromJsonAsync<JsonElement>("/api/tools");
+        Assert.DoesNotContain(tools.EnumerateArray(), t => t.GetProperty("name").GetString()!.StartsWith("mcp__"));
+    }
+
+    [Fact]
+    public async Task Wiki_routes_refuse_while_the_wiki_is_off_and_its_tools_are_not_offered()
+    {
+        using var c = _f.Client();
+        var agents = await c.GetFromJsonAsync<JsonElement>("/api/agents");
+        var id = agents[0].GetProperty("id").GetString();
+        var list = await c.GetAsync($"/api/agents/{id}/wiki");
+        Assert.Equal(HttpStatusCode.BadRequest, list.StatusCode);
+        Assert.Contains("turned off", await list.Content.ReadAsStringAsync());
+        var write = await c.PutAsJsonAsync($"/api/agents/{id}/wiki", new { path = "a", title = "a", content = "a" });
+        Assert.Equal(HttpStatusCode.BadRequest, write.StatusCode);
+        var tools = await c.GetFromJsonAsync<JsonElement>("/api/tools");
+        Assert.DoesNotContain(tools.EnumerateArray(), t => t.GetProperty("name").GetString()!.StartsWith("wiki_"));
+    }
+
+    [Fact]
     public async Task Monitor_lists_agents_without_prompts_or_instructions()
     {
         using var c = _f.Client();

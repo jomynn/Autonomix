@@ -81,6 +81,14 @@ curl -s -H "Authorization: Bearer amx_pat_…" http://127.0.0.1:5199/api/work-it
 
 Saving is refused when a tool is unknown, a run profile does not exist, the role ceiling is exceeded (a Reviewer cannot hold write or run tools), or the model is a cloud model.
 
+## Agent wiki
+
+Off unless `Wiki.Enabled` is true; while off, `/api/agents/{id}/wiki` and every `/api/wiki/*` route answer 400. Routes: [13-AGENT-WIKI.md](13-AGENT-WIKI.md#api). The wiki tools appear in `GET /api/tools` only while it is on.
+
+## MCP servers
+
+Off unless `Mcp.Enabled` is true; while off, every `/api/mcp/*` route answers 400. Routes, the probe and approve flow, and per-tool settings: [12-MCP.md](12-MCP.md#api). Approved MCP tools also appear in `GET /api/tools` with kind `External`.
+
 ## Teams
 
 A team is a saved line-up: one Developer-role agent and 1 to 3 ordered Reviewer-role agents. See [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md#teams).

@@ -163,3 +163,36 @@ A stored key does not enable cloud use: the cloud gate (`AllowCloud`, decision Q
 **Limit, stated plainly:** the master key sits next to the encrypted file, so this protects against keys showing up in the database, logs, backups
 of the database or a casual look at the file, NOT against someone who can read the whole data folder as this user. The Owner chose this over the
 macOS Keychain for portability. Copying the data folder copies the keys.
+
+## MCP servers (added 2026-12-02, off by default)
+
+Tools from MCP servers are a new way for outside code and outside text to reach agents. The design keeps them inside the existing path: every MCP call goes through the same schema check, policy engine, approval and evidence as a built-in tool. Details and the Owner workflow: [12-MCP.md](12-MCP.md).
+
+- **Off unless the Owner turns it on** (`Mcp.Enabled`). Off means no MCP tool is listed, granted or run, and the MCP API refuses everything.
+- **Nothing is visible until the Owner approves.** A registered server is Pending. Approval pins the exact tool list (a SHA-256 over names, descriptions and schemas) and the image id the Owner reviewed. Approval is refused if the tool list or the image changed between the review and the approval.
+- **Drift turns a server off.** Each container start re-reads the tool list and image. Any difference marks the server Drifted, hides its tools and fails the call, until the Owner approves again. Agents only ever see the pinned descriptions, never the server's live text.
+- **Approval on every call by default.** Only a tool the Owner marks Read can be set to run without approval.
+- **Role ceiling.** Reviewers can never hold or call MCP tools. Built-in tool names cannot be taken by an MCP tool.
+- **Container.** stdio servers only, run with no network, read-only root, all capabilities dropped, no new privileges, user nobody, memory/CPU/process limits, and nothing of the host mounted. The image is never pulled.
+- **Output.** Redacted, cut to the server's limit and wrapped as `<tool-output … trust="untrusted">`. Images and binary content are dropped. Server stderr is discarded.
+- **Server requests are refused.** A server cannot ask the platform to call a model (sampling), list roots or ask the Owner anything.
+- **No credentials.** Environment values that look like credentials are refused, so the database never stores one.
+
+*Tested* (`McpTests.cs`, with a scripted server, no Docker): off by default, pending servers expose nothing and cannot be granted, approval pins the reviewed list, approval by default, auto-allow only for Read, reviewer refused on save and on call, description drift and image drift turn the server off, disabled server denied, timeout restarts the server, container arguments, unsafe server definitions refused, manifest hash, and the stdio JSON-RPC client (handshake, paging, refusing a server's sampling request, oversized message).
+
+*Live-checked* on 2 December 2026 with a real stdio server in a real container and a local model: approval flow in the UI, auto-allowed and approval-gated calls, container flags, drift on a rebuilt image, evidence chain. *Review fixes (PR #5):* approval also pins the reviewed image; starting gets its own time budget, separate from the call limit; a server that never lists its tools cannot hang a review; a call that waited is re-checked against the server's current status; malformed results become tool errors; the untrusted wrapper always keeps its closing tag; integer arguments must be numbers; agents keep MCP grants they already hold while the server is off. **Known limits:** argument checks cover the top level of a server's schema only (the server checks the rest); prompt injection in tool output is marked but cannot be prevented; remote (HTTP) servers and servers that need credentials are out of scope until a further Owner decision.
+
+## Agent wiki (added 2026-12-02, off by default)
+
+Each agent can keep long-term notes in its own wiki (details: [13-AGENT-WIKI.md](13-AGENT-WIKI.md)). Notes outlive the task that wrote them, so text an agent once read can come back in later tasks. Controls:
+
+- **Off unless the Owner turns it on** (`Wiki.Enabled`).
+- **Own wiki only.** The agent comes from the call context, never from the arguments.
+- **Role ceiling.** Writing is its own kind, `Memory`, which Reviewers can never hold or call.
+- **Same path as every tool.** Schema check, policy engine, optional approval, and evidence for every write, delete and restore.
+- **Untrusted markers.** Page content is marked untrusted, and a page cannot close its own marker. Titles and summaries (which reach the system prompt) are single lines without angle brackets.
+- **Redaction and budget.** Content is redacted before it is stored. The size budget (400,000 characters by default) is enforced on every write.
+- **Owner can undo.** Earlier versions are kept, and the Owner can see, edit, delete and restore every page.
+
+*Tested* in `WikiTests.cs`, mutation-checked. **Known limit:** persistent prompt injection is reduced, not prevented.
+

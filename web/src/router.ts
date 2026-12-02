@@ -5,12 +5,12 @@ import { useEffect, useState } from "react";
  * and query parameters ("/dashboard?period=7d"). Back/forward work, links can be bookmarked or opened in a new tab.
  * The Owner token is never part of a URL: a new tab asks for it and then opens the requested address.
  */
-export const PAGES = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "Chat", "Developer", "Approvals", "Evidence", "Access", "Settings"] as const;
+export const PAGES = ["Dashboard", "Monitor", "Agents", "Teams", "Schedules", "MCP servers", "Agent wiki", "Chat", "Developer", "Approvals", "Evidence", "Access", "Settings"] as const;
 export type Page = (typeof PAGES)[number];
 
 export type Route = { page: Page | null; sub: string[]; query: URLSearchParams; path: string };
 
-const slug = (p: Page) => p.toLowerCase();
+const slug = (p: Page) => p.toLowerCase().replace(/ /g, "-");
 const EVENT = "autonomix:navigate";
 
 export function parse(loc: Location = window.location): Route {
