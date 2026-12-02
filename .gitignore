@@ -11,3 +11,6 @@ data/
 src/Autonomix.Api/wwwroot/
 web/node_modules/
 data-demo/
+
+# Personal Claude Code permissions (never shared)
+.claude/settings.local.json
