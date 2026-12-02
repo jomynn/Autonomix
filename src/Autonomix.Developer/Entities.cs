@@ -27,6 +27,10 @@ public sealed class WorkItem : IEntity
     public string BaseCommit { get; set; } = "";
     public string DeveloperWorkspaceId { get; set; } = "";
     public string ReviewerWorkspaceId { get; set; } = "";
+    /// <summary>Optional: the Developer-role agent chosen for this work item. Null means the agent named "Developer".</summary>
+    public string? DeveloperAgentId { get; set; }
+    /// <summary>Optional: the Reviewer-role agent chosen for this work item. Null means the agent named "Reviewer".</summary>
+    public string? ReviewerAgentId { get; set; }
     public string? DeveloperTaskId { get; set; }
     public string? ReviewerTaskId { get; set; }
     public WorkItemStatus Status { get; set; } = WorkItemStatus.Created;

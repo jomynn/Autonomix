@@ -297,4 +297,82 @@ public class DeveloperWorkflowTests
         await Assert.ThrowsAsync<WorkItemException>(() => h.Get<WorkItemService>().CreateProjectAsync("x", repo, "--output=/tmp/x", Verify));
         await Assert.ThrowsAsync<WorkItemException>(() => h.Get<WorkItemService>().CreateProjectAsync("x", repo, "main..HEAD", Verify));
     }
+
+    // ---- choosing the agents per work item ----
+
+    [DockerFact]
+    public async Task A_work_item_uses_the_Developer_and_Reviewer_agents_chosen_for_it()
+    {
+        var p = Dev(new FakeProvider()).Call("submit_review", new { verdict = "pass", summary = "ok", findings = "" }).Say("done");
+        var s = await SetupAsync(p);
+        using var _ = s.H;
+        var agents = s.H.Get<AgentService>();
+        var dev = await agents.GetByNameAsync(AgentService.DeveloperName);
+        var rev = await agents.GetByNameAsync(AgentService.ReviewerName);
+        var dev2 = await agents.CreateAsync(new AgentInput("Dev-Coder", AgentRole.Developer, "qwen2.5-coder:7b", "x", dev!.GetGrants(), 16, 60, 900, 180));
+        var rev2 = await agents.CreateAsync(new AgentInput("Rev-Big", AgentRole.Reviewer, "qwen2.5:14b", "x", rev!.GetGrants(), 14, 40, 600));
+
+        var wi = await s.Svc.CreateWorkItemAsync(s.Project.Id, "Fix add", Task1, ["src"], dev2.Id, rev2.Id);
+        await s.Svc.StartDeveloperAsync(wi.Id);
+        var done = await WaitStatusAsync(s.Svc, wi.Id, WorkItemStatus.ReadyForOwner, WorkItemStatus.NeedsWork, WorkItemStatus.Failed);
+        Assert.Equal(WorkItemStatus.ReadyForOwner, done.Status);
+        Assert.Equal(dev2.Id, (await s.H.Get<TaskService>().GetAsync(done.DeveloperTaskId!))!.AgentId);
+        Assert.Equal(rev2.Id, (await s.H.Get<TaskService>().GetAsync(done.ReviewerTaskId!))!.AgentId);
+
+        // a work item made without a choice still uses the default agents
+        var plain = await s.Svc.CreateWorkItemAsync(s.Project.Id, "Other", Task1, ["src"]);
+        Assert.Null(plain.DeveloperAgentId);
+        Assert.Null(plain.ReviewerAgentId);
+    }
+
+    [Fact]
+    public async Task The_chosen_agents_must_exist_and_have_the_right_role()
+    {
+        using var h = Host(new FakeProvider());
+        await h.Get<AgentService>().SeedDefaultsAsync();
+        var svc = h.Get<WorkItemService>();
+        var repo = await RepoFixture.CreateDisposableRepoAsync(Path.Combine(h.DataDir, "repos"));
+        var project = await svc.CreateProjectAsync("x", repo, "main", Verify);
+        var agents = h.Get<AgentService>();
+        var dev = (await agents.GetByNameAsync(AgentService.DeveloperName))!;
+        var rev = (await agents.GetByNameAsync(AgentService.ReviewerName))!;
+        var chat = (await agents.GetByNameAsync(AgentService.AssistantName))!;
+
+        await Assert.ThrowsAsync<WorkItemException>(() => svc.CreateWorkItemAsync(project.Id, "t", "p", ["src"], "no-such-agent", null));
+        // a Reviewer cannot be the Developer, a Developer cannot be the Reviewer, and a chat agent is neither
+        var e1 = await Assert.ThrowsAsync<WorkItemException>(() => svc.CreateWorkItemAsync(project.Id, "t", "p", ["src"], rev.Id, null));
+        Assert.Contains("Developer agent is required", e1.Message);
+        await Assert.ThrowsAsync<WorkItemException>(() => svc.CreateWorkItemAsync(project.Id, "t", "p", ["src"], null, dev.Id));
+        await Assert.ThrowsAsync<WorkItemException>(() => svc.CreateWorkItemAsync(project.Id, "t", "p", ["src"], chat.Id, chat.Id));
+        Assert.Empty(await svc.ListAsync());      // nothing half-created
+    }
+
+    // ---- upgrading a database made by an earlier version ----
+
+    [Fact]
+    public async Task An_older_database_gets_the_new_optional_columns_added_and_keeps_its_rows()
+    {
+        using var h = Host(new FakeProvider());
+        var svc = h.Get<WorkItemService>();
+        var repo = await RepoFixture.CreateDisposableRepoAsync(Path.Combine(h.DataDir, "repos"));
+        var project = await svc.CreateProjectAsync("x", repo, "main", Verify);
+        var wi = await svc.CreateWorkItemAsync(project.Id, "keep me", "p", ["src"]);
+
+        var factory = h.Get<IDbContextFactory<AutonomixDb>>();
+        await using (var db = await factory.CreateDbContextAsync())
+        {   // simulate a database from before the columns existed
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"WorkItem\" DROP COLUMN \"DeveloperAgentId\"");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"WorkItem\" DROP COLUMN \"ReviewerAgentId\"");
+        }
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var added = await DbBootstrap.AddMissingColumnsAsync(db);
+            Assert.Equal(new[] { "WorkItem.DeveloperAgentId", "WorkItem.ReviewerAgentId" }, added.OrderBy(x => x));
+            Assert.Empty(await DbBootstrap.AddMissingColumnsAsync(db));          // idempotent
+        }
+        var back = await svc.GetAsync(wi.Id);
+        Assert.Equal("keep me", back!.Title);
+        Assert.Null(back.DeveloperAgentId);
+        Assert.NotEmpty(Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*"));   // a copy was taken first
+    }
 }

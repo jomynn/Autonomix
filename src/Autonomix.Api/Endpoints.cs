@@ -20,7 +20,7 @@ public sealed record SandboxDto(string Name);
 public sealed record ChatTaskDto(string AgentId, string WorkspaceId, string Prompt, string? SessionId, string[]? WriteRoots);
 public sealed record DecideDto(bool Approve);
 public sealed record ProjectDto(string Name, string RepoPath, string BaseRef, string VerifyProfile);
-public sealed record WorkItemDto(string ProjectId, string Title, string Prompt, string[] WriteRoots);
+public sealed record WorkItemDto(string ProjectId, string Title, string Prompt, string[] WriteRoots, string? DeveloperAgentId = null, string? ReviewerAgentId = null);
 public sealed record OwnerDecisionDto(bool Accept, string? Note);
 
 /// <summary>
@@ -116,7 +116,7 @@ public static class Endpoints
             await w.CreateProjectAsync(d.Name, d.RepoPath, d.BaseRef, d.VerifyProfile, ct));
         api.MapGet("/work-items", async (WorkItemService w, string? projectId, CancellationToken ct) => await w.ListAsync(projectId, ct));
         api.MapPost("/work-items", async (WorkItemDto d, WorkItemService w, CancellationToken ct) =>
-            await w.CreateWorkItemAsync(d.ProjectId, d.Title, d.Prompt, d.WriteRoots ?? [], ct));
+            await w.CreateWorkItemAsync(d.ProjectId, d.Title, d.Prompt, d.WriteRoots ?? [], d.DeveloperAgentId, d.ReviewerAgentId, ct));
         api.MapGet("/work-items/{id}", async (string id, WorkItemService w, CancellationToken ct) => await w.GetAsync(id, ct) is { } x ? Results.Ok(x) : Results.NotFound());
         api.MapGet("/work-items/{id}/diff", async (string id, WorkItemService w, CancellationToken ct) =>
             await w.GetAsync(id, ct) is { } x ? Results.Ok(await w.DiffAsync(x, ct)) : Results.NotFound());

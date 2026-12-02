@@ -71,7 +71,8 @@ public sealed class WorkItemService : ITaskListener
 
     // ---------- work items ----------
 
-    public async Task<WorkItem> CreateWorkItemAsync(string projectId, string title, string prompt, IReadOnlyList<string> writeRoots, CancellationToken ct = default)
+    public async Task<WorkItem> CreateWorkItemAsync(string projectId, string title, string prompt, IReadOnlyList<string> writeRoots,
+        string? developerAgentId = null, string? reviewerAgentId = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(title) || title.Length > 120) throw new WorkItemException("title must be 1-120 characters");
         if (string.IsNullOrWhiteSpace(prompt)) throw new WorkItemException("prompt is empty");
@@ -82,10 +83,15 @@ public sealed class WorkItemService : ITaskListener
             if (!PathGuard.TrySplit(r, out var segs, out var err) || segs.Length == 0) throw new WorkItemException($"write root '{r}': {(err.Length > 0 ? err : "must be a sub-folder")}");
         }
 
+        developerAgentId = string.IsNullOrWhiteSpace(developerAgentId) ? null : developerAgentId;
+        reviewerAgentId = string.IsNullOrWhiteSpace(reviewerAgentId) ? null : reviewerAgentId;
+        if (developerAgentId != null) await RequireRoleAsync(developerAgentId, AgentRole.Developer, ct);
+        if (reviewerAgentId != null) await RequireRoleAsync(reviewerAgentId, AgentRole.Reviewer, ct);
+
         await using var db = await _factory.CreateDbContextAsync(ct);
         var project = await db.Set<Project>().AsNoTracking().FirstOrDefaultAsync(p => p.Id == projectId, ct) ?? throw new WorkItemException("unknown project");
 
-        var wi = new WorkItem { ProjectId = project.Id, Title = title.Trim(), Prompt = prompt };
+        var wi = new WorkItem { ProjectId = project.Id, Title = title.Trim(), Prompt = prompt, DeveloperAgentId = developerAgentId, ReviewerAgentId = reviewerAgentId };
         wi.SetWriteRoots(roots);
         wi.Branch = "autonomix/wi-" + wi.Id[..10];
         wi.WorktreePath = Path.Combine(PathGuard.Canonicalize(Directory.CreateDirectory(_workspaces.WorktreesRoot).FullName), wi.Id);
@@ -104,8 +110,14 @@ public sealed class WorkItemService : ITaskListener
         db.Set<WorkItem>().Add(wi);
         await db.SaveChangesAsync(ct);
         await _evidence.AppendAsync(EvidenceKind.Observed, "work_item_created", null,
-            new { wi.Id, wi.Title, project = project.Name, wi.Branch, wi.BaseCommit, writeRoots = roots }, ct);
+            new { wi.Id, wi.Title, project = project.Name, wi.Branch, wi.BaseCommit, writeRoots = roots, developerAgentId, reviewerAgentId }, ct);
         return wi;
+    }
+
+    private async Task RequireRoleAsync(string agentId, AgentRole role, CancellationToken ct)
+    {
+        var a = await _agents.GetAsync(agentId, ct) ?? throw new WorkItemException("unknown agent");
+        if (a.Role != role) throw new WorkItemException($"agent '{a.Name}' has role {a.Role}; a {role} agent is required here");
     }
 
     public async Task<WorkItem?> GetAsync(string id, CancellationToken ct = default)
@@ -139,7 +151,9 @@ public sealed class WorkItemService : ITaskListener
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         if (wi.Status is not (WorkItemStatus.Created or WorkItemStatus.NeedsWork or WorkItemStatus.Failed))
             throw new WorkItemException($"work item is {wi.Status}; it cannot start a developer run now");
-        var agent = await _agents.GetByNameAsync(AgentService.DeveloperName, ct) ?? throw new WorkItemException("Developer agent is missing");
+        var agent = (wi.DeveloperAgentId != null ? await _agents.GetAsync(wi.DeveloperAgentId, ct) : await _agents.GetByNameAsync(AgentService.DeveloperName, ct))
+            ?? throw new WorkItemException("the Developer agent for this work item is missing");
+        if (agent.Role != AgentRole.Developer) throw new WorkItemException("the chosen agent does not have the Developer role");
 
         string verifyProfile;
         await using (var pdb = await _factory.CreateDbContextAsync(ct))
@@ -248,7 +262,9 @@ public sealed class WorkItemService : ITaskListener
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         if (wi.VerificationJson == null) throw new WorkItemException("the work item has not been verified yet");
-        var reviewer = await _agents.GetByNameAsync(AgentService.ReviewerName, ct) ?? throw new WorkItemException("Reviewer agent is missing");
+        var reviewer = (wi.ReviewerAgentId != null ? await _agents.GetAsync(wi.ReviewerAgentId, ct) : await _agents.GetByNameAsync(AgentService.ReviewerName, ct))
+            ?? throw new WorkItemException("the Reviewer agent for this work item is missing");
+        if (reviewer.Role != AgentRole.Reviewer) throw new WorkItemException("the chosen agent does not have the Reviewer role");
 
         var diff = await _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
         if (diff.Sha != wi.VerifiedDiffSha) throw new WorkItemException("the worktree changed after verification; verify again before review");

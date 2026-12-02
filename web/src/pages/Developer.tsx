@@ -7,11 +7,14 @@ export function Developer({ live }: { live: Live }) {
   const projects = useLoad(() => get("/projects"), []);
   const items = useLoad(() => get("/work-items"), [live.tick]);
   const settings = useLoad(() => get("/settings"), []);
+  const agents = useLoad(() => get("/agents"), []);
   const [sel, setSel] = useState<string | null>(null);
   const [p, setP] = useState({ name: "", repoPath: "", baseRef: "main", verifyProfile: "" });
-  const [w, setW] = useState({ projectId: "", title: "", prompt: "", writeRoots: "src" });
+  const [w, setW] = useState({ projectId: "", title: "", prompt: "", writeRoots: "src", developerAgentId: "", reviewerAgentId: "" });
   const act = useAction();
 
+  const devAgents = (agents.data ?? []).filter((a: any) => a.role === "Developer");
+  const revAgents = (agents.data ?? []).filter((a: any) => a.role === "Reviewer");
   const roots: string[] = settings.data?.allowedRepositoryRoots ?? [];
   const profiles: string[] = (settings.data?.runProfiles ?? []).map((x: any) => x.id);
 
@@ -37,9 +40,15 @@ export function Developer({ live }: { live: Live }) {
             <div className="row"><select value={w.projectId} onChange={(e) => setW({ ...w, projectId: e.target.value })}><option value="">project…</option>{(projects.data ?? []).map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
               <input className="grow" placeholder="title" value={w.title} onChange={(e) => setW({ ...w, title: e.target.value })} /></div>
             <textarea className="gap" placeholder="What should change? Be specific." value={w.prompt} onChange={(e) => setW({ ...w, prompt: e.target.value })} />
+            <div className="row gap">
+              <label className="dim">Developer <select value={w.developerAgentId} onChange={(e) => setW({ ...w, developerAgentId: e.target.value })}>
+                <option value="">default (agent named Developer)</option>{devAgents.map((a: any) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}</select></label>
+              <label className="dim">Reviewer <select value={w.reviewerAgentId} onChange={(e) => setW({ ...w, reviewerAgentId: e.target.value })}>
+                <option value="">default (agent named Reviewer)</option>{revAgents.map((a: any) => <option key={a.id} value={a.id}>{a.name} · {a.model}</option>)}</select></label>
+            </div>
             <div className="row gap"><label className="dim">folders the Developer may write (comma separated) <input value={w.writeRoots} onChange={(e) => setW({ ...w, writeRoots: e.target.value })} /></label>
               <button className="btn" disabled={act.busy || !w.projectId || !w.title || !w.prompt} onClick={() => act.run(async () => {
-                const wi = await post("/work-items", { ...w, writeRoots: w.writeRoots.split(",").map((s) => s.trim()) });
+                const wi = await post("/work-items", { ...w, developerAgentId: w.developerAgentId || null, reviewerAgentId: w.reviewerAgentId || null, writeRoots: w.writeRoots.split(",").map((s) => s.trim()) });
                 await items.reload(); setSel(wi.id);
               })}>Create</button></div>
           </div>
@@ -57,6 +66,7 @@ export function Developer({ live }: { live: Live }) {
 
 function Detail({ id, live }: { id: string; live: Live }) {
   const wi = useLoad(() => get("/work-items/" + id), [id, live.tick]);
+  const agents = useLoad(() => get("/agents"), []);
   const diff = useLoad(() => get(`/work-items/${id}/diff`).catch(() => null), [id, live.tick, wi.data?.status]);
   const evidence = useLoad(() => (wi.data?.developerTaskId ? get(`/evidence?take=60&taskId=${wi.data.developerTaskId}`) : Promise.resolve([])), [wi.data?.developerTaskId, live.tick]);
   const [note, setNote] = useState("");
@@ -72,6 +82,7 @@ function Detail({ id, live }: { id: string; live: Live }) {
       <div className="card">
         <div className="row"><b className="grow">{x.title}</b><Pill v={x.status} /></div>
         <div className="dim mono">branch {x.branch} · base {x.baseCommit.slice(0, 10)}</div>
+        <div className="dim">Developer: {agentLabel(agents.data, x.developerAgentId, "Developer")} · Reviewer: {agentLabel(agents.data, x.reviewerAgentId, "Reviewer")}</div>
         <div className="gap" style={{ whiteSpace: "pre-wrap" }}>{x.prompt}</div>
         {x.note && <div className="banner gap">{x.note}</div>}
         <div className="row gap">
@@ -115,4 +126,9 @@ function Detail({ id, live }: { id: string; live: Live }) {
       <table><tbody>{(evidence.data ?? []).map((e: any) => <tr key={e.id}><td className={"kind-" + e.kind}>{e.kind}</td><td>{e.type}</td><td className="dim">{when(e.at)}</td></tr>)}</tbody></table>
     </>
   );
+}
+
+function agentLabel(agents: any[] | null, id: string | null, fallbackName: string) {
+  const a = (agents ?? []).find((x: any) => (id ? x.id === id : x.name === fallbackName));
+  return a ? `${a.name} (${a.model})` : id ? "unknown agent" : fallbackName + " (default)";
 }

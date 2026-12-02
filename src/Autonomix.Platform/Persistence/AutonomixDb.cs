@@ -72,11 +72,61 @@ public sealed class AutonomixDb : DbContext
 
 public static class DbBootstrap
 {
-    /// <summary>Creates the schema if missing and switches SQLite to WAL. No migrations in the MVP: see docs.</summary>
+    /// <summary>
+    /// Creates the schema if missing and switches SQLite to WAL. There are no migrations in the MVP, but a database made by an earlier
+    /// version is upgraded in one narrow way: columns the model has and the table lacks are ADDED (nullable columns only).
+    /// Nothing is dropped, renamed, rewritten or deleted. A consistent copy of the database is made first.
+    /// </summary>
     public static async Task EnsureCreatedAsync(IDbContextFactory<AutonomixDb> factory, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await db.Database.EnsureCreatedAsync(ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        await AddMissingColumnsAsync(db, ct);
+    }
+
+    public static async Task<List<string>> AddMissingColumnsAsync(AutonomixDb db, CancellationToken ct = default)
+    {
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync(ct);
+
+        var missing = new List<(string Table, string Column, string Type)>();
+        foreach (var et in db.Model.GetEntityTypes())
+        {
+            var table = et.GetTableName();
+            if (table == null) continue;
+            var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = $"PRAGMA table_info(\"{table}\")";
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct)) have.Add(r.GetString(1));
+            }
+            foreach (var prop in et.GetProperties())
+            {
+                var col = prop.GetColumnName();
+                if (have.Contains(col)) continue;
+                if (!prop.IsNullable)
+                    throw new InvalidOperationException($"The database is from an older version and lacks the required column {table}.{col}. Automatic upgrade only adds optional columns; keep a copy of data/autonomix.db and start with a new data folder.");
+                missing.Add((table, col, prop.GetColumnType()));
+            }
+        }
+        if (missing.Count == 0) return [];
+
+        var file = conn.DataSource;
+        if (!string.IsNullOrEmpty(file) && File.Exists(file))
+        {
+            var bak = $"{file}.before-upgrade-{DateTime.UtcNow:yyyyMMddHHmmss}";
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"VACUUM INTO '{bak.Replace("'", "''")}'";
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        foreach (var (table, col, type) in missing)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"ALTER TABLE \"{table}\" ADD COLUMN \"{col}\" {type} NULL";
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        return missing.Select(m => $"{m.Table}.{m.Column}").ToList();
     }
 }
