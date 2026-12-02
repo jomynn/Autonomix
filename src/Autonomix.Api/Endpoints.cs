@@ -71,6 +71,8 @@ public static class Endpoints
         app.UseExceptionHandler(b => b.Run(async ctx =>
         {
             var e = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+            // The key store's "damaged" refusal carries a code, so the UI offers a reset for that case and no other.
+            var code = e is Autonomix.Platform.Providers.ProviderKeyStoreException { Damaged: true } ? "provider_keys_damaged" : null;
             var (status, msg) = e switch
             {
                 Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
@@ -80,7 +82,7 @@ public static class Endpoints
             };
             if (status == 500) app.Logger.LogError(e, "unhandled");
             ctx.Response.StatusCode = status;
-            await ctx.Response.WriteAsJsonAsync(new { error = msg });
+            await ctx.Response.WriteAsJsonAsync(new { error = msg, code });
         }));
 
         app.MapHub<EventsHub>("/hub");
@@ -153,6 +155,7 @@ public static class Endpoints
             (bool set, string? error) KeyState(ProviderConfig p)
             {
                 try { return (ProviderRouter.KeyFor(p, keys) != null || p.ApiKeyEnv.Length == 0, null); }
+                catch (NoApiKeyException) { return (false, null); }      // simply not set: "NOT SET" says it, not an error
                 catch (ProviderException e) { return (false, e.Message); }
                 catch (Exception e)
                 {

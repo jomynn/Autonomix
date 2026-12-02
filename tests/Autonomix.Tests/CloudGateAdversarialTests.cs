@@ -83,7 +83,7 @@ public class CloudGateAdversarialTests
         Environment.SetEnvironmentVariable("AX_TEST_KEY", null);
         var (h, r, _, f) = Make(_ => Sse("x"), allowCloud: true, Cloud());
         using var _h = h;
-        await Assert.ThrowsAsync<ProviderException>(() => r.ChatAsync(Req("@oa/m"), null, default));
+        await Assert.ThrowsAsync<NoApiKeyException>(() => r.ChatAsync(Req("@oa/m"), null, default));
         Assert.Equal(0, f.Calls);
     }
 

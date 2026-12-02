@@ -51,7 +51,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
 
     /// <summary>
     /// The key a call to this provider sends, or null for none. Chat calls, the status check and the Settings page all use this one
-    /// rule. The environment variable wins, then a key stored in Access & keys. A stored key is always used: if it cannot be read,
+    /// rule. The environment variable wins, then a key stored in Governance → Access. A stored key is always used: if it cannot be read,
     /// the call stops with the reason (the Owner stored it because the server needs it; remove it to go without a key). A provider
     /// with nothing stored and no environment variable named goes out without a key.
     /// </summary>
@@ -62,7 +62,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         key = keys?.Get(cfg.Name);
         if (!string.IsNullOrEmpty(key)) return key;
         if (cfg.ApiKeyEnv.Length > 0)
-            throw new ProviderException($"no API key for provider '{cfg.Name}': set the environment variable {cfg.ApiKeyEnv} or add a key in Settings → Access & keys");
+            throw new NoApiKeyException($"no API key for provider '{cfg.Name}': set the environment variable {cfg.ApiKeyEnv} or add a key in {ProviderKeyStoreException.Page}");
         return null;
     }
 

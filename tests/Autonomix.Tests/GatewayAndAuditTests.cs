@@ -238,6 +238,17 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
     }
 
     [Fact]
+    public async Task Settings_shows_a_missing_key_as_not_set_without_an_error()
+    {
+        using var owner = _f.Client(_f.Token);
+        await owner.DeleteAsync("/api/provider-keys/" + Uri.EscapeDataString("lab#1"));
+        var s = System.Text.Json.Nodes.JsonNode.Parse(await owner.GetStringAsync("/api/settings"))!;
+        var lab = s["providers"]!.AsArray().Single(p => (string?)p!["name"] == "lab#1")!;
+        Assert.False((bool)lab["keySet"]!);
+        Assert.Null(lab["storedKeyError"]);                                  // nothing is broken, a key is just not set
+    }
+
+    [Fact]
     public async Task Reset_over_the_API_is_Owner_only_recorded_and_recovers_a_damaged_store()
     {
         using var reader = _f.Client(await TokenAsync(AccessScopes.Read));
@@ -252,7 +263,9 @@ public class GatewayApiTests : IClassFixture<GatewayApiFixture>
             File.WriteAllText(files[0], "[]");
             var damaged = await owner.GetAsync("/api/provider-keys");
             Assert.Equal(HttpStatusCode.BadRequest, damaged.StatusCode);
-            Assert.Contains("Reset stored keys", await damaged.Content.ReadAsStringAsync());
+            var body = await damaged.Content.ReadAsStringAsync();
+            Assert.Contains("Reset stored keys", body);
+            Assert.Contains("\"code\":\"provider_keys_damaged\"", body);           // what the Access page offers the reset for
             var r = await owner.PostAsync("/api/provider-keys/reset", null);
             Assert.Equal(HttpStatusCode.OK, r.StatusCode);
             Assert.Contains("provider-keys.json.reset-", await r.Content.ReadAsStringAsync());
