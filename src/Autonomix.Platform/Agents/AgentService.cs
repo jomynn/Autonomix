@@ -61,7 +61,7 @@ public sealed class AgentService
         }
         else
         {
-            try { ProviderPolicy.Resolve(_opts, mr.Provider, resolveNames: false); }
+            try { ProviderPolicy.Resolve(_opts, mr.Provider, resolveNames: false, model: mr.Model); }
             catch (ProviderException e) { throw new AgentValidationException(e.Message); }
         }
         if (i.Instructions.Length > 8000) throw new AgentValidationException("instructions are limited to 8000 characters");

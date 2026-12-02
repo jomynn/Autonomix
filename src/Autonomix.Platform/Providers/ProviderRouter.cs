@@ -23,7 +23,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
     {
         var r = ModelRef.Parse(request.Model);
         if (r.Provider == null) return await ollama.ChatAsync(request, onDelta, ct);
-        var cfg0 = ProviderPolicy.Resolve(opts.Value, r.Provider);
+        var cfg0 = ProviderPolicy.Resolve(opts.Value, r.Provider, model: r.Model);
         try { return await CallAsync(request, r, onDelta, ct); }
         catch (ProviderException) when (cfg0.Fallback.Length > 0 && depth < 2 && !ct.IsCancellationRequested)
         {
@@ -35,7 +35,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
     private async Task<ChatResult> CallAsync(ChatRequest request, ModelRef r, Func<string, Task>? onDelta, CancellationToken ct)
     {
 
-        var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider!);
+        var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider!, model: r.Model);
         string? key = null;
         if (!string.IsNullOrEmpty(cfg.ApiKeyEnv))
         {
