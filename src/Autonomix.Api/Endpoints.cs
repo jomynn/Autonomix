@@ -39,18 +39,8 @@ public sealed record OwnerDecisionDto(bool Accept, string? Note);
 /// </summary>
 public static class Endpoints
 {
-    /// <summary>Reads an OpenAI-style model list ({"data":[{"id":...}]}). Returns null for anything that is not that shape.</summary>
-    public static List<string>? ParseModelList(string text)
-    {
-        System.Text.Json.Nodes.JsonNode? json;
-        try { json = System.Text.Json.Nodes.JsonNode.Parse(text); }
-        catch (System.Text.Json.JsonException) { return null; }
-        if (json is not System.Text.Json.Nodes.JsonObject o || o["data"] is not System.Text.Json.Nodes.JsonArray data) return null;
-        var ids = new List<string>();
-        foreach (var m in data)
-            if (m is System.Text.Json.Nodes.JsonObject mo && mo["id"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var id)) ids.Add(id);
-        return ids;
-    }
+    /// <summary>Reads an OpenAI-style model list. Returns null for anything that is not that shape.</summary>
+    public static List<string>? ParseModelList(string text) => Autonomix.Platform.Providers.ModelList.Parse(text);
 
     public static void Map(WebApplication app)
     {

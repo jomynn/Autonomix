@@ -12,7 +12,36 @@ namespace Autonomix.Platform.Providers;
 /// </summary>
 public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory http, IOptions<AutonomixOptions> opts, EvidenceService evidence) : IModelProvider
 {
-    public Task<ProviderStatus> GetStatusAsync(CancellationToken ct) => ollama.GetStatusAsync(ct);
+    /// <summary>
+    /// Status of the default model's provider. When the default is "@name/model" (as in the Docker setup), the built-in Ollama
+    /// address is not used, so it is not what should be reported. Cloud providers are never contacted for a status check.
+    /// </summary>
+    public async Task<ProviderStatus> GetStatusAsync(CancellationToken ct)
+    {
+        ModelRef d;
+        try { d = ModelRef.Parse(opts.Value.Ollama.DefaultModel); } catch (ProviderException e) { return new ProviderStatus(false, null, e.Message, []); }
+        if (d.Provider == null) return await ollama.GetStatusAsync(ct);
+
+        ProviderConfig cfg;
+        try { cfg = ProviderPolicy.Resolve(opts.Value, d.Provider, model: d.Model); }
+        catch (ProviderException e) { return new ProviderStatus(false, null, e.Message, []); }
+        if (cfg.Cloud || cfg.Kind != "openai") return new ProviderStatus(true, $"{cfg.Name} ({cfg.Kind}, not probed)", null, []);
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            var client = http.CreateClient("provider");
+            var text = await client.GetStringAsync(ProviderPolicy.EffectiveBaseUrl(cfg).TrimEnd('/') + "/models", cts.Token);
+            var ids = ModelList.Parse(text);
+            return ids == null
+                ? new ProviderStatus(false, null, $"provider '{cfg.Name}' did not return a model list", [])
+                : new ProviderStatus(true, cfg.Name, null, ids.Select(i => new LocalModel(i, 0, OllamaGuard.LooksRemote(i))).ToList());
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
+        {
+            return new ProviderStatus(false, null, $"provider '{cfg.Name}' is not reachable: {e.Message}", []);
+        }
+    }
 
     public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
     {

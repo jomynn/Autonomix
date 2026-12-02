@@ -28,6 +28,7 @@ public sealed class InsightsService
     public const int PendingApprovalWarnMinutes = 5;
     public const int StuckMinutes = 5;
     public const int DeniedBurstPerHour = 5;
+    public const int PolicyRowLimit = 20000;
     private static readonly TimeSpan ChainCacheFor = TimeSpan.FromSeconds(60);
 
     private readonly IDbContextFactory<AutonomixDb> _factory;
@@ -61,7 +62,10 @@ public sealed class InsightsService
         var approvals = await db.Approvals.AsNoTracking().Where(a => a.CreatedAt >= cutoff || a.Status == ApprovalStatus.Pending).ToListAsync(ct);
         var items = await db.Set<WorkItem>().AsNoTracking().Where(w => w.UpdatedAt >= cutoff || w.CreatedAt >= cutoff).OrderByDescending(w => w.CreatedAt).Take(200).ToListAsync(ct);
         var teams = await db.Set<Team>().AsNoTracking().ToListAsync(ct);
-        var policy = await db.Evidence.AsNoTracking().Where(e => e.Type == "policy_decision" && e.At >= cutoff).Select(e => new { e.TaskId, e.DataJson, e.At }).Take(20000).ToListAsync(ct);
+        var policy = await db.Evidence.AsNoTracking().Where(e => e.Type == "policy_decision" && e.At >= cutoff)
+            .OrderByDescending(e => e.Id).Select(e => new { e.TaskId, e.DataJson, e.At }).Take(PolicyRowLimit).ToListAsync(ct);
+        // Newest first, so a cap drops the oldest decisions, never the last hour's. The response says when the cap was hit.
+        var policyTruncated = policy.Count == PolicyRowLimit;
 
         string ModelOf(string agentId) => agents.TryGetValue(agentId, out var a) ? a.Model : "(deleted agent)";
         string NameOf(string agentId) => agents.TryGetValue(agentId, out var a) ? a.Name : "(deleted agent)";
@@ -186,8 +190,13 @@ public sealed class InsightsService
         // ---- alerts
         var alerts = new List<Alert>();
         var ollama = await ollamaTask; var docker = await dockerTask;
-        if (!ollama.Reachable) alerts.Add(new("ollama-down", "critical", "Ollama is not reachable", "Agents cannot run. Start Ollama on this machine. " + ollama.Error, "Settings"));
-        if (!docker.Available) alerts.Add(new("docker-down", "critical", "Docker is not available", "Test runs and verification cannot happen. Start Docker Desktop. " + docker.Error, "Settings"));
+        if (!ollama.Reachable) alerts.Add(new("ollama-down", "critical", "The model provider is not reachable", "Agents cannot run. Start the provider of the default model. " + ollama.Error, "Settings"));
+        // In the Docker image there is no Docker CLI by design (see docs/11-DOCKER.md), so this is a known limit, not an outage.
+        var inContainer = _opts.ContainerListen && Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
+        if (!docker.Available)
+            alerts.Add(inContainer
+                ? new("docker-unavailable-in-container", "info", "Test runs are not available in the Docker setup", "Run profiles and the verification step need Docker, which this container is not given. Run Autonomix natively for verified developer runs.", "Settings")
+                : new("docker-down", "critical", "Docker is not available", "Test runs and verification cannot happen. Start Docker Desktop. " + docker.Error, "Settings"));
         var chain = await ChainAsync(ct);
         if (!chain.Ok) alerts.Add(new("chain-broken", "critical", "Evidence chain does not verify", $"Record #{chain.FirstBadId}: {chain.Reason}. Treat the evidence log as untrusted until explained.", "Evidence"));
 
@@ -225,7 +234,7 @@ public sealed class InsightsService
         return new
         {
             generatedAt = now, windowHours = hours, totals, daily, models,
-            policy = new { allow, deny, requireApproval = ask, topDenied },
+            policy = new { allow, deny, requireApproval = ask, topDenied, truncated = policyTruncated, limit = PolicyRowLimit },
             timelines, queue, alerts,
             health = new { ollama = new { ollama.Reachable, ollama.Version, models = ollama.Models.Count(m => !m.Remote) }, docker = new { docker.Available, docker.Version }, chain = new { chain.Ok, chain.Records } },
         };

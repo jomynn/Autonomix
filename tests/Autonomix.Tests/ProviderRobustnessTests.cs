@@ -125,6 +125,38 @@ public class ProviderRobustnessTests
         await Assert.ThrowsAsync<ProviderException>(() => ge.ChatAsync(new ChatRequest("g", [new("user", "x")], []), null, default));
     }
 
+    [Fact]
+    public async Task Status_reports_the_default_models_provider_and_never_contacts_a_cloud_provider()
+    {
+        var calls = new List<string>();
+        var h = new TestHost();
+        using var _h = h;
+        var o = new AutonomixOptions
+        {
+            Ollama = { DefaultModel = "@lm/qwen" },
+            Providers =
+            {
+                new ProviderConfig { Name = "lm", BaseUrl = "http://127.0.0.1:1/v1" },
+                new ProviderConfig { Name = "oa", BaseUrl = "https://api.example.com/v1", Cloud = true },
+            },
+        };
+        var r = new ProviderRouter(null!, new Factory(rq => { calls.Add(rq.RequestUri!.ToString()); return Ok("{\"data\":[{\"id\":\"qwen\"}]}"); }),
+            Options.Create(o), h.Get<EvidenceService>());
+
+        var st = await r.GetStatusAsync(default);
+        Assert.True(st.Reachable);
+        Assert.Equal("qwen", Assert.Single(st.Models).Name);
+        Assert.Equal("http://127.0.0.1:1/v1/models", Assert.Single(calls));
+
+        o.AllowCloud = true; o.Ollama.DefaultModel = "@oa/gpt";
+        calls.Clear();
+        Assert.True((await r.GetStatusAsync(default)).Reachable);
+        Assert.Empty(calls);                                       // cloud is never probed
+
+        o.Ollama.DefaultModel = "@missing/x";
+        Assert.False((await r.GetStatusAsync(default)).Reachable);
+    }
+
     private sealed class FactoryHandler(Func<HttpRequestMessage, HttpResponseMessage> f) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => Task.FromResult(f(r));

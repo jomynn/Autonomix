@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { get } from "../api";
 import type { Live } from "../App";
 import { Err, Pill, when } from "../ui";
@@ -9,14 +9,21 @@ export function Monitor({ live }: { live: Live }) {
   const [snap, setSnap] = useState<any>(null);
   const [err, setErr] = useState<unknown>(null);
 
-  // Refresh on every live event (coalesced) and every 5 s as a fallback if the hub is down.
+  // Fallback poll every 5 s, independent of events.
+  const [pulse, setPulse] = useState(0);
+  useEffect(() => { const id = setInterval(() => setPulse((p) => p + 1), 5000); return () => clearInterval(id); }, []);
+
+  // Event-driven refresh, at most once per second. Streamed text ("delta" events) does not change the snapshot, so it is ignored;
+  // otherwise every token would restart the timer and the page would never refresh while an agent is talking.
+  const relevant = live.last?.name && live.last.name !== "delta" ? live.tick : 0;
+  const lastLoad = useRef(0);
   useEffect(() => {
     let stop = false;
-    const load = () => get("/monitor").then((d) => { if (!stop) { setSnap(d); setErr(null); } }, (e) => { if (!stop) setErr(e); });
-    const t = setTimeout(load, 250);
-    const id = setInterval(load, 5000);
-    return () => { stop = true; clearTimeout(t); clearInterval(id); };
-  }, [live.tick]);
+    const load = () => { lastLoad.current = Date.now(); get("/monitor").then((d) => { if (!stop) { setSnap(d); setErr(null); } }, (e) => { if (!stop) setErr(e); }); };
+    const wait = Math.max(0, 1000 - (Date.now() - lastLoad.current));
+    const t = setTimeout(load, wait);
+    return () => { stop = true; clearTimeout(t); };
+  }, [relevant, pulse]);
 
   const agents: any[] = snap?.agents ?? [];
   const items: any[] = snap?.workItems ?? [];

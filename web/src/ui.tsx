@@ -31,7 +31,12 @@ export function useLoad<T>(f: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<unknown>(null);
   const ref = useRef(f); ref.current = f;
-  const reload = () => ref.current().then((d) => { setData(d); setError(null); }, setError);
+  // Only the newest request may update the state, so a slow, older response cannot overwrite fresher data.
+  const seq = useRef(0);
+  const reload = () => {
+    const n = ++seq.current;
+    return ref.current().then((d) => { if (n === seq.current) { setData(d); setError(null); } }, (e) => { if (n === seq.current) setError(e); });
+  };
   useEffect(() => { void reload(); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   return { data, error, reload };
 }
