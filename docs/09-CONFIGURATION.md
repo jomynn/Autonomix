@@ -70,6 +70,8 @@ Per-agent limits (`maxIterations`, `maxToolCalls`, `maxDurationSeconds`, `toolTi
 { "Name": "gemini", "Kind": "gemini", "Cloud": true, "ApiKeyEnv": "GEMINI_API_KEY" }
 ```
 
+For `anthropic`, `MaxOutputTokens` (default 4096, which every Claude model accepts) sets the reply limit; raise it only if your model allows more. A reply that reaches any provider's limit is reported as an error and does not trigger failover.
+
 Use the vendor's own model id after the slash, for example `@claude/<model id>`. Keys are sent in request headers, never in URLs.
 
 An agent selects one with its model, for example `@lmstudio/qwen2.5-7b-instruct`. A plain name such as `qwen2.5:7b` still means Ollama. `Fallback` is tried when the provider is unreachable or returns an error. Keys come from the named environment variable. Rules: [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md).

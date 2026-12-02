@@ -102,7 +102,7 @@ public class ProviderRobustnessTests
             "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\\\"a\"}}\n\n" +
             "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":100}}\n\n";
         var p = new AnthropicProvider(new HttpClient(new FactoryHandler(_ => Ok(sse))), "https://api.anthropic.com", "k", maxTokens: 100);
-        var e = await Assert.ThrowsAsync<ProviderException>(() => p.ChatAsync(new ChatRequest("m", [new("user", "x")], []), null, default));
+        var e = await Assert.ThrowsAsync<OutputLimitException>(() => p.ChatAsync(new ChatRequest("m", [new("user", "x")], []), null, default));
         Assert.Contains("output limit (100 tokens)", e.Message);
     }
 
@@ -120,9 +120,9 @@ public class ProviderRobustnessTests
     public async Task OpenAi_and_Gemini_replies_cut_at_the_limit_are_reported()
     {
         var oa = new OpenAiCompatibleProvider(new HttpClient(new FactoryHandler(_ => Ok("data: {\"choices\":[{\"delta\":{\"content\":\"x\"},\"finish_reason\":\"length\"}]}\n\n"))), "http://127.0.0.1:1/v1", null);
-        await Assert.ThrowsAsync<ProviderException>(() => oa.ChatAsync(new ChatRequest("m", [new("user", "x")], []), null, default));
+        await Assert.ThrowsAsync<OutputLimitException>(() => oa.ChatAsync(new ChatRequest("m", [new("user", "x")], []), null, default));
         var ge = new GeminiProvider(new HttpClient(new FactoryHandler(_ => Ok("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"x\"}]},\"finishReason\":\"MAX_TOKENS\"}]}\n\n"))), "https://g.example/v1beta", "k");
-        await Assert.ThrowsAsync<ProviderException>(() => ge.ChatAsync(new ChatRequest("g", [new("user", "x")], []), null, default));
+        await Assert.ThrowsAsync<OutputLimitException>(() => ge.ChatAsync(new ChatRequest("g", [new("user", "x")], []), null, default));
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public class ProviderRobustnessTests
 
         var st = await r.GetStatusAsync(default);
         Assert.True(st.Reachable);
-        Assert.Equal("qwen", Assert.Single(st.Models).Name);
+        Assert.Equal("@lm/qwen", Assert.Single(st.Models).Name);          // routes back to the same provider when picked
         Assert.Equal("http://127.0.0.1:1/v1/models", Assert.Single(calls));
 
         o.AllowCloud = true; o.Ollama.DefaultModel = "@oa/gpt";
@@ -156,6 +156,58 @@ public class ProviderRobustnessTests
         o.Ollama.DefaultModel = "@missing/x";
         Assert.False((await r.GetStatusAsync(default)).Reachable);
     }
+
+    [Fact]
+    public async Task Status_probe_sends_the_providers_key()
+    {
+        Environment.SetEnvironmentVariable("AX_STATUS_KEY", "status-key-1");
+        string? auth = null;
+        var h = new TestHost();
+        using var _h = h;
+        var o = new AutonomixOptions { Ollama = { DefaultModel = "@vllm/llama" }, Providers = { new ProviderConfig { Name = "vllm", BaseUrl = "http://127.0.0.1:1/v1", ApiKeyEnv = "AX_STATUS_KEY" } } };
+        var r = new ProviderRouter(null!, new Factory(rq => { auth = rq.Headers.Authorization?.ToString(); return auth == "Bearer status-key-1" ? Ok("{\"data\":[]}") : new HttpResponseMessage(HttpStatusCode.Unauthorized); }),
+            Options.Create(o), h.Get<EvidenceService>());
+        Assert.True((await r.GetStatusAsync(default)).Reachable);
+        Assert.Equal("Bearer status-key-1", auth);
+    }
+
+    [Fact]
+    public async Task A_reply_cut_at_the_output_limit_does_not_fail_over()
+    {
+        var calls = 0;
+        var h = new TestHost();
+        using var _h = h;
+        var o = new AutonomixOptions
+        {
+            Providers =
+            {
+                new ProviderConfig { Name = "a", BaseUrl = "http://127.0.0.1:1/v1", Fallback = "@b/m" },
+                new ProviderConfig { Name = "b", BaseUrl = "http://127.0.0.1:2/v1" },
+            },
+        };
+        var r = new ProviderRouter(null!, new Factory(rq =>
+        {
+            calls++;
+            return Ok("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"write_file\",\"arguments\":\"{\\\"pa\"}}]},\"finish_reason\":\"length\"}]}\n\n");
+        }), Options.Create(o), h.Get<EvidenceService>());
+        await Assert.ThrowsAsync<OutputLimitException>(() => r.ChatAsync(new ChatRequest("@a/m", [new("user", "x")], []), null, default));
+        Assert.Equal(1, calls);
+        var ev = await h.Get<EvidenceService>().ListAsync(null, 100);
+        Assert.DoesNotContain(ev, e => e.Type == "provider.failover");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void Anthropic_output_limit_must_be_positive(int limit)
+    {
+        var o = new AutonomixOptions { AllowCloud = true, Providers = { new ProviderConfig { Name = "c", Kind = "anthropic", Cloud = true, MaxOutputTokens = limit } } };
+        Assert.Throws<ProviderException>(() => ProviderPolicy.Resolve(o, "c"));
+    }
+
+    [Fact]
+    public void Anthropic_output_limit_defaults_to_4096_which_fits_every_claude_model() =>
+        Assert.Equal(4096, new ProviderConfig().MaxOutputTokens);
 
     private sealed class FactoryHandler(Func<HttpRequestMessage, HttpResponseMessage> f) : HttpMessageHandler
     {

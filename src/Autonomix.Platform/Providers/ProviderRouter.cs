@@ -30,12 +30,21 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(5));
-            var client = http.CreateClient("provider");
-            var text = await client.GetStringAsync(ProviderPolicy.EffectiveBaseUrl(cfg).TrimEnd('/') + "/models", cts.Token);
-            var ids = ModelList.Parse(text);
+            string? key = null;
+            if (cfg.ApiKeyEnv.Length > 0)
+            {
+                key = Environment.GetEnvironmentVariable(cfg.ApiKeyEnv);
+                if (string.IsNullOrEmpty(key)) return new ProviderStatus(false, null, $"environment variable {cfg.ApiKeyEnv} for provider '{cfg.Name}' is not set", []);
+            }
+            using var req = new HttpRequestMessage(HttpMethod.Get, ProviderPolicy.EffectiveBaseUrl(cfg).TrimEnd('/') + "/models");
+            if (key != null) req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + key);
+            using var resp = await http.CreateClient("provider").SendAsync(req, cts.Token);
+            if (!resp.IsSuccessStatusCode) return new ProviderStatus(false, null, $"provider '{cfg.Name}' answered {(int)resp.StatusCode} to the model list request", []);
+            var ids = ModelList.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            // Names carry the provider prefix, so a model picked from this list routes back to the same provider.
             return ids == null
                 ? new ProviderStatus(false, null, $"provider '{cfg.Name}' did not return a model list", [])
-                : new ProviderStatus(true, cfg.Name, null, ids.Select(i => new LocalModel(i, 0, OllamaGuard.LooksRemote(i))).ToList());
+                : new ProviderStatus(true, cfg.Name, null, ids.Select(i => new LocalModel($"@{cfg.Name}/{i}", 0, OllamaGuard.LooksRemote(i))).ToList());
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
         {
@@ -58,7 +67,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         var streamed = false;
         Func<string, Task>? tracked = onDelta == null ? null : piece => { streamed = true; return onDelta(piece); };
         try { return await CallAsync(request, r, tracked, ct); }
-        catch (ProviderException) when (cfg0.Fallback.Length > 0 && depth < 2 && !streamed && !ct.IsCancellationRequested)
+        catch (ProviderException e) when (e is not OutputLimitException && cfg0.Fallback.Length > 0 && depth < 2 && !streamed && !ct.IsCancellationRequested)
         {
             await evidence.AppendAsync(EvidenceKind.Observed, "provider.failover", null, new { from = cfg0.Name, to = cfg0.Fallback }, ct);
             return await ChatAsync(request with { Model = cfg0.Fallback }, onDelta, ct, depth + 1);
@@ -96,13 +105,14 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
             // Turning it into a ProviderException lets failover and key scrubbing handle it like any other provider failure.
             catch (Exception e) when (e is IOException or HttpRequestException && !ct.IsCancellationRequested)
             {
-                throw new ProviderException("the connection to the provider failed while reading the reply: " + e.Message);
+                throw new ProviderException("the connection to the provider failed while reading the reply: " + e.Message, e);
             }
         }
         catch (ProviderException e) when (key != null && (e.Message.Contains(key, StringComparison.Ordinal) || e.InnerException?.Message.Contains(key, StringComparison.Ordinal) == true))
         {
             // A vendor can echo the key in an error body. The exception text ends up in task errors and logs, so remove it here.
-            throw new ProviderException(e.Message.Replace(key, "[REDACTED]", StringComparison.Ordinal));
+            var clean = e.Message.Replace(key, "[REDACTED]", StringComparison.Ordinal);
+            throw e is OutputLimitException ? new OutputLimitException(clean) : new ProviderException(clean);
         }
     }
 }

@@ -49,7 +49,7 @@ public sealed class OpenAiCompatibleProvider(HttpClient http, string baseUrl, st
                 }
                 var choice = node?["choices"]?.AsArray().FirstOrDefault();
                 if (choice?["finish_reason"]?.GetValue<string>() == "length")
-                    throw new ProviderException("the reply was cut off at the provider's output limit");
+                    throw new OutputLimitException("the reply was cut off at the provider's output limit");
                 var delta = choice?["delta"];
                 if (delta?["content"]?.GetValue<string>() is { Length: > 0 } piece)
                 {

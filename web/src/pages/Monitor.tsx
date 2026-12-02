@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { get } from "../api";
 import type { Live } from "../App";
-import { Err, Pill, when } from "../ui";
+import { Err, Pill, useStateChanges, when } from "../ui";
 
 const stateClass = (s: string) => (s === "Running" ? "warn" : s === "WaitingApproval" ? "bad" : s === "Queued" ? "info" : "ok");
 
@@ -9,21 +9,19 @@ export function Monitor({ live }: { live: Live }) {
   const [snap, setSnap] = useState<any>(null);
   const [err, setErr] = useState<unknown>(null);
 
-  // Fallback poll every 5 s, independent of events.
+  // Fallback poll every 5 s, plus a reload for each batch of state-changing events (streamed text is ignored).
   const [pulse, setPulse] = useState(0);
   useEffect(() => { const id = setInterval(() => setPulse((p) => p + 1), 5000); return () => clearInterval(id); }, []);
+  const changes = useStateChanges(live, 1000);
 
-  // Event-driven refresh, at most once per second. Streamed text ("delta" events) does not change the snapshot, so it is ignored;
-  // otherwise every token would restart the timer and the page would never refresh while an agent is talking.
-  const relevant = live.last?.name && live.last.name !== "delta" ? live.tick : 0;
-  const lastLoad = useRef(0);
+  // Every response is accepted unless a newer request has already answered, so a slow /monitor still updates the page.
+  const seq = useRef(0), shown = useRef(0);
   useEffect(() => {
-    let stop = false;
-    const load = () => { lastLoad.current = Date.now(); get("/monitor").then((d) => { if (!stop) { setSnap(d); setErr(null); } }, (e) => { if (!stop) setErr(e); }); };
-    const wait = Math.max(0, 1000 - (Date.now() - lastLoad.current));
-    const t = setTimeout(load, wait);
-    return () => { stop = true; clearTimeout(t); };
-  }, [relevant, pulse]);
+    const n = ++seq.current;
+    get("/monitor").then(
+      (d) => { if (n > shown.current) { shown.current = n; setSnap(d); setErr(null); } },
+      (e) => { if (n > shown.current) setErr(e); });
+  }, [changes, pulse]);
 
   const agents: any[] = snap?.agents ?? [];
   const items: any[] = snap?.workItems ?? [];

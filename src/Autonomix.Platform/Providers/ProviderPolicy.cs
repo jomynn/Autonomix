@@ -37,6 +37,8 @@ public static class ProviderPolicy
         if (!p.Enabled) throw new ProviderException($"provider '{name}' is disabled");
         if (!p.Cloud && model != null && OllamaGuard.LooksRemote(model))
             throw new ProviderException($"model '{model}' is served from the cloud; provider '{name}' is not marked Cloud");
+        if (p.Kind == "anthropic" && p.MaxOutputTokens is < 1 or > 1_000_000)
+            throw new ProviderException($"provider '{name}' has MaxOutputTokens {p.MaxOutputTokens}; it must be a positive number the model allows");
         if (!Kinds.Contains(p.Kind)) throw new ProviderException($"provider '{name}' has an unknown Kind '{p.Kind}' (use openai, anthropic or gemini)");
         if (!Uri.TryCreate(EffectiveBaseUrl(p), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new ProviderException($"provider '{name}' has an invalid BaseUrl");

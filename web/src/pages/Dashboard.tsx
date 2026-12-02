@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { get } from "../api";
-import { Err, Pill, useLoad, when } from "../ui";
+import { Err, Pill, useLoad, useStateChanges, when } from "../ui";
 import type { Live } from "../App";
 
 /* Colour roles (validated with the dataviz script against the panel surface): stage identity uses three categorical slots,
@@ -40,9 +40,11 @@ function Stat({ label, value, note, hero }: { label: string; value: string; note
 const SEV: Record<string, { icon: string; word: string }> = { critical: { icon: "✖", word: "Critical" }, warning: { icon: "▲", word: "Warning" }, info: { icon: "●", word: "Info" } };
 
 function Alerts({ alerts, go }: { alerts: any[]; go: (p: string) => void }) {
-  if (alerts.length === 0) return <div className="card alert-ok">● All clear: Ollama, Docker and the evidence chain are healthy, nothing is waiting for you.</div>;
-  return (
-    <div className="card" style={{ padding: 0 }}>
+  // Info notes (known limits, advice) do not need action, so they never hide the all-clear state.
+  const clear = alerts.every((a) => a.severity === "info");
+  return (<>
+    {clear && <div className="card alert-ok">● All clear: the model provider and the evidence chain are healthy, nothing is waiting for you.</div>}
+    {alerts.length > 0 && <div className="card" style={{ padding: 0 }}>
       {alerts.map((a) => (
         <div className={"alert " + a.severity} key={a.id}>
           <span className="alert-sev">{SEV[a.severity].icon} {SEV[a.severity].word}</span>
@@ -50,8 +52,8 @@ function Alerts({ alerts, go }: { alerts: any[]; go: (p: string) => void }) {
           <button className="btn ghost" onClick={() => go(a.page)}>Open {a.page}</button>
         </div>
       ))}
-    </div>
-  );
+    </div>}
+  </>);
 }
 
 function DailyChart({ daily }: { daily: any[] }) {
@@ -260,6 +262,7 @@ function Policy({ policy }: { policy: any }) {
   return (
     <div className="card">
       <div className="row"><Stat label="Allowed calls" value={String(policy.allow)} /><Stat label="Refused calls" value={String(policy.deny)} /><Stat label="Needed your approval" value={String(policy.requireApproval)} /></div>
+      {policy.truncated && <div className="dim">Only the newest {policy.limit.toLocaleString()} decisions in this period are counted; older ones are left out. Choose a shorter period for exact numbers.</div>}
       {policy.topDenied.length > 0 && <>
         <h3>What was refused</h3>
         {policy.topDenied.map((d: any) => <div className="prow" key={d.tool + d.reason}><span className="mono">{d.tool}</span><span className="dim grow">{d.reason}</span><Bar frac={d.count / max} text={String(d.count)} /></div>)}
@@ -274,9 +277,9 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
   useEffect(() => { const id = setInterval(() => setPulse((p) => p + 1), 15000); return () => clearInterval(id); }, []);
   // /insights is heavy (it checks Docker and scans evidence). Refresh it on the 15 s pulse and on events that change state,
   // but not on streamed text: a "delta" arrives for every token.
-  const changeTick = useDebouncedTick(live.last?.name && live.last.name !== "delta" ? live.tick : 0, 1500);
-  const ins = useLoad(() => get("/insights?hours=" + hours), [hours, changeTick, pulse]);
-  const tasks = useLoad(() => get("/tasks?take=8"), [live.tick]);
+  const changes = useStateChanges(live, 1500);
+  const ins = useLoad(() => get("/insights?hours=" + hours), [hours, changes, pulse]);
+  const tasks = useLoad(() => get("/tasks?take=8"), [changes]);
   const d = ins.data;
   const stale = d && d.windowHours !== hours;      // refetch keeps the frame: dim, never blank
   return (
@@ -298,8 +301,10 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
             <Kpi icon="⛨" label="Refused calls" value={String(d.totals.deniedCalls)} chip={{ t: `${d.totals.allowedCalls} allowed`, c: "plain" }} />
           </div>
           <div className="healthrow">
-            {d.health.ollama.reachable ? <span className="pill ok">● Ollama {d.health.ollama.version} · {d.health.ollama.models} models</span> : <span className="pill bad">✖ Ollama not reachable</span>}
-            {d.health.docker.available ? <span className="pill ok">● Docker {d.health.docker.version}</span> : <span className="pill bad">✖ Docker unavailable</span>}
+            {d.health.ollama.reachable ? <span className="pill ok">● Models: {d.health.ollama.version} · {d.health.ollama.models} models</span> : <span className="pill bad">✖ Model provider not reachable</span>}
+            {d.health.docker.available ? <span className="pill ok">● Docker {d.health.docker.version}</span>
+              : d.health.docker.notExpected ? <span className="pill">Docker not used in this container</span>
+              : <span className="pill bad">✖ Docker unavailable</span>}
             {d.health.chain.ok ? <span className="pill ok">● Evidence intact · {d.health.chain.records} records</span> : <span className="pill bad">✖ Evidence chain broken</span>}
             <span className="pill">one task runs at a time</span>
           </div>
@@ -328,11 +333,4 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
       ))}</tbody></table>
     </>
   );
-}
-
-/** Returns `tick`, but changes at most once per `ms`, so bursts of events cause one reload. */
-function useDebouncedTick(tick: number, ms: number) {
-  const [v, setV] = useState(tick);
-  useEffect(() => { const t = setTimeout(() => setV(tick), ms); return () => clearTimeout(t); }, [tick, ms]);
-  return v;
 }

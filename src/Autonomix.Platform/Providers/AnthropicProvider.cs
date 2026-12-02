@@ -8,7 +8,8 @@ namespace Autonomix.Platform.Providers;
 public sealed class AnthropicProvider(HttpClient http, string baseUrl, string? apiKey, int maxTokens = AnthropicProvider.DefaultMaxTokens) : IChatBackend
 {
     public const string ApiVersion = "2023-06-01";
-    public const int DefaultMaxTokens = 8192;
+    /// <summary>4096 fits every Claude model; raise MaxOutputTokens per provider for models that allow more.</summary>
+    public const int DefaultMaxTokens = 4096;
 
     public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
     {
@@ -53,7 +54,7 @@ public sealed class AnthropicProvider(HttpClient http, string baseUrl, string? a
                     case "message_delta":
                         ctok = node["usage"]?["output_tokens"]?.GetValue<int>() ?? ctok;
                         if (node["delta"]?["stop_reason"]?.GetValue<string>() == "max_tokens")
-                            throw new ProviderException($"the reply was cut off at the output limit ({maxTokens} tokens); raise MaxOutputTokens for this provider or ask for a shorter answer");
+                            throw new OutputLimitException($"the reply was cut off at the output limit ({maxTokens} tokens); raise MaxOutputTokens for this provider or ask for a shorter answer");
                         break;
                     case "content_block_start":
                         if (node["content_block"] is { } cb && cb["type"]?.GetValue<string>() == "tool_use")

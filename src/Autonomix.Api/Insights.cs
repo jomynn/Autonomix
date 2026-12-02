@@ -63,9 +63,10 @@ public sealed class InsightsService
         var items = await db.Set<WorkItem>().AsNoTracking().Where(w => w.UpdatedAt >= cutoff || w.CreatedAt >= cutoff).OrderByDescending(w => w.CreatedAt).Take(200).ToListAsync(ct);
         var teams = await db.Set<Team>().AsNoTracking().ToListAsync(ct);
         var policy = await db.Evidence.AsNoTracking().Where(e => e.Type == "policy_decision" && e.At >= cutoff)
-            .OrderByDescending(e => e.Id).Select(e => new { e.TaskId, e.DataJson, e.At }).Take(PolicyRowLimit).ToListAsync(ct);
-        // Newest first, so a cap drops the oldest decisions, never the last hour's. The response says when the cap was hit.
-        var policyTruncated = policy.Count == PolicyRowLimit;
+            .OrderByDescending(e => e.Id).Select(e => new { e.TaskId, e.DataJson, e.At }).Take(PolicyRowLimit + 1).ToListAsync(ct);
+        // Newest first, so a cap drops the oldest decisions, never the last hour's. One extra row tells whether anything was dropped.
+        var policyTruncated = policy.Count > PolicyRowLimit;
+        if (policyTruncated) policy.RemoveAt(policy.Count - 1);
 
         string ModelOf(string agentId) => agents.TryGetValue(agentId, out var a) ? a.Model : "(deleted agent)";
         string NameOf(string agentId) => agents.TryGetValue(agentId, out var a) ? a.Name : "(deleted agent)";
@@ -176,7 +177,10 @@ public sealed class InsightsService
             var ready = marks.Where(m => m.TaskId == w.DeveloperTaskId && m.Type == "work_item_ready_for_owner").OrderByDescending(m => m.At).FirstOrDefault();
             if (ready != null)
             {
-                var dec = marks.Where(m => m.TaskId == w.DeveloperTaskId && m.Type.StartsWith("owner_") && m.At >= ready.At).OrderBy(m => m.At).FirstOrDefault();
+                // The latest decision since the item became ready, and only while nothing has changed the item since:
+                // a re-verify or re-review after a rejection updates the item, and then the old decision no longer describes it.
+                var dec = marks.Where(m => m.TaskId == w.DeveloperTaskId && m.Type.StartsWith("owner_") && m.At >= ready.At).OrderByDescending(m => m.At).FirstOrDefault();
+                if (dec != null && w.UpdatedAt > dec.At) dec = null;
                 var waiting = dec == null && w.Status == WorkItemStatus.ReadyForOwner;
                 owner = new OwnerWait(ready.At, dec?.At, Secs(ready.At, dec?.At ?? now), waiting, dec == null ? null : dec.Type == "owner_accepted_work_item" ? "accepted" : "rejected");
             }
@@ -236,7 +240,7 @@ public sealed class InsightsService
             generatedAt = now, windowHours = hours, totals, daily, models,
             policy = new { allow, deny, requireApproval = ask, topDenied, truncated = policyTruncated, limit = PolicyRowLimit },
             timelines, queue, alerts,
-            health = new { ollama = new { ollama.Reachable, ollama.Version, models = ollama.Models.Count(m => !m.Remote) }, docker = new { docker.Available, docker.Version }, chain = new { chain.Ok, chain.Records } },
+            health = new { ollama = new { ollama.Reachable, ollama.Version, models = ollama.Models.Count(m => !m.Remote) }, docker = new { docker.Available, docker.Version, notExpected = inContainer }, chain = new { chain.Ok, chain.Records } },
         };
     }
 

@@ -42,3 +42,25 @@ export function useLoad<T>(f: () => Promise<T>, deps: unknown[]) {
 }
 
 export const when = (s?: string | null) => (s ? new Date(s).toLocaleString() : "—");
+
+/**
+ * Counts live events that change state (everything except streamed "delta" text) and exposes that count at most once per `ms`.
+ * It throttles rather than debounces: the first change reloads at once, later ones within `ms` are batched into one trailing
+ * reload, and no change is ever dropped, however many tokens stream in between.
+ */
+export function useStateChanges(live: { tick: number; last?: { name: string } }, ms: number) {
+  const [value, setValue] = useState(0);
+  const count = useRef(0);
+  const lastFire = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!live.last || live.last.name === "delta") return;
+    count.current++;
+    const fire = () => { lastFire.current = Date.now(); timer.current = null; setValue(count.current); };
+    const wait = ms - (Date.now() - lastFire.current);
+    if (wait <= 0) fire();
+    else if (!timer.current) timer.current = setTimeout(fire, wait);
+  }, [live.tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  return value;
+}

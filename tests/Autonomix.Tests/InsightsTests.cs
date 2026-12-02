@@ -215,4 +215,41 @@ public class InsightsTests
         var rowTwo = s.GetProperty("timelines").EnumerateArray().Single(r => r.GetProperty("id").GetString() == two.Id);
         Assert.DoesNotContain(rowTwo.GetProperty("segments").EnumerateArray(), x => x.GetProperty("stage").GetString() == "review");
     }
+
+    [Fact]
+    public async Task An_owner_decision_stops_counting_once_the_item_changes_again()
+    {
+        using var h = Host(new FakeProvider());
+        await h.Get<AgentService>().SeedDefaultsAsync();
+        var repo = await RepoFixture.CreateDisposableRepoAsync(Path.Combine(h.DataDir, "repos"));
+        var svc = h.Get<WorkItemService>();
+        var project = await svc.CreateProjectAsync("x", repo, "main", "py");
+        var wi = await svc.CreateWorkItemAsync(project.Id, "one", "p", ["src"]);
+        var factory = h.Get<IDbContextFactory<AutonomixDb>>();
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var row = await db.Set<WorkItem>().FirstAsync(x => x.Id == wi.Id);
+            row.DeveloperTaskId = "dev-1"; row.Status = WorkItemStatus.ReadyForOwner; row.UpdatedAt = DateTime.UtcNow.AddMinutes(-5);
+            await db.SaveChangesAsync();
+        }
+        var ev = h.Get<Autonomix.Platform.Evidence.EvidenceService>();
+        await ev.AppendAsync(EvidenceKind.Observed, "work_item_ready_for_owner", "dev-1", new { });
+        await ev.AppendAsync(EvidenceKind.Observed, "owner_rejected_work_item", "dev-1", new { });
+
+        string? Decision(JsonElement s)
+        {
+            var owner = s.GetProperty("timelines").EnumerateArray().Single(r => r.GetProperty("id").GetString() == wi.Id).GetProperty("owner");
+            return owner.ValueKind == JsonValueKind.Null || owner.GetProperty("decision").ValueKind == JsonValueKind.Null ? null : owner.GetProperty("decision").GetString();
+        }
+        Assert.Equal("rejected", Decision(await SnapshotAsync(h)));
+
+        // The Owner starts a new review after rejecting: the item changes, so the old rejection no longer describes it.
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            var row = await db.Set<WorkItem>().FirstAsync(x => x.Id == wi.Id);
+            row.Status = WorkItemStatus.Reviewing; row.UpdatedAt = DateTime.UtcNow.AddSeconds(1);
+            await db.SaveChangesAsync();
+        }
+        Assert.Null(Decision(await SnapshotAsync(h)));
+    }
 }
