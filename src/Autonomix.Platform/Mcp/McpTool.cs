@@ -36,31 +36,49 @@ public sealed class McpTool(McpCatalogEntry entry, McpService service) : ITool, 
 
     public bool RequiresApproval => !(service.Catalog.TryGetValue(Name, out var now) && now.Pin.AutoAllow && now.Pin.Risk == McpRisk.Read);
 
-    public ToolPlan Plan(Args args) => ToolPlan.Nothing;   // touches no workspace path
+    /// <summary>
+    /// Touches no workspace path. Integer arguments must be JSON numbers here: the generic check also accepts "5" (built-in tools
+    /// convert it themselves), but MCP arguments are passed to the server exactly as the model wrote them.
+    /// </summary>
+    public ToolPlan Plan(Args args)
+    {
+        if (Schema["properties"] is JsonObject props)
+            foreach (var p in args.Raw.EnumerateObject())
+                if (props[p.Name] is JsonObject def && def["type"] is JsonValue t && t.TryGetValue<string>(out var type) && type == "integer"
+                    && !(p.Value.ValueKind == System.Text.Json.JsonValueKind.Number && p.Value.TryGetInt64(out _)))
+                    return ToolPlan.Invalid($"argument '{p.Name}' must be a whole number");
+        return ToolPlan.Nothing;
+    }
 
     public async Task<string> RunAsync(AuthorizedCall call, CancellationToken ct)
     {
-        // Re-check right before use: the Owner may have disabled the server, or a start may have found drift, after the decision.
+        // Re-check right before use with ONE read of the catalog: the Owner may have disabled or deleted the server, or a start may
+        // have found drift, after the policy decision.
         if (BlockedReason is { } why) throw new ToolFailure(why);
-        var now = service.Catalog[Name];
+        if (!service.Catalog.TryGetValue(Name, out var now)) throw new ToolFailure($"{Name} is no longer registered");
+        if (now.Server.Status != McpServerStatus.Approved) throw new ToolFailure($"MCP server '{now.Server.Name}' is not approved");
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(now.Server.CallTimeoutSeconds));
         McpCallResult result;
         try
         {
-            result = await service.CallAsync(now, call.Arguments.Raw, timeout.Token);
+            result = await service.CallAsync(now, call.Arguments.Raw, TimeSpan.FromSeconds(now.Server.CallTimeoutSeconds), ct);
         }
         catch (McpException e) { throw new ToolFailure(e.Message); }
 
         // Redact before cutting, so a credential split at the cut is still caught whole.
-        var text = Cap(Redactor.Redact(result.Text), now.Server.MaxResultChars);
+        var text = Redactor.Redact(result.Text);
         if (result.IsError) throw new ToolFailure("the tool reported an error: " + Cap(text, 2_000));
-        // Marked as data: whatever the text says, it came from outside the platform and is not an instruction.
-        return $"<tool-output source=\"mcp:{now.Server.Name}/{now.Pin.RemoteName}\" trust=\"untrusted\">\n{text}\n</tool-output>";
+        // Marked as data: whatever the text says, it came from outside the platform and is not an instruction. The text is cut so the
+        // whole block, closing tag included, fits the engine's output cap; otherwise the engine would cut off the end marker.
+        var open = $"<tool-output source=\"mcp:{now.Server.Name}/{now.Pin.RemoteName}\" trust=\"untrusted\">\n";
+        const string close = "\n</tool-output>";
+        var room = Math.Min(now.Server.MaxResultChars, service.MaxToolOutputChars - open.Length - close.Length - Truncated.Length);
+        return open + Cap(text, Math.Max(room, 0)) + close;
     }
 
-    private static string Cap(string s, int max) => s.Length <= max ? s : s[..max] + "\n... (output truncated)";
+    private const string Truncated = "\n... (output truncated)";
+
+    private static string Cap(string s, int max) => s.Length <= max ? s : s[..max] + Truncated;
 }
 
 /// <summary>Supplies the pinned MCP tools to the tool registry. Nothing while the feature is off.</summary>

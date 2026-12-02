@@ -52,8 +52,9 @@ public sealed class AgentService
         return await db.Agents.AsNoTracking().FirstOrDefaultAsync(a => a.Name == name, ct);
     }
 
-    /// <param name="alreadyHeld">Tools the agent holds now. A held wiki tool may be kept while the wiki is turned off, so editing an agent
-    /// never fails because of a switch the Owner turned off; a new one may not be added.</param>
+    /// <param name="alreadyHeld">On update, the agent's current grants. A tool it already holds is kept even while it is unavailable
+    /// (an MCP server off, drifted or deleted, MCP turned off, or the wiki turned off), so unrelated edits still save; the policy engine
+    /// refuses the call itself. Only a newly added MCP or wiki grant must name a tool that is available now.</param>
     public void Validate(AgentInput i, IReadOnlyCollection<string>? alreadyHeld = null)
     {
         if (string.IsNullOrWhiteSpace(i.Name) || i.Name.Length > 60) throw new AgentValidationException("name must be 1-60 characters");
@@ -80,7 +81,9 @@ public sealed class AgentService
         {
             if (ToolNames.IsMcpName(t))
             {
-                // Only a tool the Owner has pinned from an approved server can be granted. The policy engine re-checks on every call.
+                if (!ToolNames.RoleMayUse(i.Role, t, ToolKind.External)) throw new AgentValidationException($"role {i.Role} may not hold tool '{t}'");
+                if (alreadyHeld?.Contains(t) == true) continue;
+                // A new grant must name a tool the Owner has pinned from an approved server. The policy engine re-checks on every call.
                 var tool = _sources.SelectMany(s => s.Current()).FirstOrDefault(x => x.Name == t);
                 if (tool is not Tools.IExternalTool ext || ext.BlockedReason != null) throw new AgentValidationException($"unknown or unavailable MCP tool '{t}'");
                 if (!ToolNames.RoleMayUse(i.Role, t, tool.Kind)) throw new AgentValidationException($"role {i.Role} may not hold tool '{t}'");
@@ -116,7 +119,7 @@ public sealed class AgentService
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
         var a = await db.Agents.FirstOrDefaultAsync(x => x.Id == id, ct);
-        if (a == null) return null;
+        if (a == null) { Validate(i); return null; }
         Validate(i, a.GetGrants().Tools);
         if (a.Role != i.Role) throw new AgentValidationException("role cannot be changed after creation");
         if (await db.Agents.AnyAsync(x => x.Name == i.Name && x.Id != id, ct)) throw new AgentValidationException("an agent with this name exists");

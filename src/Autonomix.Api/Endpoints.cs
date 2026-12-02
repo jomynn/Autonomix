@@ -39,7 +39,7 @@ public sealed record McpServerDto(string Name, string? Description, string Image
 {
     public McpServerInput ToInput() => new(Name, Description, Image, Command, Env, Transport, MemoryMb, Cpus, CallTimeoutSeconds, MaxResultChars);
 }
-public sealed record McpApproveDto(string ManifestSha);
+public sealed record McpApproveDto(string ManifestSha, string ImageId);
 public sealed record McpToolDto(McpRisk Risk, bool AutoAllow);
 public sealed record WikiPageDto(string Path, string Title, string? Summary, string? Content, int? BaseVersion);
 public sealed record WikiRestoreDto(int Version);
@@ -185,7 +185,7 @@ public static class Endpoints
                 tools = p.Manifest.Tools.Select(t => new { t.RemoteName, t.ToolName, t.Description, schema = t.Schema }),
             };
         });
-        api.MapPost("/mcp/servers/{id}/approve", async (string id, McpApproveDto d, McpService m, CancellationToken ct) => McpView(await m.ApproveAsync(id, d.ManifestSha, ct)));
+        api.MapPost("/mcp/servers/{id}/approve", async (string id, McpApproveDto d, McpService m, CancellationToken ct) => McpView(await m.ApproveAsync(id, d.ManifestSha, d.ImageId, ct)));
         api.MapPost("/mcp/servers/{id}/disable", async (string id, McpService m, CancellationToken ct) =>
             await m.DisableAsync(id, ct) is { } s ? Results.Ok(McpView(new McpServerView(s, []))) : Results.NotFound());
         api.MapDelete("/mcp/servers/{id}", async (string id, McpService m, CancellationToken ct) =>

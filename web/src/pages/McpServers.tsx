@@ -45,7 +45,7 @@ export function McpServers() {
   });
   const closeProbe = (id: string) => setProbes((x) => { const y = { ...x }; delete y[id]; return y; });
   const approve = (s: Server, p: Probe) => act.run(async () => {
-    await post(`/mcp/servers/${s.id}/approve`, { manifestSha: p.manifestSha });
+    await post(`/mcp/servers/${s.id}/approve`, { manifestSha: p.manifestSha, imageId: p.imageId });
     closeProbe(s.id); list.reload();
   });
   const disable = (s: Server) => act.run(async () => { await post(`/mcp/servers/${s.id}/disable`); list.reload(); });

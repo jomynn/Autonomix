@@ -91,17 +91,28 @@ public sealed class McpStdioSession : IMcpSession
     {
         var r = await RequestAsync("tools/call", new JsonObject { ["name"] = remoteName, ["arguments"] = JsonNode.Parse(args.GetRawText()) }, ct) as JsonObject
             ?? throw new McpException("tools/call returned no result");
+        return ParseCallResult(r);
+    }
+
+    /// <summary>
+    /// Reads a tools/call result defensively: every node is type-checked, so a malformed result (a resource that is a string, content
+    /// that is not an array) becomes text or an omission marker, never an exception the tool executor does not expect.
+    /// </summary>
+    public static McpCallResult ParseCallResult(JsonObject r)
+    {
         var isError = r["isError"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
         var sb = new StringBuilder();
         if (r["content"] is JsonArray content)
-            foreach (var c in content)
+            foreach (var node in content)
             {
                 if (sb.Length > 0) sb.Append('\n');
-                sb.Append((c as JsonObject)?["type"]?.ToString() switch
+                var c = node as JsonObject;
+                var kind = Str(c?["type"]);
+                sb.Append(kind switch
                 {
                     "text" => Str(c!["text"]) ?? "",
-                    "resource" when Str(c!["resource"]?["text"]) is { } text => text,
-                    var kind => $"[{kind ?? "unknown"} content omitted]",   // images, audio and binary resources are not passed on
+                    "resource" when c!["resource"] is JsonObject res && Str(res["text"]) is { } text => text,
+                    _ => $"[{kind ?? "unknown"} content omitted]",   // images, audio, binary resources and malformed items are not passed on
                 });
             }
         if (sb.Length == 0 && r["structuredContent"] is JsonNode structured) sb.Append(structured.ToJsonString());
@@ -151,18 +162,18 @@ public sealed class McpStdioSession : IMcpSession
                     if (buf[i] != (byte)'\n') continue;
                     line.Write(buf, start, i - start);
                     start = i + 1;
-                    await HandleAsync(line.ToArray());
+                    Handle(line.ToArray());
                     line.SetLength(0);
                 }
                 line.Write(buf, start, n - start);
                 if (line.Length > MaxMessageBytes) { Fail("the server sent a message over the size limit"); return; }
             }
         }
-        catch (OperationCanceledException) { }
-        catch (Exception e) when (e is IOException or ObjectDisposedException) { Fail("the server connection broke"); }
+        catch (OperationCanceledException) { Fail("the server connection was closed"); }
+        catch (Exception) { Fail("the server connection broke"); }   // whatever stopped the reader, nobody is reading replies any more
     }
 
-    private async Task HandleAsync(byte[] raw)
+    private void Handle(byte[] raw)
     {
         if (raw.Length == 0) return;
         JsonObject? msg;
@@ -182,16 +193,19 @@ public sealed class McpStdioSession : IMcpSession
         }
         if (hasMethod && idNode != null)
         {
-            // A request from the server. None is supported.
-            try
+            // A request from the server. None is supported. The refusal is sent from its own task: the reader must never wait for the
+            // write lock, or a large outgoing call (blocked until the server reads) and a server blocked writing to us would wait on
+            // each other for ever.
+            var refusal = new JsonObject
             {
-                await WriteAsync(new JsonObject
-                {
-                    ["jsonrpc"] = "2.0", ["id"] = idNode.DeepClone(),
-                    ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "not supported by this client" },
-                }, _stop.Token);
-            }
-            catch (Exception e) when (e is McpException or OperationCanceledException) { }
+                ["jsonrpc"] = "2.0", ["id"] = idNode.DeepClone(),
+                ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "not supported by this client" },
+            };
+            _ = Task.Run(async () =>
+            {
+                try { await WriteAsync(refusal, _stop.Token); }
+                catch (Exception) { /* the session is closing or broken; Fail() already ran or will */ }
+            });
         }
         // Notifications (progress, logging, list_changed) are ignored. A changed tool list is caught on the next start.
     }

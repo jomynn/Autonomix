@@ -51,6 +51,7 @@ scripts/run.sh
 | `Mcp.Enabled` | `false` | Master switch for tools from MCP servers. Off: no MCP tool is listed, granted or run, and `/api/mcp/*` refuses every request. See [12-MCP.md](12-MCP.md). |
 | `Mcp.MaxServers` | `20` | Most MCP servers that can be registered. |
 | `Mcp.IdleStopSeconds` | `600` | An MCP server container with no call for this long is stopped. The next call starts it again. |
+| `Mcp.StartTimeoutSeconds` | `30` | Time an MCP server gets to start and list its tools, for a review and before its first call. Separate from each tool's call limit. |
 | `Wiki.Enabled` | `false` | Master switch for each agent's long-term wiki. Off: the wiki tools are not offered or run, no index is put in prompts, and the wiki API refuses. See [13-AGENT-WIKI.md](13-AGENT-WIKI.md). |
 | `Wiki.MaxTotalChars` | `400000` | Budget for one agent's whole wiki (titles, summaries and content), in characters. |
 | `Wiki.MaxPageChars` | `40000` | Most characters on one page. |
