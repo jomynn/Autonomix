@@ -52,7 +52,18 @@ public sealed class AgentService
     {
         if (string.IsNullOrWhiteSpace(i.Name) || i.Name.Length > 60) throw new AgentValidationException("name must be 1-60 characters");
         if (string.IsNullOrWhiteSpace(i.Model)) throw new AgentValidationException("model is required");
-        if (OllamaGuard.LooksRemote(i.Model)) throw new AgentValidationException("cloud-hosted models are not allowed in the MVP");
+        ModelRef mr;
+        try { mr = ModelRef.Parse(i.Model); }
+        catch (ProviderException e) { throw new AgentValidationException(e.Message); }
+        if (mr.Provider == null)
+        {
+            if (OllamaGuard.LooksRemote(i.Model)) throw new AgentValidationException("Ollama-hosted cloud models are not allowed; configure a provider instead");
+        }
+        else
+        {
+            try { ProviderPolicy.Resolve(_opts, mr.Provider); }
+            catch (ProviderException e) { throw new AgentValidationException(e.Message); }
+        }
         if (i.Instructions.Length > 8000) throw new AgentValidationException("instructions are limited to 8000 characters");
         if (i.MaxIterations is < 1 or > 50) throw new AgentValidationException("maxIterations must be 1-50");
         if (i.MaxToolCalls is < 0 or > 200) throw new AgentValidationException("maxToolCalls must be 0-200");

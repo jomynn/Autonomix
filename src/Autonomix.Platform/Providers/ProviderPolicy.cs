@@ -1,0 +1,48 @@
+using System.Net;
+using Autonomix.Platform.Config;
+
+namespace Autonomix.Platform.Providers;
+
+/// <summary>A model reference: plain "qwen2.5:7b" means Ollama, "@name/model" means a configured provider.</summary>
+public readonly record struct ModelRef(string? Provider, string Model)
+{
+    public static ModelRef Parse(string raw)
+    {
+        raw = raw.Trim();
+        if (!raw.StartsWith('@')) return new ModelRef(null, raw);
+        var slash = raw.IndexOf('/');
+        if (slash < 2 || slash == raw.Length - 1) throw new ProviderException($"model '{raw}' must look like @provider/model");
+        return new ModelRef(raw[1..slash], raw[(slash + 1)..]);
+    }
+}
+
+/// <summary>Decides whether a provider may be used. Used both when an agent is saved and on every call.</summary>
+public static class ProviderPolicy
+{
+    public static ProviderConfig Resolve(AutonomixOptions o, string name)
+    {
+        var p = o.Providers.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new ProviderException($"provider '{name}' is not configured");
+        if (!p.Enabled) throw new ProviderException($"provider '{name}' is disabled");
+        if (!Uri.TryCreate(p.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            throw new ProviderException($"provider '{name}' has an invalid BaseUrl");
+        if (p.Cloud)
+        {
+            if (!o.AllowCloud) throw new ProviderException($"provider '{name}' is a cloud provider and AllowCloud is off");
+            if (uri.Scheme != "https") throw new ProviderException($"cloud provider '{name}' must use https");
+        }
+        else if (!IsPrivateHost(uri))
+            throw new ProviderException($"provider '{name}' is marked local but '{uri.Host}' is not a loopback or private-network address; mark it Cloud");
+        return p;
+    }
+
+    public static bool IsPrivateHost(Uri uri)
+    {
+        if (uri.IsLoopback) return true;
+        if (!IPAddress.TryParse(uri.Host, out var ip)) return false;
+        if (IPAddress.IsLoopback(ip)) return true;
+        var b = ip.GetAddressBytes();
+        if (b.Length != 4) return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal;
+        return b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] is >= 16 and <= 31;
+    }
+}

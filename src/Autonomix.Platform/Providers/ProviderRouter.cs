@@ -1,0 +1,39 @@
+using Autonomix.Platform.Config;
+using Autonomix.Platform.Evidence;
+using Autonomix.Platform.Persistence;
+using Microsoft.Extensions.Options;
+
+namespace Autonomix.Platform.Providers;
+
+/// <summary>
+/// The IModelProvider the rest of the platform sees. Plain model names go to Ollama; "@name/model" goes to a
+/// configured provider after <see cref="ProviderPolicy"/> approves it. Every call to a cloud provider is recorded
+/// in the evidence log (provider, model, message and tool counts; never message content or keys).
+/// </summary>
+public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory http, IOptions<AutonomixOptions> opts, EvidenceService evidence) : IModelProvider
+{
+    public Task<ProviderStatus> GetStatusAsync(CancellationToken ct) => ollama.GetStatusAsync(ct);
+
+    public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
+    {
+        var r = ModelRef.Parse(request.Model);
+        if (r.Provider == null) return await ollama.ChatAsync(request, onDelta, ct);
+
+        var cfg = ProviderPolicy.Resolve(opts.Value, r.Provider);
+        string? key = null;
+        if (!string.IsNullOrEmpty(cfg.ApiKeyEnv))
+        {
+            key = Environment.GetEnvironmentVariable(cfg.ApiKeyEnv);
+            if (string.IsNullOrEmpty(key)) throw new ProviderException($"environment variable {cfg.ApiKeyEnv} for provider '{cfg.Name}' is not set");
+        }
+
+        if (cfg.Cloud)
+            await evidence.AppendAsync(EvidenceKind.Executed, "provider.cloud_call", null,
+                new { provider = cfg.Name, model = r.Model, messages = request.Messages.Count, tools = request.Tools.Count }, ct);
+
+        var client = http.CreateClient("provider");
+        client.Timeout = Timeout.InfiniteTimeSpan;
+        var inner = new OpenAiCompatibleProvider(client, cfg.BaseUrl, key);
+        return await inner.ChatAsync(request with { Model = r.Model }, onDelta, ct);
+    }
+}

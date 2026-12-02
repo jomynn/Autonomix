@@ -31,7 +31,9 @@ public static class PlatformServices
             o.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, RegistryModelCacheKeyFactory>();
         });
         s.TryAddSingleton<IEventPublisher, NullEventPublisher>();
-        s.AddHttpClient<IModelProvider, OllamaProvider>();
+        s.AddHttpClient<OllamaProvider>();
+        s.AddHttpClient("provider");
+        s.AddSingleton<IModelProvider, ProviderRouter>();
         s.AddSingleton<EvidenceService>();
         s.AddSingleton<AgentService>();
         s.AddSingleton<TaskQueue>();
