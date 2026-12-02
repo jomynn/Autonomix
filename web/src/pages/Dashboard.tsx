@@ -285,9 +285,9 @@ export function Dashboard({ live, go }: { live: Live; go: (p: string) => void })
           <div className="kpis">
             <Kpi icon="✋" label="Waiting for you" value={String(d.totals.pendingApprovals)} chip={d.totals.pendingApprovals > 0 ? { t: "needs you", c: "warn" } : { t: "clear", c: "ok" }} />
             <Kpi icon="▶" label="Running now" value={String(d.totals.active)} chip={d.totals.active > 0 ? { t: "busy", c: "warn" } : { t: "idle", c: "ok" }} />
-            <Kpi icon="✓" label="Tasks finished OK" value={pct(d.totals.successRate)} chip={d.totals.finished ? { t: `${d.totals.succeeded} of ${d.totals.finished}`, c: "plain" } : undefined} />
-            <Kpi icon="◷" label="Average task time" value={dur(d.totals.avgSeconds)} chip={{ t: `${d.totals.tasks} tasks`, c: "plain" }} />
-            <Kpi icon="⛨" label="Refused tool calls" value={String(d.totals.deniedCalls)} chip={{ t: `${d.totals.allowedCalls} allowed`, c: "plain" }} />
+            <Kpi icon="✓" label="Finished OK" value={pct(d.totals.successRate)} chip={d.totals.finished ? { t: `${d.totals.succeeded} of ${d.totals.finished}`, c: "plain" } : undefined} />
+            <Kpi icon="◷" label="Avg task time" value={dur(d.totals.avgSeconds)} chip={{ t: `${d.totals.tasks} tasks`, c: "plain" }} />
+            <Kpi icon="⛨" label="Refused calls" value={String(d.totals.deniedCalls)} chip={{ t: `${d.totals.allowedCalls} allowed`, c: "plain" }} />
           </div>
           <div className="healthrow">
             {d.health.ollama.reachable ? <span className="pill ok">● Ollama {d.health.ollama.version} · {d.health.ollama.models} models</span> : <span className="pill bad">✖ Ollama not reachable</span>}
