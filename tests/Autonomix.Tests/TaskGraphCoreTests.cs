@@ -215,6 +215,8 @@ public class TaskGraphCoreTests
 
     private static Task<AutonomixDb> Db(TestHost h) => h.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
 
+    // Table and column names cannot be parameters. Both come from this file, and every value is a parameter.
+#pragma warning disable EF1002
     private static async Task OverwriteAsync<T>(TestHost h, string column, string value)
     {
         await using var db = await Db(h);
@@ -228,6 +230,8 @@ public class TaskGraphCoreTests
         var table = db.Model.FindEntityType(typeof(T))!.GetTableName();
         return await db.Database.SqlQueryRaw<string>($"SELECT \"{column}\" AS \"Value\" FROM \"{table}\"").FirstAsync();
     }
+
+#pragma warning restore EF1002
 
     private static async Task<Project> ProjectAsync(TestHost h)
     {
