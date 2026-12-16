@@ -62,6 +62,32 @@ If an agent needs approval for a write or a profile run, the task waits in `Wait
 
 To merge an accepted change, use git yourself from the repository: the work lives on the `autonomix/wi-…` branch's worktree, uncommitted, because agents do not commit in this MVP.
 
+## Work items and the task graph
+
+A work item may belong to a task of the project's [task graph](08-API-REFERENCE.md#task-graph). Work items that do not are unaffected by the graph.
+
+A linked work item can be created, linked or started only while its task is not deferred, blocked or done, every prerequisite is done, and the task has no other open work item. At start, its starting commit must also contain each prerequisite's merged change; if it does not, reject it and create a new one. Refusals are recorded in the evidence log. Rejecting a linked work item closes it.
+
+A new developer run, verification or review that you ask for clears your earlier accept or reject, because it no longer refers to what will be there. The evidence log keeps it. An access token cannot run a work item you have accepted or rejected.
+
+## Confirming a merge
+
+Accepting does not finish a task. A task is done, and unlocks what depends on it, when its accepted change is in the base branch:
+
+1. Commit in the work item's worktree, on its `autonomix/wi-…` branch.
+2. Merge that branch into the base branch.
+3. `POST /work-items/{id}/confirm-merged` with `{}`.
+
+The platform only reads git. It checks that the worktree is clean (a refusal names the files; your global git ignore file does not apply, so remove strays such as `.DS_Store`), that something was committed, that the committed change is exactly the one you accepted, and that the base branch contains that commit. It does not check what the merge did with it: a merge resolved so as to drop the change (or `merge -s ours`) still counts.
+
+After a squash merge or a rebase, send `{ "commit": "<id in the base branch>" }` instead. The platform then checks only that the commit is in the base branch and comes after the work item's starting commit (so if the base branch was itself rebased past that commit, reject the item and create a new one); **the content is taken on your word** and recorded as `OwnerAttested`. A later revert is not detected.
+
+If the base branch is later rewritten and no longer holds the confirmed commit (for example a local merge replaced by a squash merge), dependent tasks refuse to start; call `confirm-merged` again with the commit that now holds the change. If the rewrite also removed the item's starting commit, the platform can then check only that the named commit is in the base branch.
+
+A change whose patch is over 1,000,000 characters cannot be checked by the platform: name the commit.
+
+A work item accepted before the platform recorded what was accepted cannot be checked: accept it again, or name the commit.
+
 ## What "verified" means
 
 The platform runs the project's test profile on a snapshot of the worktree in a container, then checks that:

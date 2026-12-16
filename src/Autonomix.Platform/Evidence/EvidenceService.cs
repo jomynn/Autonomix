@@ -38,11 +38,20 @@ public sealed class EvidenceService
 
     public async Task<EvidenceRecord> AppendAsync(EvidenceKind kind, string type, string? taskId, object data, CancellationToken ct = default)
     {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        return await SaveWithEvidenceAsync(db, kind, type, taskId, data, ct);
+    }
+
+    /// <summary>
+    /// Saves the changes pending in <paramref name="db"/> together with the record of them, in one transaction:
+    /// either both are stored or neither is.
+    /// </summary>
+    public async Task<EvidenceRecord> SaveWithEvidenceAsync(AutonomixDb db, EvidenceKind kind, string type, string? taskId, object data, CancellationToken ct = default)
+    {
         var json = Redactor.Redact(JsonSerializer.Serialize(data, JsonOpts.Default));
         await _lock.WaitAsync(ct);
         try
         {
-            await using var db = await _factory.CreateDbContextAsync(ct);
             var last = await db.Evidence.AsNoTracking().OrderByDescending(x => x.Id)
                 .Select(x => new { x.Id, x.Hash }).FirstOrDefaultAsync(ct);
             var rec = new EvidenceRecord

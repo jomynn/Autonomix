@@ -128,6 +128,8 @@ public static class DbBootstrap
 
         await BackupAsync(conn, ct);
         var script = db.Database.GenerateCreateScript();
+        // All or nothing: a table left without its indexes would be taken as present at the next start and never get them.
+        await using var tx = await conn.BeginTransactionAsync(ct);
         foreach (var raw in System.Text.RegularExpressions.Regex.Split(script, ";\\s*\\r?\\n"))
         {
             var stmt = raw.Trim();
@@ -139,8 +141,10 @@ public static class DbBootstrap
             if (!m.Success || !missing.Contains(m.Groups[1].Value, StringComparer.OrdinalIgnoreCase)) continue;
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = stmt;
+            cmd.Transaction = tx;
             await cmd.ExecuteNonQueryAsync(ct);
         }
+        await tx.CommitAsync(ct);
         return missing;
     }
 

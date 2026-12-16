@@ -1,0 +1,89 @@
+using Autonomix.Platform.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Autonomix.Developer.TaskGraph;
+
+// Task graph domain (AR-TG-01). Each IEntity here has its own table. An older database gets missing tables created with
+// their indexes, but never gets an index added to a table it already has: a later index change will not reach old data.
+// There are no database foreign keys; TaskGraphStore enforces integrity.
+
+/// <summary>Listed from the highest level to the lowest: a child's type must come after its parent's. Levels may be skipped.</summary>
+public enum NodeType { Module, Feature, SubFeature, Task }
+
+public enum DependencyType { FinishToStart }
+
+public enum BlockerCategory { MissingRequirement, DependencyMissing, RequirementConflict, TechnicalConstraint, VerificationFailure }
+
+/// <summary>Informational only: any open blocker blocks.</summary>
+public enum BlockerSeverity { Low, Medium, High, Critical }
+
+public enum BlockerStatus { Open, Resolved }
+
+/// <summary>Computed from stored facts, never stored.</summary>
+public enum NodeStatus
+{
+    Deferred, Blocked, Done, InProgress, Verifying, AwaitingOwner, AwaitingMerge, Failed, Locked, Available,
+    /// <summary>A parent with nothing that can be started.</summary>
+    Planned,
+}
+
+/// <summary>Where the work on a task stands, taken from its work item. <see cref="None"/> covers no work item, a not-yet-started one and a rejected one.</summary>
+public enum WorkState { None, InProgress, Verifying, AwaitingOwner, AwaitingMerge, Failed, Completed }
+
+/// <summary>How a work item's completion was confirmed: by the platform's git checks, or on the Owner's word.</summary>
+public enum CompletionMethod { VerifiedMerge, OwnerAttested }
+
+[Index(nameof(ProjectId), nameof(ParentNodeId))]
+public sealed class DevelopmentNode : IEntity
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string ProjectId { get; set; } = "";
+    public string? ParentNodeId { get; set; }
+    public NodeType NodeType { get; set; }
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    /// <summary>Sorting only.</summary>
+    public int Priority { get; set; }
+    public bool Deferred { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>The successor may not start until the predecessor is done.</summary>
+[Index(nameof(PredecessorNodeId), nameof(SuccessorNodeId), IsUnique = true)]
+[Index(nameof(ProjectId))]
+public sealed class NodeDependency : IEntity
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string ProjectId { get; set; } = "";
+    public string PredecessorNodeId { get; set; } = "";
+    public string SuccessorNodeId { get; set; } = "";
+    public DependencyType DependencyType { get; set; } = DependencyType.FinishToStart;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+[Index(nameof(ProjectId))]
+[Index(nameof(NodeId))]
+public sealed class Blocker : IEntity
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string ProjectId { get; set; } = "";
+    public string NodeId { get; set; } = "";
+    public BlockerCategory Category { get; set; }
+    public BlockerSeverity Severity { get; set; }
+    public string Description { get; set; } = "";
+    public BlockerStatus Status { get; set; } = BlockerStatus.Open;
+    public string ResolutionCriteria { get; set; } = "";
+    public string? ResolutionNote { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? ResolvedAt { get; set; }
+}
+
+/// <summary>Points at an existing evidence record; the evidence service stays the only evidence store.</summary>
+[PrimaryKey(nameof(BlockerId), nameof(EvidenceId))]
+public sealed class BlockerEvidence : IEntity
+{
+    public string BlockerId { get; set; } = "";
+    public long EvidenceId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

@@ -53,6 +53,7 @@ public sealed partial class GitService
         e["GIT_TERMINAL_PROMPT"] = "0";
         e["GIT_ASKPASS"] = "/usr/bin/false";
         e["GIT_OPTIONAL_LOCKS"] = "0";
+        e["GIT_NO_REPLACE_OBJECTS"] = "1";   // a commit is read as itself, not as whatever a replace ref puts in its place
         e["LC_ALL"] = "C";
         if (extra != null) foreach (var (k, v) in extra) e[k] = v;
         return e;
@@ -127,15 +128,42 @@ public sealed partial class GitService
         {
             await OkAsync(worktree, ["read-tree", baseSha], env, ct);
             await OkAsync(worktree, ["add", "-A", "--", "."], env, ct);
-            var patch = await OkAsync(worktree, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "--binary", baseSha], env, ct);
-            var names = await OkAsync(worktree, ["diff", "--cached", "--no-ext-diff", "--name-only", "-z", baseSha], env, ct);
+            var patch = await PatchAsync(worktree, baseSha, env, complete: false, ct);
+            var names = await OkAsync(worktree, ["diff", "--cached", "--no-ext-diff", "--ignore-submodules=none", "--name-only", "-z", baseSha], env, ct);
             var files = names.Split('\0', StringSplitOptions.RemoveEmptyEntries);
-            var sha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(patch))).ToLowerInvariant();
+            var sha = Hash(patch);
             var trunc = patch.Length > MaxPatchChars;
             return new DiffResult(trunc ? patch[..MaxPatchChars] + "\n... (diff truncated)\n" : patch, sha, files, trunc);
         }
         finally { try { File.Delete(idx); } catch { } }
     }
+
+    /// <summary>
+    /// The hash <see cref="DiffAsync"/> would give for exactly what a commit holds. The files in the worktree are not looked at: an ignored
+    /// file that was force-added, or an index flag that hides a difference, cannot make the two disagree unnoticed.
+    /// </summary>
+    public async Task<string> CommitDiffShaAsync(string worktree, string baseSha, string commit, CancellationToken ct = default)
+    {
+        var idx = Path.Combine(HomeDir, "idx-" + Guid.NewGuid().ToString("N"));
+        var env = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = idx };
+        try
+        {
+            await OkAsync(worktree, ["read-tree", commit], env, ct);
+            return Hash(await PatchAsync(worktree, baseSha, env, complete: true, ct));
+        }
+        finally { try { File.Delete(idx); } catch { } }
+    }
+
+    /// <param name="complete">Refuse, rather than return the start of it, a patch too large to capture whole.</param>
+    private async Task<string> PatchAsync(string worktree, string baseSha, Dictionary<string, string> env, bool complete, CancellationToken ct)
+    {
+        var r = await RunAsync(worktree, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "-M", "--binary", "--full-index", baseSha], env, ct: ct);
+        if (r.ExitCode != 0) throw new GitException($"git diff failed: {Trim(r.Stderr)}");
+        if (complete && r.StdoutTruncated) throw new GitException("the change is too large to check; name the commit yourself");
+        return r.Stdout;
+    }
+
+    private static string Hash(string patch) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(patch))).ToLowerInvariant();
 
     /// <summary>Files git would ignore. Agents write through tools only, so a hidden file is unexpected and fails verification.</summary>
     public async Task<string[]> IgnoredFilesAsync(string worktree, CancellationToken ct = default)
@@ -146,6 +174,19 @@ public sealed partial class GitService
 
     public async Task<string> HeadAsync(string dir, CancellationToken ct = default) =>
         (await OkAsync(dir, ["rev-parse", "HEAD"], ct: ct)).Trim();
+
+    /// <summary>What is modified, staged or untracked (ignored files aside). Empty means clean.</summary>
+    public async Task<string[]> UncommittedAsync(string dir, CancellationToken ct = default) =>
+        (await OkAsync(dir, ["status", "--porcelain", "--untracked-files=all"], ct: ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line[3..]).ToArray();
+
+    /// <summary>Whether <paramref name="commit"/> is <paramref name="of"/> or one of its ancestors. Both must be commit ids.</summary>
+    public async Task<bool> IsAncestorAsync(string repo, string commit, string of, CancellationToken ct = default)
+    {
+        if (!RefName().IsMatch(commit) || !RefName().IsMatch(of)) throw new GitException("invalid commit id");
+        var r = await RunAsync(repo, ["merge-base", "--is-ancestor", commit, of], ct: ct);
+        return r.ExitCode switch { 0 => true, 1 => false, _ => throw new GitException($"git merge-base failed: {Trim(r.Stderr)}") };
+    }
 
     private static string Trim(string s) => s.Length > 300 ? s[..300] + "…" : s.Trim();
 }
