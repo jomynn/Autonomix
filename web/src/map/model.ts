@@ -45,6 +45,22 @@ export function progressText(c: TaskCounts): string {
   return parts.join(" · ");
 }
 
+/**
+ * What to say about a node whose work is running right now, or null. A task is running while it is developed, verified or reviewed; a parent
+ * while any task under it is. Waiting for the Owner or for a merge is not running.
+ */
+// The work item states in which the platform is busy. The node's own status is not used: a blocker put on during a run hides it there.
+const RUNNING: Record<string, string> = { Developing: "developing", Verifying: "verifying", Reviewing: "in review" };
+
+export function runningText(node: MapNode): string | null {
+  if (node.taskCounts) {
+    const n = node.taskCounts.running;
+    return n > 0 ? `${n} task${n > 1 ? "s" : ""} running under this` : null;
+  }
+  const doing = node.openWorkItem && RUNNING[node.openWorkItem.status];
+  return doing ? `Work is running: ${doing}` : null;
+}
+
 export type Tree = { roots: MapNode[]; children: Map<string, MapNode[]>; byId: Map<string, MapNode> };
 
 export function buildTree(nodes: MapNode[]): Tree {

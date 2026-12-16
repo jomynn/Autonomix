@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { LEVEL, STATUS, ancestors, chainOf, layers, progressText, reveal, visibleRows, type Tree } from "./model";
-import { Marks, NodeLink, StatusPill } from "./parts";
+import { LEVEL, STATUS, ancestors, chainOf, layers, progressText, reveal, runningText, visibleRows, type Tree } from "./model";
+import { Marks, NodeLink, Running, StatusPill } from "./parts";
 import type { MapNode, MapView } from "./types";
 
 type Pick = { selected: string; select: (id: string) => void };
@@ -43,12 +43,12 @@ export function TreeView({ tree, selected, select }: { tree: Tree } & Pick) {
       <ul className="map-tree" role="tree" aria-label="Product tree" ref={box}>
         {rows.map((r, i) => (
           <li key={r.node.id} role="treeitem" aria-level={r.depth + 1} aria-expanded={r.hasChildren ? r.open : undefined} aria-selected={r.node.id === selected}
-            tabIndex={r.node.id === entry ? 0 : -1} className={r.node.id === selected ? "on" : ""} style={{ paddingLeft: 8 + r.depth * 18 }}
+            tabIndex={r.node.id === entry ? 0 : -1} className={(r.node.id === selected ? "on" : "") + (runningText(r.node) ? " running" : "")} style={{ paddingLeft: 8 + r.depth * 18 }}
             onClick={() => select(r.node.id)} onKeyDown={(e) => key(e, i)}>
             {r.hasChildren
               ? <button className="map-twist" tabIndex={-1} aria-label={r.open ? "Collapse" : "Expand"} onClick={(e) => { e.stopPropagation(); toggle(r.node.id); }}>{r.open ? "▾" : "▸"}</button>
               : <span className="map-twist" aria-hidden>·</span>}
-            <span className="dim map-level">{LEVEL[r.node.type]}</span> <span className="map-name">{r.node.name}</span> <Marks node={r.node} />
+            <span className="dim map-level">{LEVEL[r.node.type]}</span> <Running node={r.node} /><span className="map-name">{r.node.name}</span> <Marks node={r.node} />
           </li>
         ))}
       </ul>
@@ -72,8 +72,8 @@ export function ExplorerView({ view, tree, to }: { view: MapView; tree: Tree; to
       {nodes.length === 0 ? <p className="dim">There is no {LEVEL[level].toLowerCase()} in this project.</p> : (
         <table><thead><tr><th>{LEVEL[level]}</th><th>Under</th><th>State</th><th>Tasks</th></tr></thead>
           <tbody>{nodes.map((n) => (
-            <tr key={n.id}>
-              <td><NodeLink node={n} to={to} /></td>
+            <tr key={n.id} className={runningText(n) ? "running" : ""}>
+              <td><Running node={n} /><NodeLink node={n} to={to} /></td>
               <td className="dim">{ancestors(tree, n.id).reverse().map((p) => p.name).join(" › ") || "—"}</td>
               <td><Marks node={n} /></td>
               <td>{n.taskCounts && progressText(n.taskCounts)}</td>
@@ -101,7 +101,7 @@ export function DependencyView({ view, tree, selected, select }: { view: MapView
     <>
       <div className="row">
         <span className="dim">{focus ? `The chain through ${node(selected).name}.` : "Every dependency in the project."} An arrow goes from a prerequisite to what waits for it.
-          A solid line is satisfied (done and verified); a dashed one is not.</span>
+          A solid line is satisfied (done and verified); a dashed one is not. A moving line leads into work that is running.</span>
         {linked.has(selected) && <button className="chip" aria-pressed={all} onClick={() => setAll(!all)}>{all ? "Show the selected chain" : "Show all"}</button>}
       </div>
       <div className="map-graph">
@@ -110,14 +110,15 @@ export function DependencyView({ view, tree, selected, select }: { view: MapView
             <defs><marker id="map-head" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="currentColor" /></marker></defs>
             {links.map((d) => {
               const a = at.get(d.predecessorId)!, b = at.get(d.successorId)!;
-              return <path key={d.id} d={`M${a.x + W} ${a.y + H / 2} C${a.x + W + GAP_X / 2} ${a.y + H / 2} ${b.x - GAP_X / 2} ${b.y + H / 2} ${b.x} ${b.y + H / 2}`}
-                fill="none" stroke="currentColor" strokeDasharray={node(d.predecessorId).unlockEligible ? undefined : "5 4"} markerEnd="url(#map-head)" />;
+              return <path key={d.id} className={runningText(node(d.successorId)) ? "map-flow" : undefined} d={`M${a.x + W} ${a.y + H / 2} C${a.x + W + GAP_X / 2} ${a.y + H / 2} ${b.x - GAP_X / 2} ${b.y + H / 2} ${b.x} ${b.y + H / 2}`}
+                fill="none" stroke="currentColor"
+                strokeDasharray={runningText(node(d.successorId)) ? "9 5" : node(d.predecessorId).unlockEligible ? undefined : "5 4"} markerEnd="url(#map-head)" />;
             })}
           </svg>
           {[...at].map(([id, p]) => (
-            <button key={id} className={"map-box" + (id === selected ? " on" : "")} style={{ left: p.x, top: p.y, width: W, height: H }} onClick={() => select(id)}
+            <button key={id} className={"map-box" + (id === selected ? " on" : "") + (runningText(node(id)) ? " running" : "")} style={{ left: p.x, top: p.y, width: W, height: H }} onClick={() => select(id)}
               title={`${LEVEL[node(id).type]} ${node(id).name}`}>
-              <span className="map-name">{node(id).name}</span>
+              <span className="map-name"><Running node={node(id)} />{node(id).name}</span>
               <span className="dim">{LEVEL[node(id).type]} · {STATUS[node(id).status]}{node(id).status === "Done" && !node(id).unlockEligible ? " (not verified)" : ""}</span>
             </button>
           ))}

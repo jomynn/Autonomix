@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { COMPLETION, LEVEL, ancestors, buildTree, chainOf, failedText, layers, openByDefault, progressText, reveal, visibleRows } from "../src/map/model.ts";
+import { COMPLETION, LEVEL, ancestors, buildTree, chainOf, failedText, layers, openByDefault, progressText, reveal, runningText, visibleRows } from "../src/map/model.ts";
 import { STALE_MS, createRefresher, isStale, type Fresh } from "../src/map/refresher.ts";
 import type { MapNode, TaskCounts } from "../src/map/types.ts";
 
@@ -137,4 +137,15 @@ test("the map's code can only read: it imports no request function but get and c
     for (const [, names] of text.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"\.\.\/api"/g)) assert.equal(names.trim(), "get", file);
     assert.doesNotMatch(text, /\b(fetch|post|put|del|api)\s*(<[^>]*>)?\(|XMLHttpRequest|sendBeacon|import \* as \w+ from "\.\.\/api"/, file);
   }
+});
+
+test("only work that is running is marked as moving", () => {
+  const item = (status: string) => ({ id: "w", title: "w", status, decision: null, testsPassed: null });
+  for (const [status, doing] of [["Developing", "developing"], ["Verifying", "verifying"], ["Reviewing", "in review"]])
+    assert.equal(runningText(node("a", null, { status: "Blocked", openWorkItem: item(status) })), "Work is running: " + doing);
+  for (const status of ["Created", "ReadyForOwner", "NeedsWork", "Failed", "Unrecognized"])
+    assert.equal(runningText(node("a", null, { openWorkItem: item(status) })), null);
+  assert.equal(runningText(node("a")), null);
+  assert.equal(runningText(node("m", null, { type: "Module", status: "Blocked", taskCounts: counts({ running: 2 }) })), "2 tasks running under this");
+  assert.equal(runningText(node("m", null, { type: "Module", status: "InProgress", taskCounts: counts({}) })), null);
 });
