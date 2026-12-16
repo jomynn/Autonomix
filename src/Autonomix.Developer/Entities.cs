@@ -1,10 +1,13 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Autonomix.Developer.TaskGraph;
 using Autonomix.Platform.Persistence;
 
 namespace Autonomix.Developer;
 
-public enum WorkItemStatus { Created, Developing, Verifying, Reviewing, ReadyForOwner, NeedsWork, Failed }
+/// <summary><see cref="Unrecognized"/> is a stored value nothing wrote: the item cannot be run or accepted.</summary>
+public enum WorkItemStatus { Created, Developing, Verifying, Reviewing, ReadyForOwner, NeedsWork, Failed, Unrecognized }
 
 public sealed class Project : IEntity
 {
@@ -40,6 +43,7 @@ public sealed class WorkItem : IEntity
     public string? ReviewsJson { get; set; }
     public string? DeveloperTaskId { get; set; }
     public string? ReviewerTaskId { get; set; }
+    [StrictText(WorkItemStatus.Unrecognized)]
     public WorkItemStatus Status { get; set; } = WorkItemStatus.Created;
     public string? Note { get; set; }
 
@@ -70,7 +74,11 @@ public sealed class WorkItem : IEntity
     /// <summary>The commit in the base branch that contains the accepted change.</summary>
     public string? CompletedCommit { get; set; }
     public DateTime? CompletedAt { get; set; }
-    public CompletionMethod? CompletionMethod { get; set; }
+    /// <summary>The stored text, exactly as it is in the database. Read <see cref="CompletionMethod"/> instead.</summary>
+    [Column("CompletionMethod"), JsonIgnore]
+    public string? CompletionRecord { get; set; }
+    /// <summary>How the completion was confirmed; unresolved if the record does not say so exactly.</summary>
+    public CompletionMethod? CompletionMethod => CompletionRecords.Read(CompletionRecord, CompletedAt != null, CompletedCommit);
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 

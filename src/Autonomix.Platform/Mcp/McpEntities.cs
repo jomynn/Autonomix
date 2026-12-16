@@ -34,6 +34,8 @@ public sealed class McpServer : IEntity
     public double Cpus { get; set; } = 0.5;
     public int CallTimeoutSeconds { get; set; } = 30;
     public int MaxResultChars { get; set; } = 12_000;
+    /// <summary>A stored value nothing wrote reads as disabled.</summary>
+    [StrictText(McpServerStatus.Disabled)]
     public McpServerStatus Status { get; set; } = McpServerStatus.Pending;
     /// <summary>Image id and tool-list hash pinned when the Owner approved. Either one changing marks the server Drifted.</summary>
     public string? ImageId { get; set; }
@@ -59,6 +61,8 @@ public sealed class McpToolPin : IEntity
     public string ToolName { get; set; } = "";
     public string Description { get; set; } = "";
     public string SchemaJson { get; set; } = "{}";
+    /// <summary>A stored value nothing wrote reads as the highest risk.</summary>
+    [StrictText(McpRisk.External)]
     public McpRisk Risk { get; set; } = McpRisk.External;
     /// <summary>False: every call waits for the Owner. Can only be true for Read tools.</summary>
     public bool AutoAllow { get; set; }

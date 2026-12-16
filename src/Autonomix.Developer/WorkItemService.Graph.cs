@@ -59,6 +59,15 @@ public sealed partial class WorkItemService
             return $"the task already has an open work item ({other.Id}); reject it first";
         if (baseCommit == null) return null;
 
+        return await MergedPrerequisiteRefusalAsync(project, graph, nodeId, baseCommit, ct);
+    }
+
+    /// <summary>
+    /// Why the completed changes the task builds on are not all in the base branch and, when a starting commit is given, in it.
+    /// </summary>
+    private async Task<string?> MergedPrerequisiteRefusalAsync(Project project, Graph graph, string nodeId, string? baseCommit, CancellationToken ct)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
         var needed = graph.PrerequisiteTasks(nodeId);
         if (needed.Count > 0 && !Directory.Exists(project.RepoPath))
             return "the repository folder no longer exists, so the merged prerequisites cannot be checked";
@@ -71,7 +80,7 @@ public sealed partial class WorkItemService
                 if (p.CompletedCommit != null && !await IsInBaseAsync(project.RepoPath, p.CompletedCommit, baseHead, ct))
                     return $"the merged change of '{p.Title}' was confirmed as {p.CompletedCommit}, which is no longer in {project.BaseRef}; " +
                         $"confirm work item {p.Id} again, naming the commit that now holds it";
-                if (p.CompletedCommit == null || !await _git.IsAncestorAsync(project.RepoPath, p.CompletedCommit, baseCommit, ct))
+                if (baseCommit != null && (p.CompletedCommit == null || !await _git.IsAncestorAsync(project.RepoPath, p.CompletedCommit, baseCommit, ct)))
                     return $"the work item starts from a commit without the merged change of '{p.Title}'; reject it and create a new one";
             }
             catch (GitException e) { return $"the merged change of '{p.Title}' cannot be checked: {e.Message}"; }
@@ -241,9 +250,36 @@ public sealed partial class WorkItemService
         }
         catch (GitException e) { throw new WorkItemException(e.Message); }
 
-        await UpdateRecordedAsync(wi.Id, w => { w.CompletedCommit = commit; w.CompletedAt = DateTime.UtcNow; w.CompletionMethod = method; },
-            "work_item_completed", wi.DeveloperTaskId,
-            new { wi.Id, wi.NodeId, commit, method = method.ToString(), diffSha = wi.AcceptedDiffSha, by, replaces = wi.CompletedCommit }, ct);
-        return (await GetAsync(wi.Id, ct))!;
+        // The git checks above are slow and concern this item only. What the graph says is checked here, with graph changes held off
+        // until the completion is saved, so a prerequisite cannot stop being eligible in between.
+        return await _graph.WhileUnchangedAsync(async () =>
+        {
+            if (wi.NodeId != null && await ConfirmRefusalAsync(project, wi.NodeId, ct) is { } reason)
+            {
+                await _evidence.AppendAsync(EvidenceKind.Observed, "graph.confirm_refused", null, new { wi.Id, wi.NodeId, reason }, ct);
+                throw new WorkItemException("the task graph does not allow this: " + reason);
+            }
+            await UpdateRecordedAsync(wi.Id, w => { w.CompletedCommit = commit; w.CompletedAt = DateTime.UtcNow; w.CompletionRecord = method.ToString(); },
+                "work_item_completed", wi.DeveloperTaskId,
+                new { wi.Id, wi.NodeId, commit, method = method.ToString(), diffSha = wi.AcceptedDiffSha, by, replaces = wi.CompletedCommit }, ct);
+            return (await GetAsync(wi.Id, ct))!;
+        }, ct);
     }, ct);
+
+    /// <summary>
+    /// Why this task's work must not be confirmed: something it depends on is no longer done and verified, or its change has left the
+    /// base branch. A blocker on or a deferral of the task itself does not refuse it: confirming records what was merged.
+    /// </summary>
+    private async Task<string?> ConfirmRefusalAsync(Project project, string nodeId, CancellationToken ct)
+    {
+        Graph graph;
+        try
+        {
+            graph = await _graph.LoadAsync(project.Id, ct);
+            var waiting = graph.State(nodeId).WaitingOn;
+            if (waiting.Count > 0) return "its prerequisites are not all done and verified: " + graph.Names(waiting);
+        }
+        catch (TaskGraphException e) { return e.Message; }
+        return await MergedPrerequisiteRefusalAsync(project, graph, nodeId, null, ct);
+    }
 }

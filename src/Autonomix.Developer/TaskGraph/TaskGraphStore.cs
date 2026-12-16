@@ -7,19 +7,28 @@ namespace Autonomix.Developer.TaskGraph;
 
 /// <summary>Everything stored for one project's graph.</summary>
 public sealed record GraphRows(IReadOnlyList<DevelopmentNode> Nodes, IReadOnlyList<NodeDependency> Dependencies,
-    IReadOnlyList<Blocker> Blockers, IReadOnlyDictionary<string, WorkState> Work, IReadOnlyDictionary<string, CompletionMethod> Completions);
+    IReadOnlyList<Blocker> Blockers, IReadOnlyDictionary<string, WorkState> Work, IReadOnlyDictionary<string, CompletionMethod> Completions,
+    IReadOnlyList<(string? NodeId, string Problem)> Faults);
 
 /// <summary>A node this one waits for, and where that node stands.</summary>
-public sealed record Prerequisite(string Id, string Name, NodeStatus Status);
+public sealed record Prerequisite(string Id, string Name, NodeStatus Status, CompletionMethod? Completion);
 
 /// <summary>A node with its computed status and the reason for it.</summary>
 /// <param name="CanStart">Whether the graph allows a developer run. The one-open-work-item and commit checks come on top.</param>
 /// <param name="Reason">Why it cannot start; empty when it can.</param>
-/// <param name="Completion">How a finished task's merge was confirmed. <c>OwnerAttested</c> means the platform did not check the content.</param>
+/// <param name="Completion">
+/// How a finished node was confirmed, the weakest of its tasks. <c>OwnerAttested</c> means the platform did not check the content.
+/// </param>
+/// <param name="UnlockEligible">Whether what depends on this node may go on: done and verified.</param>
+/// <param name="Failed">For a task, whether its open work item failed; otherwise false.</param>
+/// <param name="Tasks">The tasks under a parent; null for a task.</param>
+/// <param name="Problems">What is wrong with what is stored for this node.</param>
 public sealed record NodeView(DevelopmentNode Node, NodeStatus Status, IReadOnlyList<Prerequisite> WaitingOn,
-    IReadOnlyList<string> BlockerIds, bool CanStart, string Reason, CompletionMethod? Completion);
+    IReadOnlyList<string> BlockerIds, bool CanStart, string Reason, CompletionMethod? Completion,
+    bool UnlockEligible, bool Failed, TaskCounts? Tasks, IReadOnlyList<string> Problems);
 
-public sealed record GraphView(IReadOnlyList<NodeView> Nodes, IReadOnlyList<NodeDependency> Dependencies);
+/// <param name="Complete">False when something stored could not be read: counts are then lower bounds.</param>
+public sealed record GraphView(IReadOnlyList<NodeView> Nodes, IReadOnlyList<NodeDependency> Dependencies, bool Complete);
 
 /// <summary>One blocker with what is attached to it.</summary>
 /// <param name="Evidence">Oldest record first. When each was attached tells what backed a resolution from what was added later.</param>
@@ -63,17 +72,35 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         await using (var db = await factory.CreateDbContextAsync(ct))
             if (!await db.Set<Project>().AnyAsync(p => p.Id == projectId, ct)) throw new TaskGraphException("unknown project");
         var rows = await RowsAsync(projectId, ct);
-        var graph = Build(projectId, rows);
+        return View(Build(projectId, rows), rows);
+    }
+
+    /// <summary>The answers for every node of one snapshot.</summary>
+    public static GraphView View(Graph graph, GraphRows rows)
+    {
         var states = rows.Nodes.ToDictionary(n => n.Id, n => graph.State(n.Id));
         var names = rows.Nodes.ToDictionary(n => n.Id, n => n.Name);
         var nodes = rows.Nodes.Select(n =>
         {
             var s = states[n.Id];
             var canStart = graph.CanStart(n.Id, out var reason);
-            return new NodeView(n, s.Status, s.WaitingOn.Select(id => new Prerequisite(id, names[id], states[id].Status)).ToList(),
-                s.BlockerIds, canStart, reason, rows.Completions.TryGetValue(n.Id, out var method) ? method : null);
+            return new NodeView(n, s.Status,
+                s.WaitingOn.Select(id => new Prerequisite(id, names[id], states[id].Status, graph.CompletionOf(id))).ToList(),
+                s.BlockerIds, canStart, reason, graph.CompletionOf(n.Id), graph.IsEligible(n.Id), graph.HasFailed(n.Id),
+                n.NodeType == NodeType.Task ? null : graph.CountsUnder(n.Id), graph.Problems(n.Id));
         }).ToList();
-        return new GraphView(nodes, rows.Dependencies);
+        return new GraphView(nodes, rows.Dependencies, graph.Complete);
+    }
+
+    /// <summary>
+    /// Runs something while no change to the graph can happen, so that what it checked still holds when it writes. It must not call
+    /// a method of this class that writes.
+    /// </summary>
+    public async Task<T> WhileUnchangedAsync<T>(Func<Task<T>> action, CancellationToken ct = default)
+    {
+        await _writing.WaitAsync(ct);
+        try { return await action(); }
+        finally { _writing.Release(); }
     }
 
     /// <summary>What cannot proceed while this node is blocked.</summary>
@@ -119,7 +146,8 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         return found.Select(b => new BlockerView(b, nodes[b.NodeId].Name, attached[b.Id].OrderBy(e => e.EvidenceId).ToList())).ToList();
     }
 
-    private static Graph Build(string projectId, GraphRows r) => new(projectId, r.Nodes, r.Dependencies, r.Blockers, r.Work);
+    public static Graph Build(string projectId, GraphRows r) =>
+        new(projectId, r.Nodes, r.Dependencies, r.Blockers, r.Work, r.Completions, r.Faults);
 
     private static async Task<GraphRows> RowsAsync(AutonomixDb db, string projectId, CancellationToken ct)
     {
@@ -128,13 +156,32 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         var links = await db.Set<NodeDependency>().AsNoTracking().Where(d => d.ProjectId == projectId).OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).ToListAsync(ct);
         var blockers = await db.Set<Blocker>().AsNoTracking().Where(b => b.ProjectId == projectId).OrderBy(b => b.CreatedAt).ThenBy(b => b.Id).ToListAsync(ct);
         var items = await db.Set<WorkItem>().AsNoTracking().Where(w => w.ProjectId == projectId && w.NodeId != null).ToListAsync(ct);
-        // A confirmed completion wins; otherwise the open work item decides (there is at most one).
-        var work = items.GroupBy(w => w.NodeId!).ToDictionary(g => g.Key, g =>
-            g.Any(w => w.CompletedAt != null) ? WorkState.Completed
-                : g.FirstOrDefault(w => !WorkStates.IsClosed(w)) is { } open ? WorkStates.Of(open, completed: false) : WorkState.None);
-        var completions = items.Where(w => w.CompletedAt != null && w.CompletionMethod != null)
-            .GroupBy(w => w.NodeId!).ToDictionary(g => g.Key, g => g.First().CompletionMethod!.Value);
-        return new GraphRows(nodes, links, blockers, work, completions);
+
+        var types = nodes.ToDictionary(n => n.Id, n => n.NodeType);
+        var work = new Dictionary<string, WorkState>();
+        var completions = new Dictionary<string, CompletionMethod>();
+        var faults = new List<(string?, string)>();
+        foreach (var g in items.GroupBy(w => w.NodeId!))
+        {
+            if (!types.TryGetValue(g.Key, out var type)) { faults.Add((null, $"a work item is linked to node {g.Key}, which is not in this project")); continue; }
+            if (type is not (NodeType.Task or NodeType.Unrecognized)) faults.Add((g.Key, "a work item is linked to it, but it is not a task"));
+            // A confirmed completion wins; otherwise the open work item decides (there is at most one).
+            var done = g.Where(w => w.CompletedAt != null).Select(w => w.CompletionMethod!.Value).ToList();
+            if (done.Count > 0)
+            {
+                work[g.Key] = WorkState.Completed;
+                // Where there are several records, the weakest one is what is known.
+                completions[g.Key] = done.Contains(CompletionMethod.Unresolved) ? CompletionMethod.Unresolved
+                    : done.Contains(CompletionMethod.OwnerAttested) ? CompletionMethod.OwnerAttested : CompletionMethod.VerifiedMerge;
+            }
+            else
+            {
+                var open = g.FirstOrDefault(w => !WorkStates.IsClosed(w));
+                if (open?.Status == WorkItemStatus.Unrecognized) faults.Add((g.Key, $"the status of work item {open.Id} is not recognised"));
+                work[g.Key] = open == null || open.Status == WorkItemStatus.Unrecognized ? WorkState.None : WorkStates.Of(open, completed: false);
+            }
+        }
+        return new GraphRows(nodes, links, blockers, work, completions, faults);
     }
 
     // ---------- nodes ----------
@@ -190,7 +237,8 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
     public Task<Blocker> OpenBlockerAsync(string nodeId, BlockerCategory category, BlockerSeverity severity, string description,
         string resolutionCriteria, CancellationToken ct = default) => WriteAsync(async db =>
     {
-        if (!Enum.IsDefined(category) || !Enum.IsDefined(severity)) throw new TaskGraphException("unknown blocker category or severity");
+        if (!Enum.IsDefined(category) || !Enum.IsDefined(severity) || category == BlockerCategory.Unrecognized || severity == BlockerSeverity.Unrecognized)
+            throw new TaskGraphException("unknown blocker category or severity");
         var node = await db.Set<DevelopmentNode>().AsNoTracking().FirstOrDefaultAsync(n => n.Id == nodeId, ct) ?? throw new TaskGraphException("unknown node");
         var blocker = new Blocker
         {

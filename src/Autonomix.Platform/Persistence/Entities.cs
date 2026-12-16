@@ -13,10 +13,12 @@ public enum TaskKind { Chat, Developer, Review }
 
 public enum WorkspaceKind { Sandbox, Worktree }
 
-public enum ApprovalStatus { Pending, Approved, Rejected, Consumed, Expired }
+/// <summary><see cref="Unrecognized"/> is a stored value nothing wrote: it approves nothing.</summary>
+public enum ApprovalStatus { Pending, Approved, Rejected, Consumed, Expired, Unrecognized }
 
 /// <summary>What the platform knows about a statement. Never upgraded by an agent's own claim.</summary>
-public enum EvidenceKind { Claimed, Observed, Executed, Verified }
+/// <summary><see cref="Unrecognized"/> is a stored value nothing wrote. The record's hash then no longer matches, so verification fails.</summary>
+public enum EvidenceKind { Claimed, Observed, Executed, Verified, Unrecognized }
 
 /// <summary>What an agent may do. Role ceilings in the policy engine always apply on top.</summary>
 public sealed record Grants(
@@ -117,6 +119,7 @@ public sealed class Approval : IEntity
     public string ArgsJson { get; set; } = "";
     /// <summary>SHA-256 over task, workspace, tool and canonical arguments. The approval is valid for this hash only.</summary>
     public string ArgsHash { get; set; } = "";
+    [StrictText(ApprovalStatus.Unrecognized)]
     public ApprovalStatus Status { get; set; } = ApprovalStatus.Pending;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime ExpiresAt { get; set; }
@@ -129,6 +132,7 @@ public sealed class EvidenceRecord : IEntity
     /// <summary>Position in the hash chain, assigned by the evidence service.</summary>
     public long Id { get; set; }
     public string? TaskId { get; set; }
+    [StrictText(EvidenceKind.Unrecognized)]
     public EvidenceKind Kind { get; set; }
     public string Type { get; set; } = "";
     public string DataJson { get; set; } = "{}";

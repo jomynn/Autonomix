@@ -26,6 +26,9 @@ public class TaskGraphStoreTests
         return p;
     }
 
+    /// <summary>What confirming a merge the platform checked leaves on a work item.</summary>
+    private static void Confirm(WorkItem w) => (w.CompletedAt, w.CompletedCommit, w.CompletionRecord) = (DateTime.UtcNow, "c0ffee1", "VerifiedMerge");
+
     private static async Task<List<string>> NamesAsync(string dbFile, string sql)
     {
         await using var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbFile};Pooling=False");
@@ -232,14 +235,14 @@ public class TaskGraphStoreTests
         async Task<NodeView> Of(string id) => (await store.ViewAsync(p.Id)).Nodes.Single(n => n.Node.Id == id);
         var waiting = await Of(b.Id);
         Assert.Equal((NodeStatus.Locked, false, "waiting for: a"), (waiting.Status, waiting.CanStart, waiting.Reason));
-        Assert.Equal([new Prerequisite(a.Id, "a", NodeStatus.AwaitingMerge)], waiting.WaitingOn);
+        Assert.Equal([new Prerequisite(a.Id, "a", NodeStatus.AwaitingMerge, null)], waiting.WaitingOn);
         Assert.Equal([b.Id], await store.UnlockedByAsync(a.Id));
         Assert.Equal([b.Id], (await store.ImpactAsync(a.Id)).Downstream);
         Assert.True((await Of(other.Id)).CanStart);
 
         await using (var db = await Db(h))
         {
-            (await db.Set<WorkItem>().SingleAsync()).CompletedAt = DateTime.UtcNow;
+            Confirm(await db.Set<WorkItem>().SingleAsync());
             await db.SaveChangesAsync();
         }
         var ready = await Of(b.Id);
@@ -264,7 +267,7 @@ public class TaskGraphStoreTests
         var link = await store.AddDependencyAsync(module.Id, next.Id);
         await using (var db = await Db(h))
         {
-            db.Add(new WorkItem { ProjectId = p.Id, NodeId = first.Id, Status = WorkItemStatus.ReadyForOwner, OwnerDecision = "accepted", CompletedAt = DateTime.UtcNow });
+            db.Add(new WorkItem { ProjectId = p.Id, NodeId = first.Id, Status = WorkItemStatus.ReadyForOwner, OwnerDecision = "accepted", CompletedAt = DateTime.UtcNow, CompletedCommit = "c0ffee1", CompletionRecord = "VerifiedMerge" });
             await db.SaveChangesAsync();
         }
         async Task<NodeStatus> Status(string id) => (await store.LoadAsync(p.Id)).State(id).Status;
@@ -381,8 +384,8 @@ public class TaskGraphStoreTests
         h.Get<Microsoft.Extensions.Options.IOptions<Autonomix.Platform.Config.AutonomixOptions>>().Value.Audit.Required = false;
         var store = h.Get<TaskGraphStore>();
         var p = await ProjectAsync(h);
-        foreach (var category in Enum.GetValues<BlockerCategory>())
-            foreach (var severity in Enum.GetValues<BlockerSeverity>())
+        foreach (var category in Enum.GetValues<BlockerCategory>().Where(c => c != BlockerCategory.Unrecognized))
+            foreach (var severity in Enum.GetValues<BlockerSeverity>().Where(s => s != BlockerSeverity.Unrecognized))
             {
                 var node = await store.AddNodeAsync(p.Id, null, NodeType.Task, $"{category} {severity}");
                 await store.OpenBlockerAsync(node.Id, category, severity, "d", "c");
@@ -438,7 +441,7 @@ public class TaskGraphStoreTests
                 new WorkItem { ProjectId = p.Id, NodeId = rejectedThenNew.Id, Status = WorkItemStatus.Failed, OwnerDecision = "rejected", CreatedAt = early },
                 new WorkItem { ProjectId = p.Id, NodeId = rejectedThenNew.Id, Status = WorkItemStatus.ReadyForOwner, OwnerDecision = "rejected" },
                 new WorkItem { ProjectId = p.Id, NodeId = completed.Id, Status = WorkItemStatus.ReadyForOwner, OwnerDecision = "accepted",
-                    CompletedAt = early, CompletionMethod = CompletionMethod.VerifiedMerge, CreatedAt = early },
+                    CompletedAt = early, CompletionRecord = "VerifiedMerge", CompletedCommit = "c0ffee1", CreatedAt = early },
                 new WorkItem { ProjectId = p.Id, NodeId = completed.Id, Status = WorkItemStatus.Failed },
                 new WorkItem { ProjectId = p.Id, Status = WorkItemStatus.Developing });   // not linked: the graph ignores it
             await db.SaveChangesAsync();

@@ -3,7 +3,7 @@ using Autonomix.Platform.Persistence;
 namespace Autonomix.Platform.Kickoff;
 
 /// <summary>Running: the platform is working on the next step. NeedsOwner: questions only the Owner can answer. Ready: summary written, waiting for approval.</summary>
-public enum DocReviewStatus { Running, NeedsOwner, Ready, Approved, Failed, Cancelled }
+public enum DocReviewStatus { Running, NeedsOwner, Ready, Approved, Failed, Cancelled, Unrecognized }
 
 /// <summary>The step a review is on (or will resume at after a failure).</summary>
 public enum DocReviewPhase { Draft, Review, Fill, OwnerFill, Summary, Done }
@@ -24,6 +24,7 @@ public sealed class DocReview : IEntity
     public string Brief { get; set; } = "";
     public string DrafterModel { get; set; } = "";
     public string ReviewerModel { get; set; } = "";
+    [StrictText(DocReviewStatus.Unrecognized)]
     public DocReviewStatus Status { get; set; } = DocReviewStatus.Running;
     public DocReviewPhase Phase { get; set; } = DocReviewPhase.Review;
     /// <summary>Review rounds completed.</summary>
