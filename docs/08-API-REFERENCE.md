@@ -206,22 +206,25 @@ States and meaning: [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md).
 
 ## Task graph
 
-A project can be broken into modules, features, sub-features and tasks, with finish-to-start dependencies and blockers. Reading needs the Owner token or a `read` access token; **every change needs the Owner token**. Agents have no tool that reads or edits the graph. A refused request is `400` with the reason. A body that is not valid JSON, or has an unknown enum value, is rejected before it reaches the graph, as on other routes.
+A project can be broken into modules, capabilities, features, sub-features and tasks (stored as `Module`, `Feature`, `SubFeature`, `SubFeatureItem`, `Task`), with finish-to-start dependencies and blockers. Reading needs the Owner token or a `read` access token; **every change needs the Owner token**. Agents have no tool that reads or edits the graph. A refused request is `400` with the reason. A body that is not valid JSON, or has an unknown enum value, is rejected before it reaches the graph, as on other routes.
 
 | Method and path | Body | Purpose |
 |---|---|---|
 | `GET /projects/{id}/graph` | | every node with its status, what it waits for, its open blockers, why it cannot start, and for a finished task how its merge was confirmed (`completion`: `OwnerAttested` was not checked by the platform); and the dependency links |
-| `POST /projects/{id}/nodes` | `{ "nodeType", "name", "description"?, "parentNodeId"?, "priority"? }` | add a node. `nodeType`: `Module`, `Feature`, `SubFeature`, `Task`. A child must be of a lower type; a task has no children. Nodes are never deleted or moved. |
+| `POST /projects/{id}/nodes` | `{ "nodeType", "name", "description"?, "parentNodeId"?, "priority"? }` | add a node. `nodeType`: `Module`, `Feature`, `SubFeature`, `SubFeatureItem`, `Task`. A child must be of a lower type; a task has no children. Nodes are never deleted or moved. |
 | `PUT /nodes/{id}` | `{ "name"?, "description"?, "priority"?, "deferred"? }` | rename, describe, prioritise, defer. What is left out stays as it is. |
 | `GET /nodes/{id}/impact` | | what is held up if this node is blocked (`direct`, `downstream`, `cannotFinish`), and what completing it would unlock (`wouldUnlock`) |
-| `POST /dependencies` | `{ "predecessorNodeId", "successorNodeId" }` | the successor waits until the predecessor is done. Cycles are refused. |
+| `POST /dependencies` | `{ "predecessorNodeId", "successorNodeId" }` | the successor waits until the predecessor is done **and verified**: an `OwnerAttested` or `Unresolved` completion unlocks nothing. `confirm-merged` checks this again. Cycles are refused. |
 | `DELETE /dependencies/{id}` | | remove a link |
 | `GET /projects/{id}/blockers?nodeId=&status=` | | blockers, open and resolved; with `nodeId`, those that apply to that node |
 | `POST /nodes/{id}/blockers` | `{ "category", "severity", "description", "resolutionCriteria" }` | open a blocker. `category`: `MissingRequirement`, `DependencyMissing`, `RequirementConflict`, `TechnicalConstraint`, `VerificationFailure`. `severity`: `Low`, `Medium`, `High`, `Critical` (information only: any open blocker blocks). |
 | `POST /blockers/{id}/resolve` | `{ "note", "evidenceIds"? }` | resolve, saying how the criteria were met |
 | `POST /blockers/{id}/evidence` | `{ "evidenceId" }` | attach an evidence record |
+| `GET /projects/{id}/map` | | the NEXORA Map: every node with status, completion state, task counts (with whether they are complete) and dependencies |
+| `GET /nodes/{id}?take=&before=` | | one node: description, blockers here and above, work items with their agent runs, and `unreadableWorkItems` (ids of linked items whose stored data cannot be read) |
+| `GET /nodes/{id}/evidence?includeChildren=&take=&before=` | | records tied to the node by ids and stored links, each with how it is tied (`Chain`, `Table`, `Cited`) |
 
-Node status: `Deferred`, `Blocked`, `Done`, `InProgress`, `Verifying`, `AwaitingOwner`, `AwaitingMerge`, `Failed`, `Locked` (a prerequisite is not done), `Available`, `Planned` (a parent with nothing to start).
+Node status: `Deferred`, `Blocked`, `Done`, `InProgress`, `Verifying`, `AwaitingOwner`, `AwaitingMerge`, `Failed`, `Locked` (a prerequisite is not done and verified), `Available`, `Planned` (a parent with nothing to start).
 
 ## Kickoff document review (Owner token only)
 

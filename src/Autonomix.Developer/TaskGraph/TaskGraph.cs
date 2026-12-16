@@ -3,7 +3,9 @@ namespace Autonomix.Developer.TaskGraph;
 public sealed class TaskGraphException(string message) : Exception(message);
 
 /// <summary>A node's computed status and why.</summary>
-/// <param name="WaitingOn">Ids of prerequisites (the node's own or an ancestor's) that are not done.</param>
+/// <param name="WaitingOn">
+/// Ids of prerequisites (the node's own or an ancestor's) that do not unlock it: not done, or done without verification.
+/// </param>
 /// <param name="BlockerIds">Open blockers on the node or an ancestor.</param>
 public sealed record NodeState(NodeStatus Status, IReadOnlyList<string> WaitingOn, IReadOnlyList<string> BlockerIds);
 
@@ -15,6 +17,12 @@ public sealed record NodeState(NodeStatus Status, IReadOnlyList<string> WaitingO
 /// </param>
 public sealed record Impact(IReadOnlyList<string> Direct, IReadOnlyList<string> Downstream, IReadOnlyList<string> CannotFinish);
 
+/// <summary>The tasks under a node. Deferred ones are counted in <see cref="Deferred"/> and nowhere else.</summary>
+/// <param name="Running">Being developed or verified.</param>
+/// <param name="Failed">The task's open work item failed or needs work.</param>
+/// <param name="Complete">False when something under the node cannot be read: every number is then only a lower bound.</param>
+public sealed record TaskCounts(int Total, int Verified, int Attested, int Unresolved, int Running, int Failed, int Deferred, bool Complete);
+
 /// <summary>
 /// One project's graph as an in-memory snapshot, with the rules of AR-TG-01. It reads nothing and writes nothing: callers load the
 /// rows, ask questions, and check a change here before saving it.
@@ -25,45 +33,113 @@ public sealed class Graph
 
     private readonly string _projectId;
     private readonly Dictionary<string, DevelopmentNode> _nodes;
+    // Only the parent links that fit the hierarchy. Everything walks these, never ParentNodeId, so bad rows cannot make a loop.
+    private readonly Dictionary<string, string> _parents = new();
     private readonly Dictionary<string, List<DevelopmentNode>> _children = new();
-    private readonly List<NodeDependency> _dependencies;
     private readonly ILookup<string, string> _predecessors, _successors, _openBlockers;
     private readonly IReadOnlyDictionary<string, WorkState> _work;
+    private readonly IReadOnlyDictionary<string, CompletionMethod> _completions;
+    private readonly Dictionary<string, List<string>> _faults = new();
+    // Nodes with a fault, the parents that claim one, and everything above those. None of them is ever done.
+    private readonly HashSet<string> _unsound = new();
+    // Something stored could not be tied to any node, so it could belong under any of them.
+    private readonly bool _lost;
+
+    /// <summary>Whether everything stored for the project could be read and placed. If not, counts are lower bounds.</summary>
+    public bool Complete => !_lost && _faults.Count == 0;
 
     /// <param name="work">Work state per task node id; a task that is missing has <see cref="WorkState.None"/>.</param>
+    /// <param name="completions">
+    /// How each completed task's merge was confirmed. A completed task that is missing here is unresolved: it unlocks nothing.
+    /// </param>
+    /// <param name="faults">Problems found while reading, per node; a null node stands for one that no node can be named for.</param>
     public Graph(string projectId, IEnumerable<DevelopmentNode> nodes, IEnumerable<NodeDependency> dependencies,
-        IEnumerable<Blocker> blockers, IReadOnlyDictionary<string, WorkState>? work = null)
+        IEnumerable<Blocker> blockers, IReadOnlyDictionary<string, WorkState>? work = null,
+        IReadOnlyDictionary<string, CompletionMethod>? completions = null, IEnumerable<(string? NodeId, string Problem)>? faults = null)
     {
         _projectId = projectId;
         _nodes = nodes.ToDictionary(n => n.Id);
-        _dependencies = dependencies.ToList();
         _work = work ?? new Dictionary<string, WorkState>();
+        _completions = completions ?? new Dictionary<string, CompletionMethod>();
 
+        // A bad row is set aside and marked, not thrown on: the rest of the project stays readable, and nothing builds on the bad part.
+        var claimed = new List<string>();
         foreach (var n in _nodes.Values)
         {
             if (n.ProjectId != projectId) throw new TaskGraphException($"node {n.Id} belongs to another project");
+            if (n.NodeType.Rank() == 0) Fault(n.Id, "its type is not recognised");
             if (n.ParentNodeId == null) continue;
-            if (!_nodes.TryGetValue(n.ParentNodeId, out var parent)) throw new TaskGraphException($"node {n.Id} has a parent that does not exist");
-            // Types strictly descend, so a parent chain cannot loop.
-            if (parent.NodeType >= n.NodeType) throw new TaskGraphException($"node {n.Id} is not below its parent's type");
+            if (!_nodes.TryGetValue(n.ParentNodeId, out var parent))
+            {
+                Fault(n.Id, "its parent does not exist");
+                _lost = true;
+                continue;
+            }
+            var ranked = n.NodeType.Rank() > 0 && parent.NodeType.Rank() > 0;
+            var problem = ranked && parent.NodeType.Rank() >= n.NodeType.Rank() ? "it is not below its parent's type"
+                : parent.Id == n.Id || Ancestors(parent.Id).Any(a => a.Id == n.Id) ? "its parents form a loop"
+                : null;
+            if (problem != null)
+            {
+                Fault(n.Id, problem);
+                claimed.Add(parent.Id);
+                continue;
+            }
+            _parents[n.Id] = parent.Id;
             if (!_children.TryGetValue(parent.Id, out var list)) _children[parent.Id] = list = [];
             list.Add(n);
         }
-        foreach (var d in _dependencies)
-            if (d.ProjectId != projectId || !_nodes.ContainsKey(d.PredecessorNodeId) || !_nodes.ContainsKey(d.SuccessorNodeId))
-                throw new TaskGraphException($"dependency {d.Id} points outside this project's graph");
+        var links = new List<NodeDependency>();
+        foreach (var d in dependencies)
+        {
+            var from = _nodes.ContainsKey(d.PredecessorNodeId);
+            var to = _nodes.ContainsKey(d.SuccessorNodeId);
+            if (d.ProjectId == projectId && from && to && d.DependencyType == DependencyType.FinishToStart) { links.Add(d); continue; }
+            var problem = $"dependency {d.Id} cannot be read";
+            if (to) Fault(d.SuccessorNodeId, problem);
+            else if (from) Fault(d.PredecessorNodeId, problem);
+            if (!from || !to) _lost = true;
+        }
+        foreach (var (nodeId, problem) in faults ?? [])
+        {
+            if (nodeId != null && _nodes.ContainsKey(nodeId)) Fault(nodeId, problem);
+            else _lost = true;
+        }
 
-        _predecessors = _dependencies.ToLookup(d => d.SuccessorNodeId, d => d.PredecessorNodeId);
-        _successors = _dependencies.ToLookup(d => d.PredecessorNodeId, d => d.SuccessorNodeId);
+        _predecessors = links.ToLookup(d => d.SuccessorNodeId, d => d.PredecessorNodeId);
+        _successors = links.ToLookup(d => d.PredecessorNodeId, d => d.SuccessorNodeId);
         _openBlockers = blockers.Where(b => b.Status == BlockerStatus.Open).ToLookup(b => b.NodeId, b => b.Id);
+        foreach (var id in _faults.Keys.Concat(claimed))
+            foreach (var at in Ancestors(id).Select(a => a.Id).Prepend(id)) _unsound.Add(at);
     }
 
-    private Graph(Graph from, IReadOnlyDictionary<string, WorkState> work)
+    private Graph(Graph from, IReadOnlyDictionary<string, WorkState> work, IReadOnlyDictionary<string, CompletionMethod> completions)
     {
-        (_projectId, _nodes, _children, _dependencies) = (from._projectId, from._nodes, from._children, from._dependencies);
+        (_projectId, _nodes, _parents, _children) = (from._projectId, from._nodes, from._parents, from._children);
         (_predecessors, _successors, _openBlockers) = (from._predecessors, from._successors, from._openBlockers);
-        _work = work;
+        (_faults, _unsound, _lost) = (from._faults, from._unsound, from._lost);
+        (_work, _completions) = (work, completions);
     }
+
+    private void Fault(string nodeId, string problem)
+    {
+        if (!_faults.TryGetValue(nodeId, out var list)) _faults[nodeId] = list = [];
+        list.Add(problem);
+    }
+
+    /// <summary>What is wrong with what is stored for this node; empty for a sound one.</summary>
+    public IReadOnlyList<string> Problems(string nodeId) => _faults.TryGetValue(Get(nodeId).Id, out var list) ? list : [];
+
+    /// <summary>
+    /// Whether everything stored for the node and the nodes above it could be read. If not, what it waits for may not all be known.
+    /// </summary>
+    public bool IsReadable(string nodeId) => Ancestors(Get(nodeId).Id).Select(a => a.Id).Prepend(nodeId).All(id => !_faults.ContainsKey(id));
+
+    /// <summary>The id of the node this one hangs under; null for a top node and for one whose parent link does not fit.</summary>
+    public string? ParentOf(string nodeId) => _parents.GetValueOrDefault(Get(nodeId).Id);
+
+    /// <summary>Every node under this one, at any depth, parents before their children.</summary>
+    public IReadOnlyList<string> Subtree(string nodeId) => Descendants(Get(nodeId).Id).Select(n => n.Id).ToList();
 
     // ---------- changes ----------
 
@@ -72,13 +148,14 @@ public sealed class Graph
     {
         if (node.ProjectId != _projectId) throw new TaskGraphException("the node belongs to another project");
         if (_nodes.ContainsKey(node.Id)) throw new TaskGraphException("a node with this id already exists");
-        if (!Enum.IsDefined(node.NodeType)) throw new TaskGraphException("unknown node type");
+        if (node.NodeType.Rank() == 0) throw new TaskGraphException("unknown node type");
         CheckText(node.Name, node.Description);
         if (node.ParentNodeId != null)
         {
             var parent = Get(node.ParentNodeId);
             if (parent.NodeType == NodeType.Task) throw new TaskGraphException("a task cannot have children");
-            if (node.NodeType <= parent.NodeType) throw new TaskGraphException($"a {node.NodeType} cannot be placed under a {parent.NodeType}");
+            if (_faults.ContainsKey(parent.Id)) throw new TaskGraphException("the parent has unreadable data; nothing can be added under it");
+            if (node.NodeType.Rank() <= parent.NodeType.Rank()) throw new TaskGraphException($"a {node.NodeType} cannot be placed under a {parent.NodeType}");
         }
         CheckSiblingName(node.ParentNodeId, node.Name, null);
     }
@@ -128,8 +205,8 @@ public sealed class Graph
         }
         else
         {
-            if (_nodes[point.Id].ParentNodeId is { } p) yield return (p, true); // children finish before their parent
-            foreach (var s in _successors[point.Id]) yield return (s, false);   // a predecessor finishes before its successor starts
+            if (_parents.TryGetValue(point.Id, out var p)) yield return (p, true); // children finish before their parent
+            foreach (var s in _successors[point.Id]) yield return (s, false);      // a predecessor finishes before its successor starts
         }
     }
 
@@ -139,7 +216,7 @@ public sealed class Graph
     {
         var node = Get(nodeId);
         var lineage = Ancestors(nodeId).Prepend(node).ToList();
-        var waiting = lineage.SelectMany(n => _predecessors[n.Id]).Distinct().Where(p => !IsDone(p)).ToList();
+        var waiting = lineage.SelectMany(n => _predecessors[n.Id]).Distinct().Where(p => !IsEligible(p)).ToList();
         var blockers = lineage.SelectMany(n => _openBlockers[n.Id]).ToList();
         var status = node.NodeType == NodeType.Task ? TaskStatusOf(node, waiting.Count > 0) : ParentStatusOf(node, waiting.Count > 0);
         return new NodeState(status, waiting, blockers);
@@ -153,11 +230,14 @@ public sealed class Graph
     {
         var node = Get(nodeId);
         var state = State(nodeId);
+        var unfinished = state.WaitingOn.Where(id => !IsDone(id)).ToList();
         reason = node.NodeType != NodeType.Task ? "only a task can be started"
+            : !IsReadable(nodeId) ? "the task or a parent of it has unreadable data"
             : IsDeferred(nodeId) ? "the task or a parent of it is deferred"
             : state.BlockerIds.Count > 0 ? "the task or a parent of it has an open blocker"
             : IsDone(nodeId) ? "the task is already done"
-            : state.WaitingOn.Count > 0 ? "waiting for: " + string.Join(", ", state.WaitingOn.Select(id => _nodes[id].Name))
+            : unfinished.Count > 0 ? "waiting for: " + Names(unfinished)
+            : state.WaitingOn.Count > 0 ? "waiting for verification of: " + Names(state.WaitingOn)
             : "";
         return reason.Length == 0;
     }
@@ -174,17 +254,57 @@ public sealed class Graph
             .Where(n => n.NodeType == NodeType.Task && !IsDeferred(n.Id)).Select(n => n.Id).Distinct().ToList();
     }
 
+    public string Names(IEnumerable<string> ids) => string.Join(", ", ids.Select(id => _nodes[id].Name));
+
     private bool IsDeferred(string nodeId) => _nodes[nodeId].Deferred || Ancestors(nodeId).Any(a => a.Deferred);
 
     // Done depends only on the node and what is under it, never on dependencies, so this cannot recurse through a link.
     private bool IsDone(string nodeId)
     {
         var node = _nodes[nodeId];
-        if (IsDeferred(nodeId) || _openBlockers.Contains(nodeId)) return false;
+        if (_unsound.Contains(nodeId) || IsDeferred(nodeId) || _openBlockers.Contains(nodeId)) return false;
         if (node.NodeType == NodeType.Task) return Work(nodeId) == WorkState.Completed;
         var live = Children(nodeId).Where(c => !c.Deferred).ToList();
         return live.Count > 0 && live.All(c => IsDone(c.Id));
     }
+
+    /// <summary>
+    /// Whether what waits for this node may go on: it is done, and every task counted in it was confirmed by the platform's own git
+    /// checks. A completion taken on the Owner's word, or one whose record cannot be read, is done but unlocks nothing.
+    /// </summary>
+    public bool IsEligible(string nodeId) => IsDone(Get(nodeId).Id) && Counted(nodeId).All(t => MethodOf(t.Id) == CompletionMethod.VerifiedMerge);
+
+    /// <summary>
+    /// How a finished node was confirmed, the weakest of its tasks: unresolved before attested before verified. Null unless done.
+    /// </summary>
+    public CompletionMethod? CompletionOf(string nodeId)
+    {
+        if (!IsDone(Get(nodeId).Id)) return null;
+        var methods = Counted(nodeId).Select(t => MethodOf(t.Id)).ToList();
+        return methods.Contains(CompletionMethod.Unresolved) ? CompletionMethod.Unresolved
+            : methods.Contains(CompletionMethod.OwnerAttested) ? CompletionMethod.OwnerAttested
+            : CompletionMethod.VerifiedMerge;
+    }
+
+    /// <summary>Whether the node is a task, not deferred, whose open work item failed. A completed task has not failed.</summary>
+    public bool HasFailed(string nodeId) => Get(nodeId).NodeType == NodeType.Task && !IsDeferred(nodeId) && Work(nodeId) == WorkState.Failed;
+
+    /// <summary>The tasks under a node (not the node itself), whatever the node's own status is.</summary>
+    public TaskCounts CountsUnder(string nodeId)
+    {
+        var tasks = Descendants(Get(nodeId).Id).Where(n => n.NodeType == NodeType.Task).ToList();
+        var live = tasks.Where(t => !IsDeferred(t.Id)).ToList();
+        int Completed(CompletionMethod m) => live.Count(t => Work(t.Id) == WorkState.Completed && MethodOf(t.Id) == m);
+        return new TaskCounts(live.Count, Completed(CompletionMethod.VerifiedMerge), Completed(CompletionMethod.OwnerAttested),
+            Completed(CompletionMethod.Unresolved), live.Count(t => Work(t.Id) is WorkState.InProgress or WorkState.Verifying),
+            live.Count(t => Work(t.Id) == WorkState.Failed), tasks.Count - live.Count, !_lost && !_unsound.Contains(nodeId));
+    }
+
+    // The tasks a done node stands on: itself, or the live tasks under it.
+    private IEnumerable<DevelopmentNode> Counted(string nodeId) =>
+        Descendants(nodeId).Prepend(_nodes[nodeId]).Where(n => n.NodeType == NodeType.Task && !IsDeferred(n.Id));
+
+    private CompletionMethod MethodOf(string taskId) => _completions.TryGetValue(taskId, out var m) ? m : CompletionMethod.Unresolved;
 
     private NodeStatus TaskStatusOf(DevelopmentNode task, bool waiting)
     {
@@ -199,7 +319,7 @@ public sealed class Graph
             WorkState.AwaitingOwner => NodeStatus.AwaitingOwner,
             WorkState.AwaitingMerge => NodeStatus.AwaitingMerge,
             WorkState.Failed => NodeStatus.Failed,
-            _ => waiting ? NodeStatus.Locked : NodeStatus.Available,
+            _ => waiting || !IsReadable(task.Id) ? NodeStatus.Locked : NodeStatus.Available,
         };
     }
 
@@ -219,17 +339,20 @@ public sealed class Graph
 
     /// <summary>
     /// The tasks that would go from LOCKED to AVAILABLE if the remaining work of this node (the task itself, or every task under a parent
-    /// that is not deferred) were completed. Nothing changes: it is a question about the snapshot. Blockers and deferrals stay in force: a
-    /// node carrying an open blocker, or deferred, is never done, so links from it stay unsatisfied. Links from unblocked tasks under a
-    /// blocked parent are satisfied by completing them, even though the blocker stops that work being started today.
+    /// that is not deferred) were completed with verification. Work already completed without it stays as it is. Nothing changes: it is
+    /// a question about the snapshot. Blockers and deferrals stay in force: a node carrying an open blocker, or deferred, is never done,
+    /// so links from it stay unsatisfied. Links from unblocked tasks under a blocked parent are satisfied by completing them, even though
+    /// the blocker stops that work being started today.
     /// </summary>
     public IReadOnlyList<string> UnlockedBy(string nodeId)
     {
         var node = Get(nodeId);
         var work = _work.ToDictionary(w => w.Key, w => w.Value);
+        var completions = _completions.ToDictionary(c => c.Key, c => c.Value);
         foreach (var t in Descendants(nodeId).Prepend(node))
-            if (t.NodeType == NodeType.Task && !IsDeferred(t.Id)) work[t.Id] = WorkState.Completed;
-        var after = new Graph(this, work);
+            if (t.NodeType == NodeType.Task && !IsDeferred(t.Id) && Work(t.Id) != WorkState.Completed)
+                (work[t.Id], completions[t.Id]) = (WorkState.Completed, CompletionMethod.VerifiedMerge);
+        var after = new Graph(this, work, completions);
         return _nodes.Values.Where(n => n.NodeType == NodeType.Task && State(n.Id).Status == NodeStatus.Locked && after.State(n.Id).Status == NodeStatus.Available)
             .Select(n => n.Id).ToList();
     }
@@ -251,7 +374,7 @@ public sealed class Graph
         {
             // A parent cannot finish while a live child cannot, so whatever waits for the parent is held up too.
             var n = _nodes[id];
-            if (!n.Deferred && n.ParentNodeId is { } p && visited.Add(p))
+            if (!n.Deferred && ParentOf(id) is { } p && visited.Add(p))
             {
                 unfinishable.Enqueue(p);
                 if (!IsDeferred(p)) parents.Add(p);
@@ -275,7 +398,7 @@ public sealed class Graph
 
     private IEnumerable<DevelopmentNode> Ancestors(string id)
     {
-        for (var p = _nodes[id].ParentNodeId; p != null; p = _nodes[p].ParentNodeId) yield return _nodes[p];
+        while (_parents.TryGetValue(id, out var p)) yield return _nodes[id = p];
     }
 
     private IEnumerable<DevelopmentNode> Descendants(string id) => Children(id).SelectMany(c => Descendants(c.Id).Prepend(c));

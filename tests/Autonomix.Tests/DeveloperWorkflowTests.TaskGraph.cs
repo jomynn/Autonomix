@@ -424,7 +424,7 @@ public partial class DeveloperWorkflowTests
         var s = await SetupAsync(new FakeProvider());
         var first = await NodeAsync(s, "first");
         var second = await NodeAsync(s, "second");
-        await s.H.Get<TaskGraphStore>().AddDependencyAsync(first.Id, second.Id);
+        var link = await s.H.Get<TaskGraphStore>().AddDependencyAsync(first.Id, second.Id);
         var before = (await RepoFixture.GitAsync(s.Repo, "rev-parse", "HEAD")).Trim();
         var wi = await HandMadeAsync(s, first.Id);
         await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
@@ -444,7 +444,10 @@ public partial class DeveloperWorkflowTests
 
         Assert.Equal((squashed, CompletionMethod.OwnerAttested), (again.CompletedCommit, again.CompletionMethod!.Value));
         Assert.Equal(CompletionMethod.OwnerAttested, (await s.H.Get<TaskGraphStore>().ViewAsync(s.Project.Id)).Nodes.Single(n => n.Node.Id == first.Id).Completion);
-        await s.Svc.StartDeveloperAsync(next.Id);   // no longer refused
+        // Changed with NEXORA-DIM-01: this used to start. The new commit is taken on the Owner's word, and that unlocks nothing.
+        await RefusedAsync(() => s.Svc.StartDeveloperAsync(next.Id), "waiting for verification of: first");
+        await s.H.Get<TaskGraphStore>().RemoveDependencyAsync(link.Id);   // the Owner's recorded way on
+        await s.Svc.StartDeveloperAsync(next.Id);
     }
 
     [Theory]
@@ -457,8 +460,8 @@ public partial class DeveloperWorkflowTests
         var first = await NodeAsync(s, "first");
         var second = await NodeAsync(s, "second");
         var third = await NodeAsync(s, "third");
-        await s.H.Get<TaskGraphStore>().AddDependencyAsync(first.Id, second.Id);
-        await s.H.Get<TaskGraphStore>().AddDependencyAsync(second.Id, third.Id);
+        var one2 = await s.H.Get<TaskGraphStore>().AddDependencyAsync(first.Id, second.Id);
+        var two3 = await s.H.Get<TaskGraphStore>().AddDependencyAsync(second.Id, third.Id);
         var before = (await RepoFixture.GitAsync(s.Repo, "rev-parse", "HEAD")).Trim();
         async Task<WorkItem> Merged(string node, string content)
         {
@@ -489,10 +492,16 @@ public partial class DeveloperWorkflowTests
         }
 
         await s.Svc.ConfirmMergedAsync(one.Id, squashed);
+        // Changed with NEXORA-DIM-01: 'one' is now only attested, so 'two', which builds on it, cannot be confirmed again
+        // while the dependency stands.
+        await RefusedAsync(() => s.Svc.ConfirmMergedAsync(two.Id, squashed), "not all done and verified: first");
+        await s.H.Get<TaskGraphStore>().RemoveDependencyAsync(one2.Id);
         await s.Svc.ConfirmMergedAsync(two.Id, squashed);
 
+        await RefusedAsync(() => s.Svc.CreateWorkItemAsync(s.Project.Id, "t", "p", ["src"], nodeId: third.Id), "waiting for verification of: second");
+        await s.H.Get<TaskGraphStore>().RemoveDependencyAsync(two3.Id);
         var next = await s.Svc.CreateWorkItemAsync(s.Project.Id, "t", "p", ["src"], nodeId: third.Id);
-        await s.Svc.StartDeveloperAsync(next.Id);   // not refused
+        await s.Svc.StartDeveloperAsync(next.Id);
     }
 
     [Fact]

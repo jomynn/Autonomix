@@ -5,7 +5,8 @@ namespace Autonomix.Platform.Persistence;
 /// <summary>Marker for entity types registered into the shared database model (also by other modules).</summary>
 public interface IEntity { }
 
-public enum AgentRole { General, Developer, Reviewer }
+/// <summary><see cref="Unrecognized"/> is a stored value nothing wrote: it may use no tool.</summary>
+public enum AgentRole { General, Developer, Reviewer, Unrecognized }
 
 public enum AgentTaskStatus { Queued, Running, WaitingApproval, Succeeded, Failed, Cancelled, TimedOut, Interrupted }
 
@@ -13,10 +14,12 @@ public enum TaskKind { Chat, Developer, Review }
 
 public enum WorkspaceKind { Sandbox, Worktree }
 
-public enum ApprovalStatus { Pending, Approved, Rejected, Consumed, Expired }
+/// <summary><see cref="Unrecognized"/> is a stored value nothing wrote: it approves nothing.</summary>
+public enum ApprovalStatus { Pending, Approved, Rejected, Consumed, Expired, Unrecognized }
 
 /// <summary>What the platform knows about a statement. Never upgraded by an agent's own claim.</summary>
-public enum EvidenceKind { Claimed, Observed, Executed, Verified }
+/// <summary><see cref="Unrecognized"/> is a stored value nothing wrote. The record's hash then no longer matches, so verification fails.</summary>
+public enum EvidenceKind { Claimed, Observed, Executed, Verified, Unrecognized }
 
 /// <summary>What an agent may do. Role ceilings in the policy engine always apply on top.</summary>
 public sealed record Grants(
@@ -31,6 +34,7 @@ public sealed class AgentProfile : IEntity
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
+    [StrictText(AgentRole.Unrecognized)]
     public AgentRole Role { get; set; }
     public string Model { get; set; } = "";
     public string Instructions { get; set; } = "";
@@ -73,6 +77,8 @@ public sealed class Workspace : IEntity
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     public string RootPath { get; set; } = "";
+    /// <summary>A stored value nothing wrote reads as a worktree, which may never be written as a whole.</summary>
+    [StrictText(WorkspaceKind.Worktree)]
     public WorkspaceKind Kind { get; set; }
     public bool ReadOnly { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -84,6 +90,8 @@ public sealed class AgentTask : IEntity
     public string SessionId { get; set; } = "";
     public string AgentId { get; set; } = "";
     public string WorkspaceId { get; set; } = "";
+    /// <summary>A stored value nothing wrote reads as chat, which gets no review tools.</summary>
+    [StrictText(TaskKind.Chat)]
     public TaskKind Kind { get; set; }
     public string Prompt { get; set; } = "";
     /// <summary>JSON array of workspace-relative folders the task may write. "." means the whole sandbox workspace.</summary>
@@ -117,6 +125,7 @@ public sealed class Approval : IEntity
     public string ArgsJson { get; set; } = "";
     /// <summary>SHA-256 over task, workspace, tool and canonical arguments. The approval is valid for this hash only.</summary>
     public string ArgsHash { get; set; } = "";
+    [StrictText(ApprovalStatus.Unrecognized)]
     public ApprovalStatus Status { get; set; } = ApprovalStatus.Pending;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime ExpiresAt { get; set; }
@@ -129,6 +138,7 @@ public sealed class EvidenceRecord : IEntity
     /// <summary>Position in the hash chain, assigned by the evidence service.</summary>
     public long Id { get; set; }
     public string? TaskId { get; set; }
+    [StrictText(EvidenceKind.Unrecognized)]
     public EvidenceKind Kind { get; set; }
     public string Type { get; set; } = "";
     public string DataJson { get; set; } = "{}";

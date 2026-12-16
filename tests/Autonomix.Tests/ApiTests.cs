@@ -156,6 +156,17 @@ public class ApiTests : IClassFixture<ApiFixture>
         Assert.Contains("loopback", e.Message);
     }
 
+    [Theory]
+    [InlineData("Unrecognized")]
+    [InlineData(99)]
+    public async Task An_agent_cannot_be_saved_with_a_role_that_is_not_one(object role)
+    {
+        using var c = _f.Client();
+        var r = await c.PostAsJsonAsync("/api/agents", new { name = "Odd", role, model = "qwen2.5:7b", instructions = "x", grants = new { tools = Array.Empty<string>(), runProfiles = Array.Empty<string>(), approvalRequired = Array.Empty<string>() } });
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Contains("unknown role", await r.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task Default_agents_are_seeded_and_role_ceilings_are_enforced_on_save()
     {

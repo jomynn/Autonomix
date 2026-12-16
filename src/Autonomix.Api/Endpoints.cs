@@ -395,6 +395,7 @@ public static class Endpoints
         // answers a wrong method on a real endpoint with 405; only an empty 404 under /api is given a JSON body.
         KickoffEndpoints.Map(api);
         TaskGraphEndpoints.Map(api);
+        MapEndpoints.Map(api);
 
         app.Use(async (ctx, next) =>
         {

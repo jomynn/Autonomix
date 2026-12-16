@@ -1,0 +1,11 @@
+seeded: 500 nodes, 600 dependencies, 50 blockers, 300 work items, 100000 evidence records, chain ok=True
+/projects/{id}/map               p50      18 ms  p95      25 ms      354 KB  (worst of 3 runs of 100)
+/nodes/{id}                      p50       6 ms  p95      11 ms        1 KB  (worst of 3 runs of 100)
+/nodes/{id}/evidence             p50     129 ms  p95     158 ms        0 KB  (worst of 3 runs of 20)
+/nodes/{id}/evidence?includeChil p50      10 ms  p95      17 ms       14 KB  (worst of 3 runs of 20)
+/nodes/{id}/impact               p50      13 ms  p95      19 ms        0 KB  (worst of 3 runs of 30)
+/evidence/verify                                             p50     174 ms  p95     186 ms        0 KB  (worst of 1 runs of 10)
+page to tree, ms: 111, 110, 112, 113, 110 | rows shown at first: 25
+expanding everything: {"clicks":140,"ms":673,"rows":500}
+dependency view of 600 links, ms: 26 boxes: 346
+script errors: 0

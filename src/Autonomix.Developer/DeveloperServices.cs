@@ -17,6 +17,7 @@ public static class DeveloperServices
         s.AddSingleton<TeamService>();
         s.AddSingleton<WorkItemService>();
         s.AddSingleton<TaskGraph.TaskGraphStore>();
+        s.AddSingleton<Map.MapService>();
         s.AddSingleton<AuditService>();
         s.AddSingleton<ITaskListener>(sp => sp.GetRequiredService<WorkItemService>());
         s.AddSingleton<ITool, GetDiffTool>();

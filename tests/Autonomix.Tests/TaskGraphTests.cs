@@ -15,6 +15,7 @@ public class TaskGraphTests
         public readonly List<NodeDependency> Links = [];
         public readonly List<Blocker> Blockers = [];
         public readonly Dictionary<string, WorkState> Work = [];
+        public readonly Dictionary<string, CompletionMethod> Completions = [];
 
         public Build Add(string name, NodeType type, string? parent = null, bool deferred = false)
         {
@@ -35,8 +36,14 @@ public class TaskGraphTests
             return this;
         }
         public Build Set(string task, WorkState state) { Work[task] = state; return this; }
-        public Build Done(params string[] tasks) { foreach (var t in tasks) Work[t] = WorkState.Completed; return this; }
-        public Graph Graph() => new(P, Nodes, Links, Blockers, Work);
+        /// <summary>Completed and confirmed by the platform's git checks, the only kind of completion that unlocks anything.</summary>
+        public Build Done(params string[] tasks) => Completed(CompletionMethod.VerifiedMerge, tasks);
+        public Build Completed(CompletionMethod method, params string[] tasks)
+        {
+            foreach (var t in tasks) (Work[t], Completions[t]) = (WorkState.Completed, method);
+            return this;
+        }
+        public Graph Graph() => new(P, Nodes, Links, Blockers, Work, Completions);
         public NodeStatus Status(string node) => Graph().State(node).Status;
     }
 
@@ -84,12 +91,28 @@ public class TaskGraphTests
         Refused(() => g.CheckNewNode(foreign), "another project");
     }
 
+    // Replaces a test that expected one bad row to fail the whole project: it is now set aside, and nothing builds on it.
     [Fact]
-    public void Broken_stored_data_is_refused_rather_than_guessed_at()
+    public void Broken_stored_data_is_set_aside_and_never_counts_as_done()
     {
-        Refused(() => new Build().Task("t", "gone").Graph(), "parent that does not exist");
-        Refused(() => new Build().Task("a").Feature("f", "a").Graph(), "not below its parent");
-        Refused(() => new Build().Task("a").After("a", "gone").Graph(), "outside this project");
+        var orphan = new Build().Task("t", "gone").Task("fine").Done("t").Graph();
+        Assert.Equal(["its parent does not exist"], orphan.Problems("t"));
+        Assert.False(orphan.Complete);
+        Assert.False(orphan.IsEligible("t"));
+        Assert.True(orphan.CanStart("fine", out _));
+
+        var upside = new Build().Task("a").Task("ok", "a").Feature("f", "a").Module("m").Task("under", "m").Done("a", "under").Graph();
+        Assert.Equal(["it is not below its parent's type"], upside.Problems("f"));
+        Assert.Null(upside.ParentOf("f"));
+        Assert.False(upside.IsEligible("a"));        // the node that claims the bad child
+        Assert.True(upside.IsEligible("m"));         // an unrelated one
+
+        var dangling = new Build().Task("a").Task("b").After("a", "gone").Graph();
+        Assert.Contains("cannot be read", dangling.Problems("a").Single());
+        Assert.False(dangling.CanStart("a", out var why));
+        Assert.Contains("unreadable", why);
+        Assert.True(dangling.CanStart("b", out _));
+
         Refused(() => new Graph("p2", new Build().Task("a").Nodes, [], []), "another project");
     }
 

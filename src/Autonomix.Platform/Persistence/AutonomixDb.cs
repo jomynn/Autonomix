@@ -63,6 +63,11 @@ public sealed class AutonomixDb : DbContext
     {
         foreach (var t in _registry.Types) b.Entity(t);
 
+        foreach (var property in b.Model.GetEntityTypes().SelectMany(e => e.GetProperties()))
+            if (property.PropertyInfo?.GetCustomAttributes(typeof(StrictTextAttribute), false).FirstOrDefault() is StrictTextAttribute strict)
+                property.SetValueConverter((Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter)Activator.CreateInstance(
+                    typeof(StrictTextConverter<>).MakeGenericType(property.ClrType), strict.Fallback)!);
+
         b.Entity<EvidenceRecord>(e =>
         {
             e.Property(x => x.Id).ValueGeneratedNever();
