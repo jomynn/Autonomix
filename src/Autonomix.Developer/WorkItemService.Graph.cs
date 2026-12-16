@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Autonomix.Developer.TaskGraph;
 using Autonomix.Platform.Persistence;
@@ -116,15 +117,24 @@ public sealed partial class WorkItemService
     /// cleared (the evidence log keeps it). The automatic steps of a run already under way leave it alone: a decision made during the
     /// run must survive it.
     /// </summary>
-    // Which run of each work item began last, so that undoing one cannot write over a later one. Only needed while the process
-    // that began the run is alive.
-    private readonly Dictionary<string, long> _lastRun = [];
-    private long _runs;
+    // One run of a work item starts, or is verified, at a time. Otherwise two requests could launch two agents in one worktree, or
+    // undoing a run that did not happen could write over another. Only needed while this process runs, so kept in memory: after a
+    // crash nothing is held.
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _busy = new();
 
-    /// <summary>A run that has begun. <c>Cleared</c> is the work item as it was, if beginning it cleared the Owner's decision.</summary>
-    private sealed record Run(long Number, WorkItem? Cleared);
+    /// <summary>A request is refused while the work item is busy. The automatic pipeline waits: it has no one to tell.</summary>
+    private async Task<T> AloneAsync<T>(string workItemId, RunBy by, Func<Task<T>> action, CancellationToken ct)
+    {
+        var turn = _busy.GetOrAdd(workItemId, _ => new SemaphoreSlim(1, 1));
+        if (by == RunBy.Pipeline) await turn.WaitAsync(ct);
+        else if (!await turn.WaitAsync(0, ct))
+            throw new WorkItemException("this work item is already being started or verified; try again when that has finished");
+        try { return await action(); }
+        finally { turn.Release(); }
+    }
 
-    private Task<Run> BeginRunAsync(string workItemId, RunBy by, Action<WorkItem> change, CancellationToken ct) => InTurnAsync(async () =>
+    /// <returns>The work item as it was, if the Owner's decision on it was cleared; otherwise null.</returns>
+    private Task<WorkItem?> BeginRunAsync(string workItemId, RunBy by, Action<WorkItem> change, CancellationToken ct) => InTurnAsync<WorkItem?>(async () =>
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         if (by != RunBy.Pipeline || wi.CompletedAt != null) RequireOpen(wi);
@@ -132,21 +142,19 @@ public sealed partial class WorkItemService
         if (by != RunBy.Owner || wi.OwnerDecision == null)
         {
             await UpdateAsync(workItemId, change, ct);
-            return new Run(_lastRun[workItemId] = ++_runs, null);
+            return null;
         }
         await UpdateRecordedAsync(workItemId, w => { change(w); w.OwnerDecision = null; w.OwnerNote = null; w.AcceptedDiffSha = null; },
             "owner_decision_cleared", wi.DeveloperTaskId, new { wi.Id, was = wi.OwnerDecision, diffSha = wi.AcceptedDiffSha }, ct);
-        return new Run(_lastRun[workItemId] = ++_runs, wi);
+        return wi;
     }, ct);
 
     /// <summary>
     /// Undoes the start of a run that did not happen. A cleared decision is put back and recorded, unless the Owner has decided again
-    /// in the meantime. Does nothing if another run has begun since.
+    /// in the meantime.
     /// </summary>
-    private Task UndoRunAsync(string workItemId, Run run, Action<WorkItem> change) => InTurnAsync(async () =>
+    private Task UndoRunAsync(string workItemId, WorkItem? before, Action<WorkItem> change) => InTurnAsync(async () =>
     {
-        if (_lastRun.GetValueOrDefault(workItemId) != run.Number) return false;
-        var before = run.Cleared;
         var now = await GetAsync(workItemId) ?? throw new WorkItemException("unknown work item");
         if (before == null || now.OwnerDecision != null) await UpdateAsync(workItemId, change);
         else await UpdateRecordedAsync(workItemId, w => { change(w); Restore(w, before); }, "owner_decision_restored", before.DeveloperTaskId,

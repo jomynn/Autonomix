@@ -585,4 +585,42 @@ public partial class DeveloperWorkflowTests
         await File.WriteAllTextAsync(Path.Combine(wi.WorktreePath, "src", ".DS_Store"), "x");
         await RefusedAsync(() => s.Svc.ConfirmMergedAsync(wi.Id), "src/.DS_Store");
     }
+
+    [Fact]
+    public async Task A_pipeline_that_cannot_verify_fails_the_item_instead_of_leaving_it_developing()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        using var _ = s.H;
+        var wi = await HandMadeAsync(s, null);
+        await SetAsync(s, wi.Id, w => { w.Status = WorkItemStatus.Developing; w.DeveloperTaskId = "finished"; });
+        s.H.Get<IOptions<AutonomixOptions>>().Value.RunProfiles.Clear();
+
+        await s.Svc.OnFinishedAsync(new AgentTask { Id = "finished", WorkItemId = wi.Id, Kind = TaskKind.Developer, Status = AgentTaskStatus.Succeeded },
+            CancellationToken.None);
+
+        var after = (await s.Svc.GetAsync(wi.Id))!;
+        Assert.Equal(WorkItemStatus.Failed, after.Status);
+        Assert.Contains("profile no longer exists", after.Note);
+    }
+
+    [DockerFact]
+    public async Task One_run_of_a_work_item_at_a_time_and_the_pipeline_waits_its_turn()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        using var _ = s.H;
+        var wi = await HandMadeAsync(s, null);
+        await SetAsync(s, wi.Id, w => w.DeveloperTaskId = "finished");
+
+        var first = s.Svc.VerifyAsync(wi.Id);
+        await RefusedAsync(() => s.Svc.VerifyAsync(wi.Id), "already being started or verified");
+        await RefusedAsync(() => s.Svc.StartReviewAsync(wi.Id), "already being started or verified");
+        await RefusedAsync(() => s.Svc.StartDeveloperAsync(wi.Id), "already being started or verified");
+        var pipeline = s.Svc.OnFinishedAsync(new AgentTask { Id = "finished", WorkItemId = wi.Id, Kind = TaskKind.Developer, Status = AgentTaskStatus.Succeeded },
+            CancellationToken.None);
+
+        await first;
+        await pipeline;
+        await using var db = await s.H.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
+        Assert.Equal(2, await db.Evidence.CountAsync(e => e.Type == "verification_passed" || e.Type == "verification_failed"));
+    }
 }
