@@ -221,7 +221,7 @@ A project can be broken into modules, capabilities, features, sub-features and t
 | `POST /blockers/{id}/resolve` | `{ "note", "evidenceIds"? }` | resolve, saying how the criteria were met |
 | `POST /blockers/{id}/evidence` | `{ "evidenceId" }` | attach an evidence record |
 | `GET /projects/{id}/map` | | the NEXORA Map: every node with status, completion state, task counts (with whether they are complete) and dependencies |
-| `GET /nodes/{id}?take=&before=` | | one node: description, blockers here and above, work items with their agent runs |
+| `GET /nodes/{id}?take=&before=` | | one node: description, blockers here and above, work items with their agent runs, and `unreadableWorkItems` (ids of linked items whose stored data cannot be read) |
 | `GET /nodes/{id}/evidence?includeChildren=&take=&before=` | | records tied to the node by ids and stored links, each with how it is tied (`Chain`, `Table`, `Cited`) |
 
 Node status: `Deferred`, `Blocked`, `Done`, `InProgress`, `Verifying`, `AwaitingOwner`, `AwaitingMerge`, `Failed`, `Locked` (a prerequisite is not done and verified), `Available`, `Planned` (a parent with nothing to start).

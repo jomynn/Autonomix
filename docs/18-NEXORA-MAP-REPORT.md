@@ -4,15 +4,15 @@ Date: 2026-12-16. For the Project Owner and the independent auditor.
 
 ## Executive summary
 
-The five-level hierarchy, the strict completion rules and the read-only NEXORA Map are implemented and tested. Nothing has been pushed, merged or deployed, and no operational data was read or changed.
+The five-level hierarchy, the strict completion rules and the read-only NEXORA Map are implemented and tested. The branch is pushed as draft pull request #25. Nothing has been merged or deployed, and no operational data was read or changed.
 
 | Item | Value |
 |---|---|
 | Worktree | `/Volumes/External/Autonomix-map` |
 | Branch | `feature/nexora-map` |
 | Starting commit | `4a4668220f3848e1679b6e0bf9cfa5a1950ab195` (`main`) |
-| Final code commit | `87e07143679181a1419b2a9430061e5c56a3241a` (this report and its evidence files are committed on top of it) |
-| Code and test files changed | 37 (2,390 lines added, 87 removed) |
+| Final code commit | `5e1a22c00c0e5b19d3aee5381be17879002c9b43` |
+| Code and test files changed | 38 (2,625 lines added, 93 removed) |
 
 Three things the Owner should know before merging:
 
@@ -31,7 +31,8 @@ Three things the Owner should know before merging:
 | What unlocks | Done **and** every counted task verified. A parent is only as verified as its weakest task. |
 | Confirmation | Prerequisites are checked again, in the graph and in git, while the graph's write lock is held. A refusal is recorded as `graph.confirm_refused`. |
 | Blockers on the confirmed task itself | Do not refuse confirmation: it records what was merged. The task still shows Blocked and unlocks nothing. |
-| Bad stored rows | Set aside and marked on their node. That node and its ancestors are never done, and counts are reported as incomplete. |
+| Bad stored rows | Marked on their node. A node, dependency or blocker with an unreadable value is kept, so what it holds back stays held back; a work item that cannot be read is left out and named. That node and its ancestors are never done, and counts are reported as incomplete. |
+| Unreadable work item status | No run that ends later, and no other write, replaces it. |
 | Strict enum reading | Only the exact stored name is accepted. Anything else reads as the value that grants nothing. |
 | Map reads | Three GET routes, each from one database snapshot. Status, counts and eligibility come from the same graph code the rest of the app uses. |
 | Evidence attribution | By ids inside records and by stored links only, each labelled Chain, Table or Cited. |
@@ -87,10 +88,11 @@ One new page, `NEXORA Map`, at `/nexora-map`, with one new menu item. The Dashbo
 | Check | Result | Evidence |
 |---|---|---|
 | Backend baseline at the starting commit | PASS, 543 of 543 | `dotnet test tests/Autonomix.Tests` |
-| Backend at the final code commit | 608 of 608 passed in 13 of 14 full runs; see below | same command |
+| Backend at the final code commit | PASS, 621 of 621, one full run | same command |
 | Compiler warnings | 12, the same as the baseline | clean `--no-incremental` build |
 | Web type check and production build | PASS | `npm run build` |
 | Web unit tests | PASS, 15 of 15 | `npm test` |
+| Upgrade, browser and performance runs | run before the second review's fixes, not repeated | see the three rows below |
 | Upgrade of a database made by the old build | PASS, 11 of 11 | `evidence-nexora-dim-01/upgrade.txt` |
 | Browser checks in headless Chrome | PASS, 31 of 31 | `evidence-nexora-dim-01/browser.txt` and screenshots |
 | Performance at target size | PASS | `evidence-nexora-dim-01/performance.txt` |
@@ -99,7 +101,7 @@ One new page, `NEXORA Map`, at `/nexora-map`, with one new menu item. The Dashbo
 | Concurrency under sustained load | NOT RUN | one deterministic lock test only |
 | Pilot | NOT RUN | not authorized |
 
-**One unexplained failure.** The first run of the final code had 1 failure out of 608. The test's name was not captured. The next 13 runs all passed. It is not known whether the failing test is old or new. Container tests have timed out intermittently before this work, but that is not shown to be the cause here.
+**One unexplained failure.** At an earlier commit (`87e0714`, 608 tests), 1 of 14 full runs had one failure, and the test's name was not captured. During the second review, a run of a deliberately broken copy took about 20 minutes and failed `Developer_fixes_bug_platform_verifies_reviewer_passes_and_the_Owner_decides`; its message was not captured, and it is not known whether the two are the same failure. Container tests have timed out intermittently before this work, but that is not shown to be the cause here.
 
 Tests changed because the policy changed: two workflow tests expected an attested completion to unlock dependents, one test expected a single bad row to fail the whole graph, and some fixtures faked a completion by setting only the completion date. Each changed test says why.
 
@@ -113,6 +115,10 @@ A second agent reviewed the diff without having written it. It found no critical
 4. An evidence conflict showed from only one of the two nodes.
 5. A damaged agent role widened what the agent could use (older than this branch).
 6. An incomplete count could print as zero, and a linked deep node stayed hidden.
+
+A further agent then re-checked those fixes. Five held. The third did not fully: the automatic pipeline could still overwrite an unrecognized status, which is now fixed. It also found that one bad value on a node, dependency or blocker row failed the whole graph, and that the Work tab said no work item had been linked when the only one could not be read. Both are fixed, and each new backend test fails when its fix is removed.
+
+Still not covered by any test: the detail panel reload, the Overview failed count and opening the tree to a linked node (items 1 and 6), and the new Work tab message. None of the four was run in a browser after its change.
 
 This was not a penetration test. The independent audit is still to be done.
 
@@ -141,7 +147,9 @@ On seeded data (500 nodes, 600 dependencies, 50 blockers, 300 work items, 100,00
 
 ## Known limitations
 
-- An unreadable date on a node, blocker or dependency row still fails that project's graph. Only work item rows are isolated. Other work item lists still fail on such a row.
+- Changing a damaged node, dependency or blocker through the API still fails with HTTP 500; it has to be repaired in the database.
+- Work item lists outside the graph, the blocker list's attached records and agent runs still fail on an unreadable value.
+- An agent with a damaged role shows the wrong role on the Agents page and cannot be saved.
 - The evidence route reads the log from newest to oldest, so its cost grows with the log. There is no index on the work item's node.
 - The map route returns every node at once.
 - Evidence written before a work item was linked may not appear.
