@@ -92,9 +92,9 @@ One new page, `NEXORA Map`, at `/nexora-map`, with one new menu item. The Dashbo
 | Compiler warnings | 12, the same as the baseline | clean `--no-incremental` build |
 | Web type check and production build | PASS | `npm run build` |
 | Web unit tests | PASS, 15 of 15 | `npm test` |
-| Upgrade, browser and performance runs | run before the second review's fixes, not repeated | see the three rows below |
+| Upgrade and performance runs | run before the second review's fixes, not repeated | see those rows below |
 | Upgrade of a database made by the old build | PASS, 11 of 11 | `evidence-nexora-dim-01/upgrade.txt` |
-| Browser checks in headless Chrome | PASS, 31 of 31 | `evidence-nexora-dim-01/browser.txt` and screenshots |
+| Browser checks in headless Chrome, build of `8b1c684` | PASS, 31 of 31 and 13 of 13 | `evidence-nexora-dim-01/browser.txt`; the screenshots are from the earlier run |
 | Performance at target size | PASS | `evidence-nexora-dim-01/performance.txt` |
 | Runs with a real local model | NOT RUN | agent runs in tests use a fake provider |
 | Browsers other than Chrome; screen reader | NOT RUN | |
@@ -118,7 +118,7 @@ A second agent reviewed the diff without having written it. It found no critical
 
 A further agent then re-checked those fixes. Five held. The third did not fully: the automatic pipeline could still overwrite an unrecognized status, which is now fixed. It also found that one bad value on a node, dependency or blocker row failed the whole graph, and that the Work tab said no work item had been linked when the only one could not be read. Both are fixed, and each new backend test fails when its fix is removed.
 
-Still not covered by any test: the detail panel reload, the Overview failed count and opening the tree to a linked node (items 1 and 6), and the new Work tab message. None of the four was run in a browser after its change.
+The detail panel reload, the Overview failed count, opening the tree to a linked node (items 1 and 6) and the new Work tab message have no test in the repository's test suites. A separate browser script (`ui2.mjs`) checks all four, and its checks fail when the fixes are removed. It is run by hand.
 
 This was not a penetration test. The independent audit is still to be done.
 
