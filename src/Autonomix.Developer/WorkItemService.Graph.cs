@@ -116,22 +116,43 @@ public sealed partial class WorkItemService
     /// cleared (the evidence log keeps it). The automatic steps of a run already under way leave it alone: a decision made during the
     /// run must survive it.
     /// </summary>
-    private Task<bool> BeginRunAsync(string workItemId, RunBy by, Action<WorkItem> change, CancellationToken ct) => InTurnAsync(async () =>
+    // Which run of each work item began last, so that undoing one cannot write over a later one. Only needed while the process
+    // that began the run is alive.
+    private readonly Dictionary<string, long> _lastRun = [];
+    private long _runs;
+
+    /// <summary>A run that has begun. <c>Cleared</c> is the work item as it was, if beginning it cleared the Owner's decision.</summary>
+    private sealed record Run(long Number, WorkItem? Cleared);
+
+    private Task<Run> BeginRunAsync(string workItemId, RunBy by, Action<WorkItem> change, CancellationToken ct) => InTurnAsync(async () =>
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         if (by != RunBy.Pipeline || wi.CompletedAt != null) RequireOpen(wi);
         RequireUndecidedForToken(wi, by);
-        var cleared = by == RunBy.Owner && wi.OwnerDecision != null;
-        await UpdateAsync(workItemId, w =>
+        if (by != RunBy.Owner || wi.OwnerDecision == null)
         {
-            change(w);
-            if (cleared) { w.OwnerDecision = null; w.OwnerNote = null; w.AcceptedDiffSha = null; }
-        }, ct);
-        if (cleared)
-            await _evidence.AppendAsync(EvidenceKind.Observed, "owner_decision_cleared", wi.DeveloperTaskId,
-                new { wi.Id, was = wi.OwnerDecision, diffSha = wi.AcceptedDiffSha }, ct);
-        return cleared;
+            await UpdateAsync(workItemId, change, ct);
+            return new Run(_lastRun[workItemId] = ++_runs, null);
+        }
+        await UpdateRecordedAsync(workItemId, w => { change(w); w.OwnerDecision = null; w.OwnerNote = null; w.AcceptedDiffSha = null; },
+            "owner_decision_cleared", wi.DeveloperTaskId, new { wi.Id, was = wi.OwnerDecision, diffSha = wi.AcceptedDiffSha }, ct);
+        return new Run(_lastRun[workItemId] = ++_runs, wi);
     }, ct);
+
+    /// <summary>
+    /// Undoes the start of a run that did not happen. A cleared decision is put back and recorded, unless the Owner has decided again
+    /// in the meantime. Does nothing if another run has begun since.
+    /// </summary>
+    private Task UndoRunAsync(string workItemId, Run run, Action<WorkItem> change) => InTurnAsync(async () =>
+    {
+        if (_lastRun.GetValueOrDefault(workItemId) != run.Number) return false;
+        var before = run.Cleared;
+        var now = await GetAsync(workItemId) ?? throw new WorkItemException("unknown work item");
+        if (before == null || now.OwnerDecision != null) await UpdateAsync(workItemId, change);
+        else await UpdateRecordedAsync(workItemId, w => { change(w); Restore(w, before); }, "owner_decision_restored", before.DeveloperTaskId,
+            new { before.Id, decision = before.OwnerDecision, diffSha = before.AcceptedDiffSha }, CancellationToken.None);
+        return true;
+    }, CancellationToken.None);
 
     // ---------- linking ----------
 
@@ -140,7 +161,8 @@ public sealed partial class WorkItemService
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         if (wi.NodeId != null) throw new WorkItemException("this work item is already linked to a task");
-        if (wi.Status is WorkItemStatus.Developing or WorkItemStatus.Verifying or WorkItemStatus.Reviewing)
+        // A verification that has finished leaves the status at Verifying until a review starts: that is not a run.
+        if (wi.Status is WorkItemStatus.Developing or WorkItemStatus.Reviewing || (wi.Status == WorkItemStatus.Verifying && wi.VerificationPassed == null))
             throw new WorkItemException($"work item is {wi.Status}; link it when it is not running");
         if (wi.OwnerDecision == "rejected") throw new WorkItemException("a rejected work item cannot be linked");
         if (wi.CompletedAt != null) throw new WorkItemException("a completed work item cannot be linked: it would finish the task without passing the gate");
@@ -184,12 +206,15 @@ public sealed partial class WorkItemService
                     throw new WorkItemException("the accepted change was not recorded, so it cannot be checked: accept the work item again, or name the commit yourself");
                 if (!Directory.Exists(wi.WorktreePath))
                     throw new WorkItemException("the work item's worktree no longer exists, so its change cannot be checked: name the commit yourself");
-                if (!await _git.IsCleanAsync(wi.WorktreePath, ct))
-                    throw new WorkItemException("the worktree has uncommitted changes; commit them on the work item's branch first");
+                var uncommitted = await _git.UncommittedAsync(wi.WorktreePath, ct);
+                if (uncommitted.Length > 0)
+                    throw new WorkItemException("the worktree has uncommitted changes (" + string.Join(", ", uncommitted.Take(10)) +
+                        "); commit them on the work item's branch first, or delete what does not belong, such as .DS_Store");
                 commit = await _git.HeadAsync(wi.WorktreePath, ct);
                 if (commit == wi.BaseCommit) throw new WorkItemException("nothing has been committed on the work item's branch");
                 if (await _git.CommitDiffShaAsync(wi.WorktreePath, wi.BaseCommit, commit, ct) != wi.AcceptedDiffSha)
-                    throw new WorkItemException("the committed change is not the one that was accepted");
+                    throw new WorkItemException("the committed change is not the one that was accepted (a file your own git ignores, " +
+                        "such as .DS_Store, may have been part of the accepted change)");
                 if (!await _git.IsAncestorAsync(repo, commit, baseHead, ct))
                     throw new WorkItemException($"the commit is not in {project.BaseRef} yet; merge it, or for a squash or rebase name the resulting commit");
             }

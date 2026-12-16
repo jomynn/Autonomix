@@ -527,4 +527,62 @@ public partial class DeveloperWorkflowTests
         Assert.Null(after.NodeId);
         Assert.Null(after.CompletedAt);
     }
+
+    [Fact]
+    public async Task The_accepted_change_is_recognised_however_long_git_abbreviates_ids()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        using var _ = s.H;
+        var wi = await HandMadeAsync(s, null);
+        await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+        await CommitAsync(wi);
+        await MergeAsync(s, wi);
+        await RepoFixture.GitAsync(s.Repo, "config", "core.abbrev", "20");   // as a grown repository would
+
+        await s.Svc.ConfirmMergedAsync(wi.Id);
+    }
+
+    [Fact]
+    public async Task A_verification_that_cannot_run_leaves_the_decision_in_place()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        using var _ = s.H;
+        var wi = await HandMadeAsync(s, null);
+        await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+        var before = (await s.Svc.GetAsync(wi.Id))!;
+        var profiles = s.H.Get<IOptions<AutonomixOptions>>().Value.RunProfiles;
+        var image = profiles[0].Image;
+        profiles[0].Image = "autonomix-test/no-such-image";
+
+        await Assert.ThrowsAnyAsync<WorkItemException>(() => s.Svc.VerifyAsync(wi.Id));
+        var after = (await s.Svc.GetAsync(wi.Id))!;
+        Assert.Equal((before.Status, "accepted", before.AcceptedDiffSha), (after.Status, after.OwnerDecision, after.AcceptedDiffSha));
+        await using (var db = await s.H.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync())
+            Assert.Equal(["owner_decision_cleared", "owner_decision_restored"], (await db.Evidence.OrderBy(e => e.Id).Select(e => e.Type).ToListAsync())
+                .Where(t => t.StartsWith("owner_decision_")));
+
+        profiles[0].Image = image;
+        profiles.Clear();                                                    // no such profile at all
+        await RefusedAsync(() => s.Svc.VerifyAsync(wi.Id), "profile no longer exists");
+        Assert.Equal("accepted", (await s.Svc.GetAsync(wi.Id))!.OwnerDecision);
+    }
+
+    [Fact]
+    public async Task An_item_verified_by_hand_can_be_linked_and_uncommitted_files_are_named()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        using var _ = s.H;
+        var task = await NodeAsync(s, "task");
+        var wi = await HandMadeAsync(s, null);
+        await SetAsync(s, wi.Id, w => { w.Status = WorkItemStatus.Verifying; w.VerificationPassed = null; });
+        await RefusedAsync(() => s.Svc.LinkNodeAsync(wi.Id, task.Id), "not running");
+        await SetAsync(s, wi.Id, w => w.VerificationPassed = true);
+        await s.Svc.LinkNodeAsync(wi.Id, task.Id);
+
+        await SetAsync(s, wi.Id, w => w.Status = WorkItemStatus.ReadyForOwner);
+        await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+        await CommitAsync(wi);
+        await File.WriteAllTextAsync(Path.Combine(wi.WorktreePath, "src", ".DS_Store"), "x");
+        await RefusedAsync(() => s.Svc.ConfirmMergedAsync(wi.Id), "src/.DS_Store");
+    }
 }

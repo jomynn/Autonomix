@@ -214,7 +214,7 @@ public sealed partial class WorkItemService : ITaskListener
 
         // The id and status are recorded BEFORE the task exists, so a fast task cannot finish ahead of them.
         var taskId = Guid.NewGuid().ToString("N");
-        var cleared = await BeginRunAsync(wi.Id, by, w =>
+        var run = await BeginRunAsync(wi.Id, by, w =>
         {
             w.DeveloperTaskId = taskId; w.Status = WorkItemStatus.Developing; w.Note = null;
             w.VerificationJson = null; w.VerificationPassed = null; w.VerifiedDiffSha = null;
@@ -227,7 +227,7 @@ public sealed partial class WorkItemService : ITaskListener
         }
         catch
         {
-            await UpdateAsync(wi.Id, w => { w.Status = wi.Status; w.DeveloperTaskId = wi.DeveloperTaskId; if (cleared) Restore(w, wi); }, CancellationToken.None);
+            await UndoRunAsync(wi.Id, run, w => { w.Status = wi.Status; w.DeveloperTaskId = wi.DeveloperTaskId; });
             throw;
         }
     }
@@ -253,40 +253,53 @@ public sealed partial class WorkItemService : ITaskListener
             hidden = await _git.IgnoredFilesAsync(wi.WorktreePath, ct);
         }
         catch (GitException e) { throw new WorkItemException("the worktree cannot be read: " + e.Message); }
-        await BeginRunAsync(wi.Id, by, w => w.Status = WorkItemStatus.Verifying, ct);
+        var profile = _runner.Find(project.VerifyProfile) ?? throw new WorkItemException("verification profile no longer exists");
+        var run = await BeginRunAsync(wi.Id, by, w => { w.Status = WorkItemStatus.Verifying; w.VerificationPassed = null; }, ct);
 
         var roots = wi.GetWriteRoots();
         var outOfScope = diff.Files.Where(f => !PathGuard.InsideWriteRoots(f, roots)).ToArray();
 
-        var profile = _runner.Find(project.VerifyProfile) ?? throw new WorkItemException("verification profile no longer exists");
-        ContainerRun run;
-        try { run = await _runner.RunAsync(profile, wi.WorktreePath, wi.DeveloperTaskId, ct); }
-        catch (ContainerException e)
+        ContainerRun ran;
+        try
         {
-            await UpdateAsync(wi.Id, w => { w.Status = WorkItemStatus.Failed; w.Note = "verification could not run: " + e.Message; }, ct);
-            await _evidence.AppendAsync(EvidenceKind.Observed, "verification_unavailable", wi.DeveloperTaskId, new { wi.Id, error = e.Message }, ct);
-            throw new WorkItemException("verification could not run: " + e.Message);
+            ran = await _runner.RunAsync(profile, wi.WorktreePath, wi.DeveloperTaskId, ct);
+            if (ran.Cancelled) throw new OperationCanceledException("the verification was cancelled");
+        }
+        catch (Exception e)
+        {
+            // Nothing was verified, so an accept or reject that beginning the run cleared still stands.
+            // An item still marked as being developed or reviewed has no run left to move it on, so it is failed rather than put back.
+            var failed = (e is ContainerException && run.Cleared == null) || wi.Status is WorkItemStatus.Developing or WorkItemStatus.Reviewing;
+            await UndoRunAsync(wi.Id, run, w =>
+            {
+                w.Status = failed ? WorkItemStatus.Failed : wi.Status;
+                w.VerificationPassed = wi.VerificationPassed;
+                w.Note = "verification could not run: " + e.Message;
+            });
+            await _evidence.AppendAsync(EvidenceKind.Observed, "verification_unavailable", wi.DeveloperTaskId, new { wi.Id, error = e.Message }, CancellationToken.None);
+            if (e is ContainerException) throw new WorkItemException("verification could not run: " + e.Message);
+            throw;
         }
 
-        var totals = TestResultParser.Parse(run.Combined);
+        var totals = TestResultParser.Parse(ran.Combined);
         var hasChanges = diff.Files.Length > 0;
         var inScope = outOfScope.Length == 0;
         var nothingHidden = hidden.Length == 0;
-        var testsClean = TestResultParser.IsCleanPass(run.ExitCode, run.TimedOut, totals);
+        var testsClean = TestResultParser.IsCleanPass(ran.ExitCode, ran.TimedOut, totals);
         var failures = new List<string>();
         if (!hasChanges) failures.Add("the developer changed nothing");
         if (!inScope) failures.Add("files changed outside the allowed folders: " + string.Join(", ", outOfScope.Take(10)));
         if (!nothingHidden) failures.Add("ignored files exist in the worktree and are not visible in the diff: " + string.Join(", ", hidden.Take(10)));
-        if (!testsClean) failures.Add(run.TimedOut ? "the test run timed out"
+        if (!testsClean) failures.Add(ran.TimedOut ? "the test run timed out"
             : totals == null ? "no test totals could be read from the run"
             : totals.Total == 0 ? "no tests ran"
-            : $"tests did not pass cleanly (exit {run.ExitCode}, {totals.Failed} failed, {totals.Skipped} skipped)");
+            : $"tests did not pass cleanly (exit {ran.ExitCode}, {totals.Failed} failed, {totals.Skipped} skipped)");
 
         var passed = failures.Count == 0;
-        var tail = Redactor.Redact(run.Combined);
-        var report = new VerificationReport(diff.Sha, diff.Files, outOfScope, hidden, run.ExitCode, run.TimedOut,
+        var tail = Redactor.Redact(ran.Combined);
+        var report = new VerificationReport(diff.Sha, diff.Files, outOfScope, hidden, ran.ExitCode, ran.TimedOut,
             totals?.Passed, totals?.Failed, totals?.Skipped, totals?.Total, totals?.Framework ?? "unknown",
-            run.Ms, run.RunId, run.SnapshotSha, run.ImageId, hasChanges, inScope, nothingHidden, testsClean, passed,
+            ran.Ms, ran.RunId, ran.SnapshotSha, ran.ImageId, hasChanges, inScope, nothingHidden, testsClean, passed,
             failures.ToArray(), tail.Length <= 2500 ? tail : "…" + tail[^2500..]);
 
         // "Verified" is written only here, by the platform, and only when every gate held.
@@ -361,7 +374,7 @@ public sealed partial class WorkItemService : ITaskListener
                 "You can read files and the diff. You cannot change anything. Finish by calling submit_review once.");
 
         var taskId = Guid.NewGuid().ToString("N");
-        var cleared = await BeginRunAsync(wi.Id, by, w => { w.ReviewerTaskId = taskId; w.Status = WorkItemStatus.Reviewing; w.ReviewVerdict = null; w.ReviewSummary = null; w.ReviewFindings = null; w.ReviewedDiffSha = null; }, ct);
+        var run = await BeginRunAsync(wi.Id, by, w => { w.ReviewerTaskId = taskId; w.Status = WorkItemStatus.Reviewing; w.ReviewVerdict = null; w.ReviewSummary = null; w.ReviewFindings = null; w.ReviewedDiffSha = null; }, ct);
         try
         {
             return await _tasks.CreateAsync(new CreateTaskRequest(reviewer.Id, wi.ReviewerWorkspaceId, prompt.ToString(),
@@ -369,7 +382,7 @@ public sealed partial class WorkItemService : ITaskListener
         }
         catch
         {
-            await UpdateAsync(wi.Id, w => { w.Status = wi.Status; w.ReviewerTaskId = wi.ReviewerTaskId; w.ReviewVerdict = wi.ReviewVerdict; w.ReviewSummary = wi.ReviewSummary; w.ReviewFindings = wi.ReviewFindings; w.ReviewedDiffSha = wi.ReviewedDiffSha; if (cleared) Restore(w, wi); }, CancellationToken.None);
+            await UndoRunAsync(wi.Id, run, w => { w.Status = wi.Status; w.ReviewerTaskId = wi.ReviewerTaskId; w.ReviewVerdict = wi.ReviewVerdict; w.ReviewSummary = wi.ReviewSummary; w.ReviewFindings = wi.ReviewFindings; w.ReviewedDiffSha = wi.ReviewedDiffSha; });
             throw;
         }
     }

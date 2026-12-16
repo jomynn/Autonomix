@@ -35,7 +35,8 @@ public static class TaskGraphEndpoints
             g.UpdateNodeAsync(id, d.Name, d.Description, d.Priority, d.Deferred, ct));
 
         api.MapPost("/dependencies", (DependencyDto d, TaskGraphStore g, CancellationToken ct) =>
-            g.AddDependencyAsync(d.PredecessorNodeId, d.SuccessorNodeId, ct));
+            g.AddDependencyAsync(d.PredecessorNodeId ?? throw new TaskGraphException("predecessorNodeId is required"),
+                d.SuccessorNodeId ?? throw new TaskGraphException("successorNodeId is required"), ct));
         api.MapDelete("/dependencies/{id}", (string id, TaskGraphStore g, CancellationToken ct) => g.RemoveDependencyAsync(id, ct));
 
         api.MapPost("/nodes/{id}/blockers", (string id, BlockerDto d, TaskGraphStore g, CancellationToken ct) =>
@@ -47,7 +48,7 @@ public static class TaskGraphEndpoints
             g.AttachEvidenceAsync(id, d.EvidenceId, ct));
 
         api.MapPut("/work-items/{id}/node", (string id, LinkNodeDto d, WorkItemService w, CancellationToken ct) =>
-            w.LinkNodeAsync(id, d.NodeId, ct));
+            w.LinkNodeAsync(id, d.NodeId ?? throw new WorkItemException("nodeId is required"), ct));
         api.MapPost("/work-items/{id}/confirm-merged", (string id, ConfirmMergedDto d, WorkItemService w, CancellationToken ct) =>
             w.ConfirmMergedAsync(id, d.Commit, "owner", ct));
     }

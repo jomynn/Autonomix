@@ -68,12 +68,21 @@ Commits `0a14445` and `9fc62f2`.
 | Low | Link and confirm could be saved without their evidence record | saved in one transaction |
 | Low | The graph did not show that a completion was only attested | each node now reports `completion` |
 
+## Review of the pull request, after M6
+
+A code review of draft PR #23 found defects the checks above missed. Two mattered: a correct merge could be refused once git lengthened its abbreviated ids (criterion 5, refusing rather than passing), and a verification that could not run still erased the acceptance. Fixed, with four smaller ones: uncommitted files are named in the refusal, a hand-verified item can be linked, a restored decision is recorded, and a missing id is reported by name. 541 tests passed, none skipped, after these fixes. The clean-clone and database upgrade runs above are for `9fc62f2` and were not repeated; the database structure did not change.
+
+Items verified or reviewed before this branch and not yet decided must be verified again, because the patch hash changed.
+
+Left for a separate change, both older than this branch: a refused review request still deletes earlier reviews, and two start requests at once can run two developer agents in one worktree.
+
 ## Not implemented
 
 Design section 2 says node evidence is looked up through the node's work items and their tasks. No method or route does this. The evidence exists and is reachable per work item and task. Decide whether to add it as further work or drop the rule.
 
 ## Known limits
 
+- A file your global git ignore hides, such as `.DS_Store`, is part of the change as the platform sees it; remove it before accepting.
 - A merge resolved so as to drop the accepted change still confirms as verified.
 - After a squash or rebase the content is taken on the Owner's word. If the rewrite also removed the item's starting commit, any commit in the base branch is accepted.
 - If the base branch is rebased past a work item's starting commit before its first confirmation, reject the item and create a new one.

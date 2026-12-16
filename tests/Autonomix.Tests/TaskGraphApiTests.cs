@@ -66,6 +66,8 @@ public class TaskGraphApiTests : IClassFixture<ApiFixture>
             new { severity = "Low", description = "d", resolutionCriteria = "c" }));
         await RefusedAsync(HttpStatusCode.BadRequest, "severity is required", owner.PostAsJsonAsync($"/api/nodes/{a}/blockers",
             new { category = "MissingRequirement", description = "d", resolutionCriteria = "c" }));
+        await RefusedAsync(HttpStatusCode.BadRequest, "successorNodeId is required", owner.PostAsJsonAsync("/api/dependencies", new { predecessorNodeId = a }));
+        await RefusedAsync(HttpStatusCode.BadRequest, "nodeId is required", owner.PutAsJsonAsync("/api/work-items/x/node", new { }));
         var link = Id(await OkAsync(owner.PostAsJsonAsync("/api/dependencies", new { predecessorNodeId = a, successorNodeId = b })));
         await RefusedAsync(HttpStatusCode.BadRequest, "cycle", owner.PostAsJsonAsync("/api/dependencies", new { predecessorNodeId = b, successorNodeId = a }));
 

@@ -157,7 +157,7 @@ public sealed partial class GitService
     /// <param name="complete">Refuse, rather than return the start of it, a patch too large to capture whole.</param>
     private async Task<string> PatchAsync(string worktree, string baseSha, Dictionary<string, string> env, bool complete, CancellationToken ct)
     {
-        var r = await RunAsync(worktree, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "-M", "--binary", baseSha], env, ct: ct);
+        var r = await RunAsync(worktree, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "-M", "--binary", "--full-index", baseSha], env, ct: ct);
         if (r.ExitCode != 0) throw new GitException($"git diff failed: {Trim(r.Stderr)}");
         if (complete && r.StdoutTruncated) throw new GitException("the change is too large to check; name the commit yourself");
         return r.Stdout;
@@ -175,9 +175,10 @@ public sealed partial class GitService
     public async Task<string> HeadAsync(string dir, CancellationToken ct = default) =>
         (await OkAsync(dir, ["rev-parse", "HEAD"], ct: ct)).Trim();
 
-    /// <summary>Nothing modified, staged or untracked (ignored files aside).</summary>
-    public async Task<bool> IsCleanAsync(string dir, CancellationToken ct = default) =>
-        (await OkAsync(dir, ["status", "--porcelain", "--untracked-files=all"], ct: ct)).Trim().Length == 0;
+    /// <summary>What is modified, staged or untracked (ignored files aside). Empty means clean.</summary>
+    public async Task<string[]> UncommittedAsync(string dir, CancellationToken ct = default) =>
+        (await OkAsync(dir, ["status", "--porcelain", "--untracked-files=all"], ct: ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line[3..]).ToArray();
 
     /// <summary>Whether <paramref name="commit"/> is <paramref name="of"/> or one of its ancestors. Both must be commit ids.</summary>
     public async Task<bool> IsAncestorAsync(string repo, string commit, string of, CancellationToken ct = default)

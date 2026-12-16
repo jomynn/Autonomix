@@ -161,6 +161,8 @@ The folder is git-ignored. Back it up if you want to keep history; it can contai
 
 At start, a database from an older version gets the tables and optional columns it lacks. Nothing existing is dropped or rewritten. Before each of those two steps the database is copied to `autonomix.db.before-upgrade-<time>`, so one upgrade can leave two copies. **The earlier one is the database as it was before the upgrade.** Go by the file's modification time: the oldest copies may carry a different year format in their names.
 
+This version also identifies a change by a hash of a patch with full object ids. A work item verified, reviewed or audited by an earlier version, and not yet decided, has a hash that no longer matches: verify it again (then review and audit) before accepting it.
+
 There are two ways back to the previous version:
 
 1. **Keep the data.** Stop Autonomix and start the previous version on the same database. It ignores the added tables and columns.
