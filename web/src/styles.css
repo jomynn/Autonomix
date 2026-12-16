@@ -498,3 +498,28 @@ pre { background:#f9fafb; border:1px solid var(--line); border-radius:var(--radi
   .sidebar .navlink { justify-content:center; padding:10px 0; } .burger { display:none; }
   main { padding:16px; } .crumbs { float:none; margin:0 0 8px; } .topbar .btn { display:none; }
 }
+
+/* NEXORA Map */
+.map-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+.map-split { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; align-items:start; }
+.map-main, .map-detail { min-width:0; overflow-x:auto; }
+.map-tree { list-style:none; margin:8px 0 0; padding:0; max-height:70vh; overflow:auto; }
+.map-tree li { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 8px; border-radius:var(--radius); cursor:pointer; }
+.map-tree li:hover, .map-tree li.on { background:var(--accent-tint); }
+.map-tree li:focus-visible, .map-box:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.map-twist { width:18px; border:0; background:none; padding:0; text-align:center; color:var(--dim); cursor:pointer; }
+.map-level { font-size:12px; min-width:74px; }
+.map-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+.map-marks { display:inline-flex; flex-wrap:wrap; gap:4px; }
+.map-facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:4px 12px; }
+.map-facts dt { color:var(--dim); }
+.map-facts dd { margin:0; }
+.map-list { padding-left:18px; }
+.map-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.map-work { border-top:1px solid var(--line); padding:8px 0; }
+.map-legend { font-size:12px; padding-left:18px; }
+.map-graph { overflow:auto; max-height:70vh; margin:8px 0; color:var(--dim); }
+.map-graph svg { position:absolute; inset:0; }
+.map-box { position:absolute; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; padding:4px 8px; border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); color:var(--text); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
+.map-box.on { border-color:var(--accent); background:var(--accent-tint); }
+@media (max-width: 1100px) { .map-split { grid-template-columns:1fr; } }

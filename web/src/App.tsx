@@ -5,6 +5,7 @@ import { TopBar } from "./TopBar";
 import { Dashboard } from "./pages/Dashboard";
 import { Agents } from "./pages/Agents";
 import { Monitor } from "./pages/Monitor";
+import { NexoraMap } from "./pages/NexoraMap";
 import { Schedules } from "./pages/Schedules";
 import { McpServers } from "./pages/McpServers";
 import { Wiki } from "./pages/Wiki";
@@ -21,7 +22,7 @@ import { Kickoff } from "./pages/Kickoff";
 import { href, linkClick, navigate, useRoute, type Page } from "./router";
 
 const GROUPS: { title: string; items: Page[] }[] = [
-  { title: "Operations", items: ["Dashboard", "Monitor"] },
+  { title: "Operations", items: ["Dashboard", "Monitor", "NEXORA Map"] },
   { title: "Build", items: ["Agents", "Teams", "Schedules", "MCP servers", "MCP gateway", "Agent wiki"] },
   { title: "Work", items: ["Chat", "Developer", "Kickoff"] },
   { title: "Governance", items: ["Approvals", "Evidence", "Access"] },
@@ -31,6 +32,7 @@ const GROUPS: { title: string; items: Page[] }[] = [
 const ICON: Record<string, string> = {
   Dashboard: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
   Monitor: "M3 12h4l3-8 4 16 3-8h4",
+  "NEXORA Map": "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14",
   Agents: "M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4 3.6-6 8-6s8 2 8 6",
   Teams: "M8 8a3 3 0 100-6 3 3 0 000 6zM16 10a3 3 0 100-6 3 3 0 000 6zM2 20c0-3 2.7-5 6-5s6 2 6 5M14 15c3 0 8 .5 8 5",
   Schedules: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
@@ -154,6 +156,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         {page === null && <NotFound path={route.path} />}
         {page === "Dashboard" && <Dashboard live={live} route={route} go={(p) => navigate(p.startsWith("/") ? p : href(p as Page))} />}
         {page === "Monitor" && <Monitor live={live} />}
+        {page === "NEXORA Map" && <NexoraMap live={live} route={route} />}
         {page === "Agents" && <Agents route={route} />}
         {page === "Teams" && <Teams route={route} />}
         {page === "Schedules" && <Schedules />}
