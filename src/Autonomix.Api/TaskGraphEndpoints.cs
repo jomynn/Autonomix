@@ -3,10 +3,10 @@ using Autonomix.Developer.TaskGraph;
 
 namespace Autonomix.Api;
 
-public sealed record NodeDto(NodeType NodeType, string Name, string? Description = null, string? ParentNodeId = null, int Priority = 0);
-public sealed record NodeUpdateDto(string Name, string? Description, int Priority, bool Deferred);
+public sealed record NodeDto(NodeType? NodeType, string Name, string? Description = null, string? ParentNodeId = null, int Priority = 0);
+public sealed record NodeUpdateDto(string? Name = null, string? Description = null, int? Priority = null, bool? Deferred = null);
 public sealed record DependencyDto(string PredecessorNodeId, string SuccessorNodeId);
-public sealed record BlockerDto(BlockerCategory Category, BlockerSeverity Severity, string Description, string ResolutionCriteria);
+public sealed record BlockerDto(BlockerCategory? Category, BlockerSeverity? Severity, string Description, string ResolutionCriteria);
 public sealed record ResolveDto(string Note, long[]? EvidenceIds = null);
 public sealed record EvidenceLinkDto(long EvidenceId);
 public sealed record LinkNodeDto(string NodeId);
@@ -30,16 +30,17 @@ public static class TaskGraphEndpoints
         });
 
         api.MapPost("/projects/{id}/nodes", (string id, NodeDto d, TaskGraphStore g, CancellationToken ct) =>
-            g.AddNodeAsync(id, d.ParentNodeId, d.NodeType, d.Name, d.Description ?? "", d.Priority, ct));
+            g.AddNodeAsync(id, d.ParentNodeId, d.NodeType ?? throw new TaskGraphException("nodeType is required"), d.Name, d.Description ?? "", d.Priority, ct));
         api.MapPut("/nodes/{id}", (string id, NodeUpdateDto d, TaskGraphStore g, CancellationToken ct) =>
-            g.UpdateNodeAsync(id, d.Name, d.Description ?? "", d.Priority, d.Deferred, ct));
+            g.UpdateNodeAsync(id, d.Name, d.Description, d.Priority, d.Deferred, ct));
 
         api.MapPost("/dependencies", (DependencyDto d, TaskGraphStore g, CancellationToken ct) =>
             g.AddDependencyAsync(d.PredecessorNodeId, d.SuccessorNodeId, ct));
         api.MapDelete("/dependencies/{id}", (string id, TaskGraphStore g, CancellationToken ct) => g.RemoveDependencyAsync(id, ct));
 
         api.MapPost("/nodes/{id}/blockers", (string id, BlockerDto d, TaskGraphStore g, CancellationToken ct) =>
-            g.OpenBlockerAsync(id, d.Category, d.Severity, d.Description, d.ResolutionCriteria, ct));
+            g.OpenBlockerAsync(id, d.Category ?? throw new TaskGraphException("category is required"),
+                d.Severity ?? throw new TaskGraphException("severity is required"), d.Description, d.ResolutionCriteria, ct));
         api.MapPost("/blockers/{id}/resolve", (string id, ResolveDto d, TaskGraphStore g, CancellationToken ct) =>
             g.ResolveBlockerAsync(id, d.Note, d.EvidenceIds, ct));
         api.MapPost("/blockers/{id}/evidence", (string id, EvidenceLinkDto d, TaskGraphStore g, CancellationToken ct) =>

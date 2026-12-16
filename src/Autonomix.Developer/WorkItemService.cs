@@ -168,6 +168,17 @@ public sealed partial class WorkItemService : ITaskListener
         await _events.PublishAsync("workitem", new { w.Id, status = w.Status.ToString() });
     }
 
+    /// <summary>Changes a work item and records it as evidence in one transaction: either both are stored or neither is.</summary>
+    private async Task UpdateRecordedAsync(string id, Action<WorkItem> change, string type, string? taskId, object data, CancellationToken ct)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        var w = await db.Set<WorkItem>().FirstAsync(x => x.Id == id, ct);
+        change(w);
+        w.UpdatedAt = DateTime.UtcNow;
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, type, taskId, data, ct);
+        await _events.PublishAsync("workitem", new { w.Id, status = w.Status.ToString() });
+    }
+
     // ---------- developer ----------
 
     public async Task<AgentTask> StartDeveloperAsync(string workItemId, CancellationToken ct = default, RunBy by = RunBy.Owner)
@@ -231,10 +242,19 @@ public sealed partial class WorkItemService : ITaskListener
         Project project;
         await using (var db = await _factory.CreateDbContextAsync(ct))
             project = await db.Set<Project>().AsNoTracking().FirstAsync(p => p.Id == wi.ProjectId, ct);
+        // Read the worktree BEFORE the run begins: beginning it clears the Owner's decision, which must not be lost to a run that
+        // cannot happen, for example because the worktree was removed after the merge.
+        if (!Directory.Exists(wi.WorktreePath)) throw new WorkItemException("the work item's worktree no longer exists, so it cannot be verified");
+        DiffResult diff;
+        string[] hidden;
+        try
+        {
+            diff = await _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
+            hidden = await _git.IgnoredFilesAsync(wi.WorktreePath, ct);
+        }
+        catch (GitException e) { throw new WorkItemException("the worktree cannot be read: " + e.Message); }
         await BeginRunAsync(wi.Id, by, w => w.Status = WorkItemStatus.Verifying, ct);
 
-        var diff = await _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
-        var hidden = await _git.IgnoredFilesAsync(wi.WorktreePath, ct);
         var roots = wi.GetWriteRoots();
         var outOfScope = diff.Files.Where(f => !PathGuard.InsideWriteRoots(f, roots)).ToArray();
 

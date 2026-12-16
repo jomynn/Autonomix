@@ -400,4 +400,83 @@ public partial class DeveloperWorkflowTests
         var after = (await s.Svc.GetAsync(wi.Id))!;
         Assert.Equal((null, null, null), (after.OwnerDecision, after.OwnerNote, after.AcceptedDiffSha));
     }
+
+    [Fact]
+    public async Task Verifying_after_the_worktree_is_removed_keeps_the_acceptance()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        var wi = await HandMadeAsync(s, null);
+        await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+        var accepted = (await s.Svc.GetAsync(wi.Id))!;
+        await CommitAsync(wi);
+        await MergeAsync(s, wi);
+        await RepoFixture.GitAsync(s.Repo, "worktree", "remove", "--force", wi.WorktreePath);
+
+        await RefusedAsync(() => s.Svc.VerifyAsync(wi.Id), "worktree no longer exists");
+
+        var after = (await s.Svc.GetAsync(wi.Id))!;
+        Assert.Equal((accepted.Status, "accepted", accepted.AcceptedDiffSha), (after.Status, after.OwnerDecision, after.AcceptedDiffSha));
+    }
+
+    [Fact]
+    public async Task A_completion_lost_from_a_rewritten_base_branch_can_be_confirmed_again()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        var first = await NodeAsync(s, "first");
+        var second = await NodeAsync(s, "second");
+        await s.H.Get<TaskGraphStore>().AddDependencyAsync(first.Id, second.Id);
+        var before = (await RepoFixture.GitAsync(s.Repo, "rev-parse", "HEAD")).Trim();
+        var wi = await HandMadeAsync(s, first.Id);
+        await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+        await CommitAsync(wi);
+        await MergeAsync(s, wi);
+        await s.Svc.ConfirmMergedAsync(wi.Id);
+        await RefusedAsync(() => s.Svc.ConfirmMergedAsync(wi.Id), "already confirmed");
+
+        await RepoFixture.GitAsync(s.Repo, "reset", "-q", "--hard", before);
+        await RepoFixture.GitAsync(s.Repo, "merge", "-q", "--squash", wi.Branch);
+        await RepoFixture.GitAsync(s.Repo, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "squashed");
+        var squashed = (await RepoFixture.GitAsync(s.Repo, "rev-parse", "HEAD")).Trim();
+        var next = await s.Svc.CreateWorkItemAsync(s.Project.Id, "t", "p", ["src"], nodeId: second.Id);
+        await RefusedAsync(() => s.Svc.StartDeveloperAsync(next.Id), "confirm work item");
+
+        var again = await s.Svc.ConfirmMergedAsync(wi.Id, squashed);
+
+        Assert.Equal((squashed, CompletionMethod.OwnerAttested), (again.CompletedCommit, again.CompletionMethod!.Value));
+        Assert.Equal(CompletionMethod.OwnerAttested, (await s.H.Get<TaskGraphStore>().ViewAsync(s.Project.Id)).Nodes.Single(n => n.Node.Id == first.Id).Completion);
+        await s.Svc.StartDeveloperAsync(next.Id);   // no longer refused
+    }
+
+    [Fact]
+    public async Task A_change_too_large_to_capture_whole_is_not_verified_as_merged()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        var wi = await HandMadeAsync(s, null);
+        File.WriteAllText(Path.Combine(wi.WorktreePath, "src", "aaa.txt"), new string('x', Autonomix.Platform.Execution.SafeProcess.MaxCapture + 10_000));
+        await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+        await CommitAsync(wi);
+        await MergeAsync(s, wi);
+
+        await RefusedAsync(() => s.Svc.ConfirmMergedAsync(wi.Id), "too large to check");
+    }
+
+    [Fact]
+    public async Task A_link_or_confirmation_that_cannot_be_recorded_is_not_saved()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        var task = await NodeAsync(s, "task");
+        var wi = await HandMadeAsync(s, null);
+        await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+        await CommitAsync(wi);
+        await MergeAsync(s, wi);
+        await using var db = await s.H.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
+
+        await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER no_evidence BEFORE INSERT ON \"Evidence\" BEGIN SELECT RAISE(ABORT, 'no'); END");
+        await Assert.ThrowsAnyAsync<Exception>(() => s.Svc.LinkNodeAsync(wi.Id, task.Id));
+        await Assert.ThrowsAnyAsync<Exception>(() => s.Svc.ConfirmMergedAsync(wi.Id));
+
+        var after = (await s.Svc.GetAsync(wi.Id))!;
+        Assert.Null(after.NodeId);
+        Assert.Null(after.CompletedAt);
+    }
 }

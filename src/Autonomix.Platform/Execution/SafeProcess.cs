@@ -64,8 +64,9 @@ public static class SafeProcess
         int n;
         while ((n = await reader.ReadAsync(buf, 0, buf.Length)) > 0)
         {
-            if (sb.Length < MaxCapture) sb.Append(buf, 0, Math.Min(n, MaxCapture - sb.Length));
-            else truncated = true;     // keep draining so the child never blocks on a full pipe
+            var room = MaxCapture - sb.Length;
+            sb.Append(buf, 0, Math.Min(n, room));
+            if (n > room) truncated = true;     // keep draining so the child never blocks on a full pipe
         }
         return (sb.ToString(), truncated);
     }

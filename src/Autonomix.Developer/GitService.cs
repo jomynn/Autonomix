@@ -128,7 +128,7 @@ public sealed partial class GitService
         {
             await OkAsync(worktree, ["read-tree", baseSha], env, ct);
             await OkAsync(worktree, ["add", "-A", "--", "."], env, ct);
-            var patch = await PatchAsync(worktree, baseSha, env, ct);
+            var patch = await PatchAsync(worktree, baseSha, env, complete: false, ct);
             var names = await OkAsync(worktree, ["diff", "--cached", "--no-ext-diff", "--ignore-submodules=none", "--name-only", "-z", baseSha], env, ct);
             var files = names.Split('\0', StringSplitOptions.RemoveEmptyEntries);
             var sha = Hash(patch);
@@ -149,13 +149,19 @@ public sealed partial class GitService
         try
         {
             await OkAsync(worktree, ["read-tree", commit], env, ct);
-            return Hash(await PatchAsync(worktree, baseSha, env, ct));
+            return Hash(await PatchAsync(worktree, baseSha, env, complete: true, ct));
         }
         finally { try { File.Delete(idx); } catch { } }
     }
 
-    private Task<string> PatchAsync(string worktree, string baseSha, Dictionary<string, string> env, CancellationToken ct) =>
-        OkAsync(worktree, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "-M", "--binary", baseSha], env, ct);
+    /// <param name="complete">Refuse, rather than return the start of it, a patch too large to capture whole.</param>
+    private async Task<string> PatchAsync(string worktree, string baseSha, Dictionary<string, string> env, bool complete, CancellationToken ct)
+    {
+        var r = await RunAsync(worktree, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "-M", "--binary", baseSha], env, ct: ct);
+        if (r.ExitCode != 0) throw new GitException($"git diff failed: {Trim(r.Stderr)}");
+        if (complete && r.StdoutTruncated) throw new GitException("the change is too large to check; name the commit yourself");
+        return r.Stdout;
+    }
 
     private static string Hash(string patch) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(patch))).ToLowerInvariant();
 

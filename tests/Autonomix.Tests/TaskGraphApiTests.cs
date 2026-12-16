@@ -55,6 +55,17 @@ public class TaskGraphApiTests : IClassFixture<ApiFixture>
         var a = Id(await Node("Task", "a", module));
         var b = Id(await Node("Task", "b", module));
         await OkAsync(owner.PutAsJsonAsync($"/api/nodes/{b}", new { name = "b2", description = "d", priority = 1, deferred = false }));
+        // an update keeps what it does not name; a create must say what it creates
+        await OkAsync(owner.PutAsJsonAsync($"/api/nodes/{b}", new { deferred = true }));
+        var renamed = await OkAsync(owner.PutAsJsonAsync($"/api/nodes/{b}", new { name = "b3" }));
+        Assert.Equal((true, "b3", "d", 1), (renamed.GetProperty("deferred").GetBoolean(), renamed.GetProperty("name").GetString(),
+            renamed.GetProperty("description").GetString(), renamed.GetProperty("priority").GetInt32()));
+        await OkAsync(owner.PutAsJsonAsync($"/api/nodes/{b}", new { deferred = false }));
+        await RefusedAsync(HttpStatusCode.BadRequest, "nodeType is required", owner.PostAsJsonAsync($"/api/projects/{project}/nodes", new { name = "x" }));
+        await RefusedAsync(HttpStatusCode.BadRequest, "category is required", owner.PostAsJsonAsync($"/api/nodes/{a}/blockers",
+            new { severity = "Low", description = "d", resolutionCriteria = "c" }));
+        await RefusedAsync(HttpStatusCode.BadRequest, "severity is required", owner.PostAsJsonAsync($"/api/nodes/{a}/blockers",
+            new { category = "MissingRequirement", description = "d", resolutionCriteria = "c" }));
         var link = Id(await OkAsync(owner.PostAsJsonAsync("/api/dependencies", new { predecessorNodeId = a, successorNodeId = b })));
         await RefusedAsync(HttpStatusCode.BadRequest, "cycle", owner.PostAsJsonAsync("/api/dependencies", new { predecessorNodeId = b, successorNodeId = a }));
 

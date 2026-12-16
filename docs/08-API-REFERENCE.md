@@ -206,13 +206,13 @@ States and meaning: [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md).
 
 ## Task graph
 
-A project can be broken into modules, features, sub-features and tasks, with finish-to-start dependencies and blockers. Reading needs the Owner token or a `read` access token; **every change needs the Owner token**. Agents have no tool that reads or edits the graph. Refusals are `400` with the reason.
+A project can be broken into modules, features, sub-features and tasks, with finish-to-start dependencies and blockers. Reading needs the Owner token or a `read` access token; **every change needs the Owner token**. Agents have no tool that reads or edits the graph. A refused request is `400` with the reason. A body that is not valid JSON, or has an unknown enum value, is rejected before it reaches the graph, as on other routes.
 
 | Method and path | Body | Purpose |
 |---|---|---|
-| `GET /projects/{id}/graph` | | every node with its status, what it waits for, its open blockers, and why it cannot start; and the dependency links |
+| `GET /projects/{id}/graph` | | every node with its status, what it waits for, its open blockers, why it cannot start, and for a finished task how its merge was confirmed (`completion`: `OwnerAttested` was not checked by the platform); and the dependency links |
 | `POST /projects/{id}/nodes` | `{ "nodeType", "name", "description"?, "parentNodeId"?, "priority"? }` | add a node. `nodeType`: `Module`, `Feature`, `SubFeature`, `Task`. A child must be of a lower type; a task has no children. Nodes are never deleted or moved. |
-| `PUT /nodes/{id}` | `{ "name", "description", "priority", "deferred" }` | rename, describe, prioritise, defer |
+| `PUT /nodes/{id}` | `{ "name"?, "description"?, "priority"?, "deferred"? }` | rename, describe, prioritise, defer. What is left out stays as it is. |
 | `GET /nodes/{id}/impact` | | what is held up if this node is blocked (`direct`, `downstream`, `cannotFinish`), and what completing it would unlock (`wouldUnlock`) |
 | `POST /dependencies` | `{ "predecessorNodeId", "successorNodeId" }` | the successor waits until the predecessor is done. Cycles are refused. |
 | `DELETE /dependencies/{id}` | | remove a link |

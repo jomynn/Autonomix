@@ -7,7 +7,7 @@ namespace Autonomix.Developer.TaskGraph;
 
 /// <summary>Everything stored for one project's graph.</summary>
 public sealed record GraphRows(IReadOnlyList<DevelopmentNode> Nodes, IReadOnlyList<NodeDependency> Dependencies,
-    IReadOnlyList<Blocker> Blockers, IReadOnlyDictionary<string, WorkState> Work);
+    IReadOnlyList<Blocker> Blockers, IReadOnlyDictionary<string, WorkState> Work, IReadOnlyDictionary<string, CompletionMethod> Completions);
 
 /// <summary>A node this one waits for, and where that node stands.</summary>
 public sealed record Prerequisite(string Id, string Name, NodeStatus Status);
@@ -15,8 +15,9 @@ public sealed record Prerequisite(string Id, string Name, NodeStatus Status);
 /// <summary>A node with its computed status and the reason for it.</summary>
 /// <param name="CanStart">Whether the graph allows a developer run. The one-open-work-item and commit checks come on top.</param>
 /// <param name="Reason">Why it cannot start; empty when it can.</param>
+/// <param name="Completion">How a finished task's merge was confirmed. <c>OwnerAttested</c> means the platform did not check the content.</param>
 public sealed record NodeView(DevelopmentNode Node, NodeStatus Status, IReadOnlyList<Prerequisite> WaitingOn,
-    IReadOnlyList<string> BlockerIds, bool CanStart, string Reason);
+    IReadOnlyList<string> BlockerIds, bool CanStart, string Reason, CompletionMethod? Completion);
 
 public sealed record GraphView(IReadOnlyList<NodeView> Nodes, IReadOnlyList<NodeDependency> Dependencies);
 
@@ -70,7 +71,7 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
             var s = states[n.Id];
             var canStart = graph.CanStart(n.Id, out var reason);
             return new NodeView(n, s.Status, s.WaitingOn.Select(id => new Prerequisite(id, names[id], states[id].Status)).ToList(),
-                s.BlockerIds, canStart, reason);
+                s.BlockerIds, canStart, reason, rows.Completions.TryGetValue(n.Id, out var method) ? method : null);
         }).ToList();
         return new GraphView(nodes, rows.Dependencies);
     }
@@ -131,7 +132,9 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         var work = items.GroupBy(w => w.NodeId!).ToDictionary(g => g.Key, g =>
             g.Any(w => w.CompletedAt != null) ? WorkState.Completed
                 : g.FirstOrDefault(w => !WorkStates.IsClosed(w)) is { } open ? WorkStates.Of(open, completed: false) : WorkState.None);
-        return new GraphRows(nodes, links, blockers, work);
+        var completions = items.Where(w => w.CompletedAt != null && w.CompletionMethod != null)
+            .GroupBy(w => w.NodeId!).ToDictionary(g => g.Key, g => g.First().CompletionMethod!.Value);
+        return new GraphRows(nodes, links, blockers, work, completions);
     }
 
     // ---------- nodes ----------
@@ -150,13 +153,16 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         return (node, "graph.node_added", new { node.Id, projectId, parentId, type = type.ToString(), node.Name });
     }, ct);
 
-    public Task<DevelopmentNode> UpdateNodeAsync(string nodeId, string name, string description, int priority, bool deferred, CancellationToken ct = default) =>
-        WriteAsync(async db =>
+    /// <summary>Changes what is given; what is null stays as it is.</summary>
+    public Task<DevelopmentNode> UpdateNodeAsync(string nodeId, string? name = null, string? description = null, int? priority = null,
+        bool? deferred = null, CancellationToken ct = default) => WriteAsync(async db =>
     {
         var node = await db.Set<DevelopmentNode>().FirstOrDefaultAsync(n => n.Id == nodeId, ct) ?? throw new TaskGraphException("unknown node");
-        Build(node.ProjectId, await RowsAsync(db, node.ProjectId, ct)).CheckRename(nodeId, name ?? "", description ?? "");
+        name ??= node.Name;
+        description ??= node.Description;
+        Build(node.ProjectId, await RowsAsync(db, node.ProjectId, ct)).CheckRename(nodeId, name, description);
         var was = new { node.Name, node.Description, node.Priority, node.Deferred };
-        node.Name = name!.Trim(); node.Description = description ?? ""; node.Priority = priority; node.Deferred = deferred; node.UpdatedAt = DateTime.UtcNow;
+        node.Name = name.Trim(); node.Description = description; node.Priority = priority ?? node.Priority; node.Deferred = deferred ?? node.Deferred; node.UpdatedAt = DateTime.UtcNow;
         return (node, "graph.node_updated", new { node.Id, was, now = new { node.Name, node.Description, node.Priority, node.Deferred } });
     }, ct);
 

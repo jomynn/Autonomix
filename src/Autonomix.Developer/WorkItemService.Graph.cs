@@ -59,16 +59,27 @@ public sealed partial class WorkItemService
         if (baseCommit == null) return null;
 
         var needed = graph.PrerequisiteTasks(nodeId);
+        if (needed.Count > 0 && !Directory.Exists(project.RepoPath))
+            return "the repository folder no longer exists, so the merged prerequisites cannot be checked";
         var done = await db.Set<WorkItem>().AsNoTracking().Where(w => w.CompletedAt != null && needed.Contains(w.NodeId!)).ToListAsync(ct);
         foreach (var p in done)
         {
             bool contained;
             try { contained = p.CompletedCommit != null && await _git.IsAncestorAsync(project.RepoPath, p.CompletedCommit, baseCommit, ct); }
             catch (GitException e) { return $"the merged change of '{p.Title}' cannot be checked: {e.Message}"; }
+            if (!contained && p.CompletedCommit != null && !await IsInBaseAsync(project, p.CompletedCommit, ct))
+                return $"the merged change of '{p.Title}' was confirmed as {p.CompletedCommit}, which is no longer in {project.BaseRef}; " +
+                    $"confirm work item {p.Id} again, naming the commit that now holds it";
             if (!contained)
                 return $"the work item starts from a commit without the merged change of '{p.Title}'; reject it and create a new one";
         }
         return null;
+    }
+
+    private async Task<bool> IsInBaseAsync(Project project, string commit, CancellationToken ct)
+    {
+        try { return await _git.IsAncestorAsync(project.RepoPath, commit, await _git.ResolveCommitAsync(project.RepoPath, project.BaseRef, ct), ct); }
+        catch (GitException) { return true; }   // unknown: keep the plain refusal
     }
 
     private async Task<Project> ProjectOfAsync(WorkItem wi, CancellationToken ct)
@@ -127,8 +138,7 @@ public sealed partial class WorkItemService
         if (wi.OwnerDecision == "rejected") throw new WorkItemException("a rejected work item cannot be linked");
         if (wi.CompletedAt != null) throw new WorkItemException("a completed work item cannot be linked: it would finish the task without passing the gate");
         await RequireGateAsync("link", await ProjectOfAsync(wi, ct), nodeId, wi.Id, wi.BaseCommit, ct);
-        await UpdateAsync(wi.Id, w => w.NodeId = nodeId, ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "graph.work_item_linked", null, new { wi.Id, nodeId }, ct);
+        await UpdateRecordedAsync(wi.Id, w => w.NodeId = nodeId, "graph.work_item_linked", null, new { wi.Id, nodeId }, ct);
         return (await GetAsync(wi.Id, ct))!;
     }, ct);
 
@@ -146,7 +156,6 @@ public sealed partial class WorkItemService
         InTurnAsync(async () =>
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
-        if (wi.CompletedAt != null) throw new WorkItemException("completion is already confirmed");
         if (wi.Status != WorkItemStatus.ReadyForOwner || wi.OwnerDecision != "accepted")
             throw new WorkItemException("only an accepted work item can be confirmed as merged");
         var project = await ProjectOfAsync(wi, ct);
@@ -158,6 +167,9 @@ public sealed partial class WorkItemService
             // Re-checked every time: git would run filters or commands that the repository's configuration defines.
             var repo = await _git.ValidateRepositoryAsync(project.RepoPath, ct);
             var baseHead = await _git.ResolveCommitAsync(repo, project.BaseRef, ct);
+            // Confirmed once, unless the base branch was rewritten and no longer holds that commit: then the new one can be confirmed.
+            if (wi.CompletedCommit != null && await _git.IsAncestorAsync(repo, wi.CompletedCommit, baseHead, ct))
+                throw new WorkItemException("completion is already confirmed");
             if (string.IsNullOrWhiteSpace(attestedCommit))
             {
                 method = CompletionMethod.VerifiedMerge;
@@ -186,9 +198,9 @@ public sealed partial class WorkItemService
         }
         catch (GitException e) { throw new WorkItemException(e.Message); }
 
-        await UpdateAsync(wi.Id, w => { w.CompletedCommit = commit; w.CompletedAt = DateTime.UtcNow; w.CompletionMethod = method; }, ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "work_item_completed", wi.DeveloperTaskId,
-            new { wi.Id, wi.NodeId, commit, method = method.ToString(), diffSha = wi.AcceptedDiffSha, by }, ct);
+        await UpdateRecordedAsync(wi.Id, w => { w.CompletedCommit = commit; w.CompletedAt = DateTime.UtcNow; w.CompletionMethod = method; },
+            "work_item_completed", wi.DeveloperTaskId,
+            new { wi.Id, wi.NodeId, commit, method = method.ToString(), diffSha = wi.AcceptedDiffSha, by, replaces = wi.CompletedCommit }, ct);
         return (await GetAsync(wi.Id, ct))!;
     }, ct);
 }
