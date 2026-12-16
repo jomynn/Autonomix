@@ -9,6 +9,7 @@ using Autonomix.Platform.Tasks;
 using Autonomix.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Autonomix.Tests;
 
@@ -59,6 +60,33 @@ public class DeveloperWorkflowTests
         .Call("replace_in_file", new { path = "src/calc.py", old_text = "return a - b", new_text = "return a + b" })
         .Call("run_profile", new { profile = Verify })
         .Say("I changed add() to return a + b and ran the tests.");
+
+    // ---- the accepted diff hash, with the audit gate off (real git, no container) ----
+
+    [Fact]
+    public async Task Accepting_records_the_diff_hash_rejecting_clears_it_and_an_unreadable_worktree_does_not_block_accept()
+    {
+        using var h = Host(new FakeProvider());
+        h.Get<IOptions<AutonomixOptions>>().Value.Audit.Required = false;
+        var repo = await RepoFixture.CreateDisposableRepoAsync(Path.Combine(h.DataDir, "repos"));
+        var svc = h.Get<WorkItemService>();
+        var project = await svc.CreateProjectAsync("calc", repo, "main", Verify);
+        var wi = await svc.CreateWorkItemAsync(project.Id, "Fix add", Task1, ["src"]);
+        await File.WriteAllTextAsync(Path.Combine(wi.WorktreePath, "src", "calc.py"), RepoFixture.FixedCalc);
+        await using (var db = await h.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync())
+        {
+            (await db.Set<WorkItem>().SingleAsync()).Status = WorkItemStatus.ReadyForOwner;
+            await db.SaveChangesAsync();
+        }
+
+        var accepted = await svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+        Assert.Equal((await svc.DiffAsync(accepted, default)).Sha, accepted.AcceptedDiffSha);
+        Assert.Null((await svc.RecordOwnerDecisionAsync(wi.Id, false, "", "owner")).AcceptedDiffSha);
+
+        Directory.Delete(wi.WorktreePath, recursive: true);
+        var blind = await svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+        Assert.Equal(("accepted", null), (blind.OwnerDecision, blind.AcceptedDiffSha));
+    }
 
     // ---- the full happy path (real git, real container) ----
 
@@ -132,6 +160,7 @@ public class DeveloperWorkflowTests
         // only the Owner can accept, and accepting merges nothing
         var accepted = await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "looks good", "owner");
         Assert.Equal("accepted", accepted.OwnerDecision);
+        Assert.Equal(audit.DiffSha, accepted.AcceptedDiffSha);   // what a later merge check compares against
         Assert.Equal(s.BaseSha, await RepoFixture.GitAsync(s.Repo, "rev-parse", "main"));
     }
 

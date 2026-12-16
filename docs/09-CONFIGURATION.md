@@ -156,3 +156,12 @@ Add another object to `RunProfiles` in `appsettings.json` (arrays are awkward to
 | `api.log`, `api.pid` | written by `run.sh` |
 
 The folder is git-ignored. Back it up if you want to keep history; it can contain repository contents and conversation text.
+
+### Upgrading and rolling back
+
+At start, a database from an older version gets the tables and optional columns it lacks. Nothing existing is dropped or rewritten. Before each of those two steps the database is copied to `autonomix.db.before-upgrade-<time>`, so one upgrade can leave two copies. **The earlier one is the database as it was before the upgrade.** Go by the file's modification time: the oldest copies may carry a different year format in their names.
+
+There are two ways back to the previous version:
+
+1. **Keep the data.** Stop Autonomix and start the previous version on the same database. It ignores the added tables and columns.
+2. **Restore.** Stop Autonomix, delete `autonomix.db-wal` and `autonomix.db-shm` if present, copy the earlier `before-upgrade` file over `autonomix.db`, and start the previous version. Everything recorded after the upgrade is lost.

@@ -1,7 +1,11 @@
+using Autonomix.Platform.Persistence;
+using Microsoft.EntityFrameworkCore;
+
 namespace Autonomix.Developer.TaskGraph;
 
-// Task graph domain (AR-TG-01). These classes are deliberately not IEntity yet: every IEntity in this assembly gets a
-// table at the next start, and the schema change belongs to the persistence work package.
+// Task graph domain (AR-TG-01). Each IEntity here has its own table. An older database gets missing tables created with
+// their indexes, but never gets an index added to a table it already has: a later index change will not reach old data.
+// There are no database foreign keys; TaskGraphStore enforces integrity.
 
 /// <summary>Listed from the highest level to the lowest: a child's type must come after its parent's. Levels may be skipped.</summary>
 public enum NodeType { Module, Feature, SubFeature, Task }
@@ -26,7 +30,11 @@ public enum NodeStatus
 /// <summary>Where the work on a task stands, taken from its work item. <see cref="None"/> covers no work item, a not-yet-started one and a rejected one.</summary>
 public enum WorkState { None, InProgress, Verifying, AwaitingOwner, AwaitingMerge, Failed, Completed }
 
-public sealed class DevelopmentNode
+/// <summary>How a work item's completion was confirmed: by the platform's git checks, or on the Owner's word.</summary>
+public enum CompletionMethod { VerifiedMerge, OwnerAttested }
+
+[Index(nameof(ProjectId), nameof(ParentNodeId))]
+public sealed class DevelopmentNode : IEntity
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string ProjectId { get; set; } = "";
@@ -42,7 +50,9 @@ public sealed class DevelopmentNode
 }
 
 /// <summary>The successor may not start until the predecessor is done.</summary>
-public sealed class NodeDependency
+[Index(nameof(PredecessorNodeId), nameof(SuccessorNodeId), IsUnique = true)]
+[Index(nameof(ProjectId))]
+public sealed class NodeDependency : IEntity
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string ProjectId { get; set; } = "";
@@ -52,7 +62,9 @@ public sealed class NodeDependency
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
-public sealed class Blocker
+[Index(nameof(ProjectId))]
+[Index(nameof(NodeId))]
+public sealed class Blocker : IEntity
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string ProjectId { get; set; } = "";
@@ -68,7 +80,8 @@ public sealed class Blocker
 }
 
 /// <summary>Points at an existing evidence record; the evidence service stays the only evidence store.</summary>
-public sealed class BlockerEvidence
+[PrimaryKey(nameof(BlockerId), nameof(EvidenceId))]
+public sealed class BlockerEvidence : IEntity
 {
     public string BlockerId { get; set; } = "";
     public long EvidenceId { get; set; }

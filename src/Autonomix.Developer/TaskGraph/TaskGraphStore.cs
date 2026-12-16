@@ -1,0 +1,161 @@
+using Autonomix.Platform.Evidence;
+using Autonomix.Platform.Persistence;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace Autonomix.Developer.TaskGraph;
+
+/// <summary>Everything stored for one project's graph.</summary>
+public sealed record GraphRows(IReadOnlyList<DevelopmentNode> Nodes, IReadOnlyList<NodeDependency> Dependencies,
+    IReadOnlyList<Blocker> Blockers, IReadOnlyDictionary<string, WorkState> Work);
+
+/// <summary>
+/// The only writer of the graph tables. Every change is checked against the current graph, saved, and recorded as evidence.
+/// Writes are serialised, so two changes that are each valid alone cannot together break the graph (for example a cycle).
+/// Who may call this is the API's concern; agents have no tool that reaches it.
+/// </summary>
+public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence)
+{
+    private readonly SemaphoreSlim _writing = new(1, 1);
+
+    // ---------- reading ----------
+
+    public async Task<GraphRows> RowsAsync(string projectId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        // The graph is read with several queries. A read transaction gives them one view, so a write in between
+        // cannot produce a link to a node that was not read. Deferred: it takes no write lock.
+        await db.Database.OpenConnectionAsync(ct);
+        await using var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+        await db.Database.UseTransactionAsync(snapshot, ct);
+        return await RowsAsync(db, projectId, ct);
+    }
+
+    public async Task<Graph> LoadAsync(string projectId, CancellationToken ct = default) =>
+        Build(projectId, await RowsAsync(projectId, ct));
+
+    public async Task<List<long>> EvidenceIdsAsync(string blockerId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Set<BlockerEvidence>().Where(e => e.BlockerId == blockerId).OrderBy(e => e.EvidenceId).Select(e => e.EvidenceId).ToListAsync(ct);
+    }
+
+    private static Graph Build(string projectId, GraphRows r) => new(projectId, r.Nodes, r.Dependencies, r.Blockers, r.Work);
+
+    private static async Task<GraphRows> RowsAsync(AutonomixDb db, string projectId, CancellationToken ct)
+    {
+        var nodes = await db.Set<DevelopmentNode>().AsNoTracking().Where(n => n.ProjectId == projectId)
+            .OrderByDescending(n => n.Priority).ThenBy(n => n.CreatedAt).ThenBy(n => n.Id).ToListAsync(ct);
+        var links = await db.Set<NodeDependency>().AsNoTracking().Where(d => d.ProjectId == projectId).ToListAsync(ct);
+        var blockers = await db.Set<Blocker>().AsNoTracking().Where(b => b.ProjectId == projectId).OrderBy(b => b.CreatedAt).ToListAsync(ct);
+        var items = await db.Set<WorkItem>().AsNoTracking().Where(w => w.ProjectId == projectId && w.NodeId != null).ToListAsync(ct);
+        // A confirmed completion wins; otherwise the newest work item decides (at most one per task is ever open).
+        var work = items.GroupBy(w => w.NodeId!).ToDictionary(g => g.Key, g =>
+            g.Any(w => w.CompletedAt != null) ? WorkState.Completed
+                : WorkStates.Of(g.MaxBy(w => w.CreatedAt)!, completed: false));
+        return new GraphRows(nodes, links, blockers, work);
+    }
+
+    // ---------- nodes ----------
+
+    public Task<DevelopmentNode> AddNodeAsync(string projectId, string? parentId, NodeType type, string name, string description = "",
+        int priority = 0, CancellationToken ct = default) => WriteAsync(async db =>
+    {
+        if (!await db.Set<Project>().AnyAsync(p => p.Id == projectId, ct)) throw new TaskGraphException("unknown project");
+        var node = new DevelopmentNode
+        {
+            ProjectId = projectId, ParentNodeId = parentId, NodeType = type, Name = (name ?? "").Trim(),
+            Description = description ?? "", Priority = priority,
+        };
+        Build(projectId, await RowsAsync(db, projectId, ct)).CheckNewNode(node);
+        db.Add(node);
+        return (node, "graph.node_added", new { node.Id, projectId, parentId, type = type.ToString(), node.Name });
+    }, ct);
+
+    public Task<DevelopmentNode> UpdateNodeAsync(string nodeId, string name, string description, int priority, bool deferred, CancellationToken ct = default) =>
+        WriteAsync(async db =>
+    {
+        var node = await db.Set<DevelopmentNode>().FirstOrDefaultAsync(n => n.Id == nodeId, ct) ?? throw new TaskGraphException("unknown node");
+        Build(node.ProjectId, await RowsAsync(db, node.ProjectId, ct)).CheckRename(nodeId, name ?? "", description ?? "");
+        var was = new { node.Name, node.Description, node.Priority, node.Deferred };
+        node.Name = name!.Trim(); node.Description = description ?? ""; node.Priority = priority; node.Deferred = deferred; node.UpdatedAt = DateTime.UtcNow;
+        return (node, "graph.node_updated", new { node.Id, was, now = new { node.Name, node.Description, node.Priority, node.Deferred } });
+    }, ct);
+
+    // ---------- dependencies ----------
+
+    public Task<NodeDependency> AddDependencyAsync(string predecessorId, string successorId, CancellationToken ct = default) => WriteAsync(async db =>
+    {
+        var from = await db.Set<DevelopmentNode>().AsNoTracking().FirstOrDefaultAsync(n => n.Id == predecessorId, ct)
+            ?? throw new TaskGraphException("unknown node");
+        Build(from.ProjectId, await RowsAsync(db, from.ProjectId, ct)).CheckNewDependency(predecessorId, successorId);
+        var link = new NodeDependency { ProjectId = from.ProjectId, PredecessorNodeId = predecessorId, SuccessorNodeId = successorId };
+        db.Add(link);
+        return (link, "graph.dependency_added", new { link.Id, predecessorId, successorId });
+    }, ct);
+
+    public Task<NodeDependency> RemoveDependencyAsync(string dependencyId, CancellationToken ct = default) => WriteAsync(async db =>
+    {
+        var link = await db.Set<NodeDependency>().FirstOrDefaultAsync(d => d.Id == dependencyId, ct) ?? throw new TaskGraphException("unknown dependency");
+        db.Remove(link);
+        return (link, "graph.dependency_removed", new { link.Id, predecessorId = link.PredecessorNodeId, successorId = link.SuccessorNodeId });
+    }, ct);
+
+    // ---------- blockers ----------
+
+    public Task<Blocker> OpenBlockerAsync(string nodeId, BlockerCategory category, BlockerSeverity severity, string description,
+        string resolutionCriteria, CancellationToken ct = default) => WriteAsync(async db =>
+    {
+        if (!Enum.IsDefined(category) || !Enum.IsDefined(severity)) throw new TaskGraphException("unknown blocker category or severity");
+        var node = await db.Set<DevelopmentNode>().AsNoTracking().FirstOrDefaultAsync(n => n.Id == nodeId, ct) ?? throw new TaskGraphException("unknown node");
+        var blocker = new Blocker
+        {
+            ProjectId = node.ProjectId, NodeId = nodeId, Category = category, Severity = severity,
+            Description = Required(description, "description"), ResolutionCriteria = Required(resolutionCriteria, "resolution criteria"),
+        };
+        db.Add(blocker);
+        return (blocker, "graph.blocker_opened", new { blocker.Id, nodeId, category = category.ToString(), severity = severity.ToString(), blocker.Description, blocker.ResolutionCriteria });
+    }, ct);
+
+    public Task<Blocker> ResolveBlockerAsync(string blockerId, string note, CancellationToken ct = default) => WriteAsync(async db =>
+    {
+        var blocker = await db.Set<Blocker>().FirstOrDefaultAsync(b => b.Id == blockerId, ct) ?? throw new TaskGraphException("unknown blocker");
+        if (blocker.Status == BlockerStatus.Resolved) throw new TaskGraphException("this blocker is already resolved; a recurrence is a new blocker");
+        blocker.ResolutionNote = Required(note, "resolution note");
+        blocker.Status = BlockerStatus.Resolved;
+        blocker.ResolvedAt = DateTime.UtcNow;
+        return (blocker, "graph.blocker_resolved", new { blocker.Id, blocker.NodeId, note = blocker.ResolutionNote });
+    }, ct);
+
+    public Task<BlockerEvidence> AttachEvidenceAsync(string blockerId, long evidenceId, CancellationToken ct = default) => WriteAsync(async db =>
+    {
+        if (!await db.Set<Blocker>().AnyAsync(b => b.Id == blockerId, ct)) throw new TaskGraphException("unknown blocker");
+        if (!await db.Evidence.AnyAsync(e => e.Id == evidenceId, ct)) throw new TaskGraphException("unknown evidence record");
+        if (await db.Set<BlockerEvidence>().AnyAsync(e => e.BlockerId == blockerId && e.EvidenceId == evidenceId, ct))
+            throw new TaskGraphException("this evidence is already attached");
+        var link = new BlockerEvidence { BlockerId = blockerId, EvidenceId = evidenceId };
+        db.Add(link);
+        return (link, "graph.blocker_evidence_attached", new { blockerId, evidenceId });
+    }, ct);
+
+    // ---------- helpers ----------
+
+    private static string Required(string? text, string what)
+    {
+        var t = (text ?? "").Trim();
+        return t.Length is > 0 and <= Graph.MaxDescriptionChars ? t : throw new TaskGraphException($"{what} must be 1-{Graph.MaxDescriptionChars} characters");
+    }
+
+    private async Task<T> WriteAsync<T>(Func<AutonomixDb, Task<(T Result, string Type, object Data)>> change, CancellationToken ct)
+    {
+        await _writing.WaitAsync(ct);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var (result, type, data) = await change(db);
+            await evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, type, null, data, ct);
+            return result;
+        }
+        finally { _writing.Release(); }
+    }
+}

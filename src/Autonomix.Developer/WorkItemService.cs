@@ -441,16 +441,23 @@ public sealed class WorkItemService : ITaskListener
     {
         var wi = await GetAsync(id, ct) ?? throw new WorkItemException("unknown work item");
         if (accept && wi.Status != WorkItemStatus.ReadyForOwner) throw new WorkItemException("only a work item that is ready for the Owner can be accepted");
+        // What is being accepted, recorded so a later merge check can compare against exactly this.
+        // Without the audit gate, accepting never depended on the worktree being readable: record no hash rather than refuse.
+        string? current = null;
+        if (accept)
+        {
+            try { current = (await DiffAsync(wi, ct)).Sha; }
+            catch (Exception e) when (!_opts.Audit.Required && e is not OperationCanceledException) { }
+        }
         if (accept && _opts.Audit.Required)
         {
-            var current = (await DiffAsync(wi, ct)).Sha;
             if (wi.AuditPassed != true || wi.AuditedDiffSha != current)
                 throw new WorkItemException(wi.AuditedDiffSha == null ? "run the local audit first: accepting needs a passed audit of the current diff"
                     : wi.AuditedDiffSha != current ? "the worktree changed after the audit; run the local audit again"
                     : "the local audit did not pass; it must pass before this work item can be accepted");
         }
-        await UpdateAsync(id, w => { w.OwnerDecision = accept ? "accepted" : "rejected"; w.OwnerNote = note; }, ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, accept ? "owner_accepted_work_item" : "owner_rejected_work_item", wi.DeveloperTaskId, new { wi.Id, wi.Branch, note, by }, ct);
+        await UpdateAsync(id, w => { w.OwnerDecision = accept ? "accepted" : "rejected"; w.OwnerNote = note; w.AcceptedDiffSha = current; }, ct);
+        await _evidence.AppendAsync(EvidenceKind.Observed, accept ? "owner_accepted_work_item" : "owner_rejected_work_item", wi.DeveloperTaskId, new { wi.Id, wi.Branch, note, by, diffSha = current }, ct);
         return (await GetAsync(id, ct))!;
     }
 }

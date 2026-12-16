@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Autonomix.Developer.TaskGraph;
 using Autonomix.Platform.Persistence;
 
 namespace Autonomix.Developer;
@@ -60,6 +61,16 @@ public sealed class WorkItem : IEntity
 
     public string? OwnerDecision { get; set; }
     public string? OwnerNote { get; set; }
+    /// <summary>Hash of the diff that was in the worktree when the Owner accepted. Null if never accepted, rejected, or accepted before this was recorded.</summary>
+    public string? AcceptedDiffSha { get; set; }
+
+    // Task graph (AR-TG-01). All optional: a work item need not belong to a graph.
+    /// <summary>The task node this work item carries out.</summary>
+    public string? NodeId { get; set; }
+    /// <summary>The commit in the base branch that contains the accepted change.</summary>
+    public string? CompletedCommit { get; set; }
+    public DateTime? CompletedAt { get; set; }
+    public CompletionMethod? CompletionMethod { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 

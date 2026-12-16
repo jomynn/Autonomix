@@ -326,12 +326,4 @@ public class TaskGraphTests
         }
         Assert.True(accepted > 1000 && refused > 1000, $"the sample is too one-sided: {accepted} accepted, {refused} refused");
     }
-
-    [Fact]
-    public void Graph_classes_are_not_yet_database_entities()
-    {
-        // Persistence is a separate, separately approved work package: an IEntity here would create a table at the next start.
-        Type[] models = [typeof(DevelopmentNode), typeof(NodeDependency), typeof(Blocker), typeof(BlockerEvidence)];
-        Assert.DoesNotContain(models, t => typeof(IEntity).IsAssignableFrom(t));
-    }
 }
