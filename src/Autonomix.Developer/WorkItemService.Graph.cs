@@ -64,22 +64,29 @@ public sealed partial class WorkItemService
         var done = await db.Set<WorkItem>().AsNoTracking().Where(w => w.CompletedAt != null && needed.Contains(w.NodeId!)).ToListAsync(ct);
         foreach (var p in done)
         {
-            bool contained;
-            try { contained = p.CompletedCommit != null && await _git.IsAncestorAsync(project.RepoPath, p.CompletedCommit, baseCommit, ct); }
+            try
+            {
+                var baseHead = await _git.ResolveCommitAsync(project.RepoPath, project.BaseRef, ct);
+                if (p.CompletedCommit != null && !await IsInBaseAsync(project.RepoPath, p.CompletedCommit, baseHead, ct))
+                    return $"the merged change of '{p.Title}' was confirmed as {p.CompletedCommit}, which is no longer in {project.BaseRef}; " +
+                        $"confirm work item {p.Id} again, naming the commit that now holds it";
+                if (p.CompletedCommit == null || !await _git.IsAncestorAsync(project.RepoPath, p.CompletedCommit, baseCommit, ct))
+                    return $"the work item starts from a commit without the merged change of '{p.Title}'; reject it and create a new one";
+            }
             catch (GitException e) { return $"the merged change of '{p.Title}' cannot be checked: {e.Message}"; }
-            if (!contained && p.CompletedCommit != null && !await IsInBaseAsync(project, p.CompletedCommit, ct))
-                return $"the merged change of '{p.Title}' was confirmed as {p.CompletedCommit}, which is no longer in {project.BaseRef}; " +
-                    $"confirm work item {p.Id} again, naming the commit that now holds it";
-            if (!contained)
-                return $"the work item starts from a commit without the merged change of '{p.Title}'; reject it and create a new one";
         }
         return null;
     }
 
-    private async Task<bool> IsInBaseAsync(Project project, string commit, CancellationToken ct)
+    /// <summary>
+    /// Whether the base branch holds the commit. A commit git no longer has (pruned after a rewrite) is not held. Throws if the base
+    /// branch itself cannot be read.
+    /// </summary>
+    private async Task<bool> IsInBaseAsync(string repo, string commit, string baseHead, CancellationToken ct)
     {
-        try { return await _git.IsAncestorAsync(project.RepoPath, commit, await _git.ResolveCommitAsync(project.RepoPath, project.BaseRef, ct), ct); }
-        catch (GitException) { return true; }   // unknown: keep the plain refusal
+        try { commit = await _git.ResolveCommitAsync(repo, commit, ct); }
+        catch (GitException) { return false; }
+        return await _git.IsAncestorAsync(repo, commit, baseHead, ct);
     }
 
     private async Task<Project> ProjectOfAsync(WorkItem wi, CancellationToken ct)
@@ -168,7 +175,7 @@ public sealed partial class WorkItemService
             var repo = await _git.ValidateRepositoryAsync(project.RepoPath, ct);
             var baseHead = await _git.ResolveCommitAsync(repo, project.BaseRef, ct);
             // Confirmed once, unless the base branch was rewritten and no longer holds that commit: then the new one can be confirmed.
-            if (wi.CompletedCommit != null && await _git.IsAncestorAsync(repo, wi.CompletedCommit, baseHead, ct))
+            if (wi.CompletedCommit != null && await IsInBaseAsync(repo, wi.CompletedCommit, baseHead, ct))
                 throw new WorkItemException("completion is already confirmed");
             if (string.IsNullOrWhiteSpace(attestedCommit))
             {
@@ -192,7 +199,10 @@ public sealed partial class WorkItemService
                 if (!CommitId().IsMatch(attestedCommit.Trim())) throw new WorkItemException("name the commit by its id");
                 commit = await _git.ResolveCommitAsync(repo, attestedCommit.Trim(), ct);
                 if (!await _git.IsAncestorAsync(repo, commit, baseHead, ct)) throw new WorkItemException($"that commit is not in {project.BaseRef}");
-                if (commit == wi.BaseCommit || !await _git.IsAncestorAsync(repo, wi.BaseCommit, commit, ct))
+                // When confirming again after a rewrite took the starting commit too (tasks built on each other and squashed
+                // together), there is nothing left to order the commit against: the Owner's word is all there is.
+                var startIsGone = wi.CompletedCommit != null && !await IsInBaseAsync(repo, wi.BaseCommit, baseHead, ct);
+                if (!startIsGone && (commit == wi.BaseCommit || !await _git.IsAncestorAsync(repo, wi.BaseCommit, commit, ct)))
                     throw new WorkItemException("that commit does not come after the work item's starting commit, so it cannot contain its change");
             }
         }

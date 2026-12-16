@@ -82,7 +82,7 @@ The platform only reads git. It checks that the worktree is clean, that somethin
 
 After a squash merge or a rebase, send `{ "commit": "<id in the base branch>" }` instead. The platform then checks only that the commit is in the base branch and comes after the work item's starting commit (so if the base branch was itself rebased past that commit, reject the item and create a new one); **the content is taken on your word** and recorded as `OwnerAttested`. A later revert is not detected.
 
-If the base branch is later rewritten and no longer holds the confirmed commit (for example a local merge replaced by a squash merge), dependent tasks refuse to start; call `confirm-merged` again with the commit that now holds the change.
+If the base branch is later rewritten and no longer holds the confirmed commit (for example a local merge replaced by a squash merge), dependent tasks refuse to start; call `confirm-merged` again with the commit that now holds the change. If the rewrite also removed the item's starting commit, the platform can then check only that the named commit is in the base branch.
 
 A change whose patch is over 1,000,000 characters cannot be checked by the platform: name the commit.
 

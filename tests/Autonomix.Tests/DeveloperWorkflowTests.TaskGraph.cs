@@ -447,6 +447,54 @@ public partial class DeveloperWorkflowTests
         await s.Svc.StartDeveloperAsync(next.Id);   // no longer refused
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // git has thrown the old commits away
+    public async Task Chained_tasks_squashed_together_can_both_be_confirmed_again(bool pruned)
+    {
+        var s = await SetupAsync(new FakeProvider());
+        using var _ = s.H;
+        var first = await NodeAsync(s, "first");
+        var second = await NodeAsync(s, "second");
+        var third = await NodeAsync(s, "third");
+        await s.H.Get<TaskGraphStore>().AddDependencyAsync(first.Id, second.Id);
+        await s.H.Get<TaskGraphStore>().AddDependencyAsync(second.Id, third.Id);
+        var before = (await RepoFixture.GitAsync(s.Repo, "rev-parse", "HEAD")).Trim();
+        async Task<WorkItem> Merged(string node, string content)
+        {
+            var wi = await HandMadeAsync(s, node, content);
+            await s.Svc.RecordOwnerDecisionAsync(wi.Id, true, "", "owner");
+            await CommitAsync(wi);
+            await MergeAsync(s, wi);
+            return await s.Svc.ConfirmMergedAsync(wi.Id);
+        }
+        var one = await Merged(first.Id, RepoFixture.FixedCalc);
+        var two = await Merged(second.Id, RepoFixture.FixedCalc + "\n# second\n");
+
+        // one squash commit replaces both merges
+        await RepoFixture.GitAsync(s.Repo, "reset", "-q", "--soft", before);
+        await RepoFixture.GitAsync(s.Repo, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qm", "squashed");
+        var squashed = (await RepoFixture.GitAsync(s.Repo, "rev-parse", "HEAD")).Trim();
+        if (pruned)
+        {
+            foreach (var wi in new[] { one, two })
+            {
+                await RepoFixture.GitAsync(s.Repo, "worktree", "remove", "--force", wi.WorktreePath);
+                await RepoFixture.GitAsync(s.Repo, "branch", "-q", "-D", wi.Branch);
+            }
+            File.Delete(Path.Combine(s.Repo, ".git", "ORIG_HEAD"));
+            await RepoFixture.GitAsync(s.Repo, "reflog", "expire", "--expire=now", "--all");
+            await RepoFixture.GitAsync(s.Repo, "gc", "-q", "--prune=now");
+            await Assert.ThrowsAnyAsync<Exception>(() => RepoFixture.GitAsync(s.Repo, "cat-file", "-e", one.CompletedCommit!));
+        }
+
+        await s.Svc.ConfirmMergedAsync(one.Id, squashed);
+        await s.Svc.ConfirmMergedAsync(two.Id, squashed);
+
+        var next = await s.Svc.CreateWorkItemAsync(s.Project.Id, "t", "p", ["src"], nodeId: third.Id);
+        await s.Svc.StartDeveloperAsync(next.Id);   // not refused
+    }
+
     [Fact]
     public async Task A_change_too_large_to_capture_whole_is_not_verified_as_merged()
     {
