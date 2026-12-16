@@ -9,6 +9,17 @@ namespace Autonomix.Developer.TaskGraph;
 public sealed record GraphRows(IReadOnlyList<DevelopmentNode> Nodes, IReadOnlyList<NodeDependency> Dependencies,
     IReadOnlyList<Blocker> Blockers, IReadOnlyDictionary<string, WorkState> Work);
 
+/// <summary>A node this one waits for, and where that node stands.</summary>
+public sealed record Prerequisite(string Id, string Name, NodeStatus Status);
+
+/// <summary>A node with its computed status and the reason for it.</summary>
+/// <param name="CanStart">Whether the graph allows a developer run. The one-open-work-item and commit checks come on top.</param>
+/// <param name="Reason">Why it cannot start; empty when it can.</param>
+public sealed record NodeView(DevelopmentNode Node, NodeStatus Status, IReadOnlyList<Prerequisite> WaitingOn,
+    IReadOnlyList<string> BlockerIds, bool CanStart, string Reason);
+
+public sealed record GraphView(IReadOnlyList<NodeView> Nodes, IReadOnlyList<NodeDependency> Dependencies);
+
 /// <summary>
 /// The only writer of the graph tables. Every change is checked against the current graph, saved, and recorded as evidence.
 /// Writes are serialised, so two changes that are each valid alone cannot together break the graph (for example a cycle).
@@ -34,6 +45,41 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
     public async Task<Graph> LoadAsync(string projectId, CancellationToken ct = default) =>
         Build(projectId, await RowsAsync(projectId, ct));
 
+    /// <summary>Every node of a project with its readiness, from one view of the stored graph.</summary>
+    public async Task<GraphView> ViewAsync(string projectId, CancellationToken ct = default)
+    {
+        await using (var db = await factory.CreateDbContextAsync(ct))
+            if (!await db.Set<Project>().AnyAsync(p => p.Id == projectId, ct)) throw new TaskGraphException("unknown project");
+        var rows = await RowsAsync(projectId, ct);
+        var graph = Build(projectId, rows);
+        var states = rows.Nodes.ToDictionary(n => n.Id, n => graph.State(n.Id));
+        var names = rows.Nodes.ToDictionary(n => n.Id, n => n.Name);
+        var nodes = rows.Nodes.Select(n =>
+        {
+            var s = states[n.Id];
+            var canStart = graph.CanStart(n.Id, out var reason);
+            return new NodeView(n, s.Status, s.WaitingOn.Select(id => new Prerequisite(id, names[id], states[id].Status)).ToList(),
+                s.BlockerIds, canStart, reason);
+        }).ToList();
+        return new GraphView(nodes, rows.Dependencies);
+    }
+
+    /// <summary>What cannot proceed while this node is blocked.</summary>
+    public async Task<Impact> ImpactAsync(string nodeId, CancellationToken ct = default) => (await LoadForAsync(nodeId, ct)).ImpactOf(nodeId);
+
+    /// <summary>What completing this node would unlock.</summary>
+    public async Task<IReadOnlyList<string>> UnlockedByAsync(string nodeId, CancellationToken ct = default) =>
+        (await LoadForAsync(nodeId, ct)).UnlockedBy(nodeId);
+
+    private async Task<Graph> LoadForAsync(string nodeId, CancellationToken ct)
+    {
+        string projectId;
+        await using (var db = await factory.CreateDbContextAsync(ct))
+            projectId = await db.Set<DevelopmentNode>().Where(n => n.Id == nodeId).Select(n => n.ProjectId).FirstOrDefaultAsync(ct)
+                ?? throw new TaskGraphException("unknown node");
+        return await LoadAsync(projectId, ct);   // nodes are never deleted or moved, so the project cannot change in between
+    }
+
     public async Task<List<long>> EvidenceIdsAsync(string blockerId, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -46,7 +92,7 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
     {
         var nodes = await db.Set<DevelopmentNode>().AsNoTracking().Where(n => n.ProjectId == projectId)
             .OrderByDescending(n => n.Priority).ThenBy(n => n.CreatedAt).ThenBy(n => n.Id).ToListAsync(ct);
-        var links = await db.Set<NodeDependency>().AsNoTracking().Where(d => d.ProjectId == projectId).ToListAsync(ct);
+        var links = await db.Set<NodeDependency>().AsNoTracking().Where(d => d.ProjectId == projectId).OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).ToListAsync(ct);
         var blockers = await db.Set<Blocker>().AsNoTracking().Where(b => b.ProjectId == projectId).OrderBy(b => b.CreatedAt).ToListAsync(ct);
         var items = await db.Set<WorkItem>().AsNoTracking().Where(w => w.ProjectId == projectId && w.NodeId != null).ToListAsync(ct);
         // A confirmed completion wins; otherwise the newest work item decides (at most one per task is ever open).

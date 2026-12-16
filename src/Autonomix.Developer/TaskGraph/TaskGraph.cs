@@ -9,7 +9,11 @@ public sealed record NodeState(NodeStatus Status, IReadOnlyList<string> WaitingO
 
 /// <param name="Direct">The node and everything under it that is not done.</param>
 /// <param name="Downstream">Other nodes that cannot proceed because of it, through dependencies.</param>
-public sealed record Impact(IReadOnlyList<string> Direct, IReadOnlyList<string> Downstream);
+/// <param name="CannotFinish">
+/// Parents that cannot be finished because something under them is in one of the other two lists. They are not blocked: their other work
+/// can go on. No node is in more than one list.
+/// </param>
+public sealed record Impact(IReadOnlyList<string> Direct, IReadOnlyList<string> Downstream, IReadOnlyList<string> CannotFinish);
 
 /// <summary>
 /// One project's graph as an in-memory snapshot, with the rules of AR-TG-01. It reads nothing and writes nothing: callers load the
@@ -52,6 +56,13 @@ public sealed class Graph
         _predecessors = _dependencies.ToLookup(d => d.SuccessorNodeId, d => d.PredecessorNodeId);
         _successors = _dependencies.ToLookup(d => d.PredecessorNodeId, d => d.SuccessorNodeId);
         _openBlockers = blockers.Where(b => b.Status == BlockerStatus.Open).ToLookup(b => b.NodeId, b => b.Id);
+    }
+
+    private Graph(Graph from, IReadOnlyDictionary<string, WorkState> work)
+    {
+        (_projectId, _nodes, _children, _dependencies) = (from._projectId, from._nodes, from._children, from._dependencies);
+        (_predecessors, _successors, _openBlockers) = (from._predecessors, from._successors, from._openBlockers);
+        _work = work;
     }
 
     // ---------- changes ----------
@@ -192,6 +203,25 @@ public sealed class Graph
         return tasks.Any(t => CanStart(t.Id, out _)) ? NodeStatus.Available : NodeStatus.Planned;
     }
 
+    // ---------- unlocking ----------
+
+    /// <summary>
+    /// The tasks that would go from LOCKED to AVAILABLE if the remaining work of this node (the task itself, or every task under a parent
+    /// that is not deferred) were completed. Nothing changes: it is a question about the snapshot. Blockers and deferrals stay in force: a
+    /// node carrying an open blocker, or deferred, is never done, so links from it stay unsatisfied. Links from unblocked tasks under a
+    /// blocked parent are satisfied by completing them, even though the blocker stops that work being started today.
+    /// </summary>
+    public IReadOnlyList<string> UnlockedBy(string nodeId)
+    {
+        var node = Get(nodeId);
+        var work = _work.ToDictionary(w => w.Key, w => w.Value);
+        foreach (var t in Descendants(nodeId).Prepend(node))
+            if (t.NodeType == NodeType.Task && !IsDeferred(t.Id)) work[t.Id] = WorkState.Completed;
+        var after = new Graph(this, work);
+        return _nodes.Values.Where(n => n.NodeType == NodeType.Task && State(n.Id).Status == NodeStatus.Locked && after.State(n.Id).Status == NodeStatus.Available)
+            .Select(n => n.Id).ToList();
+    }
+
     // ---------- impact ----------
 
     /// <summary>Everything that cannot proceed while this node is blocked. Finished work is left out.</summary>
@@ -204,11 +234,16 @@ public sealed class Graph
         var affected = directSet.ToHashSet();
         var unfinishable = new Queue<string>(direct);
         var visited = direct.ToHashSet();
+        var parents = new List<string>();
         while (unfinishable.TryDequeue(out var id))
         {
             // A parent cannot finish while a live child cannot, so whatever waits for the parent is held up too.
             var n = _nodes[id];
-            if (!n.Deferred && n.ParentNodeId is { } p && visited.Add(p)) unfinishable.Enqueue(p);
+            if (!n.Deferred && n.ParentNodeId is { } p && visited.Add(p))
+            {
+                unfinishable.Enqueue(p);
+                if (!IsDeferred(p)) parents.Add(p);
+            }
             foreach (var s in _successors[id])
                 foreach (var held in Descendants(s).Prepend(_nodes[s]))
                 {
@@ -217,7 +252,7 @@ public sealed class Graph
                     if (visited.Add(held.Id)) unfinishable.Enqueue(held.Id);
                 }
         }
-        return new Impact(direct, downstream);
+        return new Impact(direct, downstream, parents.Where(p => !affected.Contains(p)).ToList());
     }
 
     // ---------- helpers ----------

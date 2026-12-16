@@ -235,6 +235,44 @@ public class TaskGraphTests
         var impact = b.Graph().ImpactOf("f");
         Assert.Equal(["a", "f"], impact.Direct.Order());
         Assert.Equal(["c", "g", "waits for m"], impact.Downstream.Order());
+        Assert.Equal(["m"], impact.CannotFinish);
+    }
+
+    // ---------- unlocking ----------
+
+    [Fact]
+    public void Completing_a_task_unlocks_only_what_waits_for_nothing_else()
+    {
+        var b = new Build().Task("a").Task("other").Task("b").Task("both").Task("later").Task("free")
+            .After("b", "a").After("both", "a").After("both", "other").After("later", "b");
+        Assert.Equal(["b"], b.Graph().UnlockedBy("a"));             // "both" still waits, "later" waits for b, "free" was never locked
+        Assert.Equal(["b", "both"], b.Done("other").Graph().UnlockedBy("a").Order());
+        Assert.Empty(b.Graph().UnlockedBy("free"));
+        Assert.Equal(NodeStatus.Locked, b.Status("b"));             // asking changes nothing
+    }
+
+    [Fact]
+    public void Unlocking_follows_links_on_parents()
+    {
+        var b = new Build().Module("m").Feature("f", "m").Task("a", "f").Task("b", "f").Task("dropped", "f", deferred: true)
+            .Feature("g").Task("c", "g").Task("d", "g").After("g", "f").After("d", "c").Done("a");
+        Assert.Equal(["c"], b.Graph().UnlockedBy("b"));             // the last open task finishes f, which g waits for
+        Assert.Equal(["c"], b.Graph().UnlockedBy("m"));             // a parent means all its remaining tasks
+    }
+
+    [Fact]
+    public void A_blocked_or_deferred_node_unlocks_nothing_by_completing()
+    {
+        Assert.Empty(new Build().Task("a").Task("b").After("b", "a").Block("a").Graph().UnlockedBy("a"));
+        Assert.Empty(new Build().Task("a", deferred: true).Task("b").After("b", "a").Graph().UnlockedBy("a"));
+        Assert.Empty(new Build().Feature("f", deferred: true).Task("a", "f").Task("b").After("b", "f").Graph().UnlockedBy("a"));
+    }
+
+    [Fact]
+    public void Under_a_blocked_parent_links_from_the_tasks_are_satisfied_but_links_from_the_parent_are_not()
+    {
+        var g = new Build().Feature("f").Task("a", "f").Task("on task").Task("on feature").After("on task", "a").After("on feature", "f").Block("f").Graph();
+        Assert.Equal(["on task"], g.UnlockedBy("f"));
     }
 
     // ---------- precedence ----------
@@ -325,5 +363,75 @@ public class TaskGraphTests
             Assert.True(tasks.All(t => b.Status(t) == NodeStatus.Done), $"seed {seed} left tasks locked");
         }
         Assert.True(accepted > 1000 && refused > 1000, $"the sample is too one-sided: {accepted} accepted, {refused} refused");
+    }
+
+    /// <summary>A random project: three levels, some finished and deferred tasks, and whatever random links the checks accept.</summary>
+    private static Build RandomProject(Random rnd)
+    {
+        var b = new Build();
+        for (var m = 0; m < 3; m++)
+        {
+            b.Module($"m{m}");
+            for (var f = 0; f < 2; f++)
+            {
+                b.Feature($"f{m}{f}", $"m{m}");
+                for (var t = 0; t <= rnd.Next(2); t++) b.Task($"t{m}{f}{t}", $"f{m}{f}", deferred: rnd.Next(12) == 0);
+            }
+        }
+        for (var i = 0; i < 8; i++)
+        {
+            var from = b.Nodes[rnd.Next(b.Nodes.Count)].Id;
+            var to = b.Nodes[rnd.Next(b.Nodes.Count)].Id;
+            try { b.Graph().CheckNewDependency(from, to); b.After(to, from); }
+            catch (TaskGraphException) { }
+        }
+        // Finish some work in an order the graph allows.
+        for (var i = 0; i < rnd.Next(5); i++)
+        {
+            var ready = b.Nodes.Where(n => n.NodeType == NodeType.Task && b.Status(n.Id) == NodeStatus.Available).ToList();
+            if (ready.Count > 0) b.Done(ready[rnd.Next(ready.Count)].Id);
+        }
+        return b;
+    }
+
+    /// <summary>Does every task that can be done, one round after another, and returns the nodes (tasks and parents) that never are.</summary>
+    private static HashSet<string> NeverFinished(Build b)
+    {
+        var before = b.Work.ToDictionary(w => w.Key, w => w.Value);
+        var tasks = b.Nodes.Where(n => n.NodeType == NodeType.Task).Select(n => n.Id).ToList();
+        while (tasks.Where(t => b.Status(t) == NodeStatus.Available).ToArray() is { Length: > 0 } ready) b.Done(ready);
+        var stuck = b.Nodes.Select(n => n.Id).Where(id => b.Status(id) != NodeStatus.Done).ToHashSet();
+        b.Work.Clear();
+        foreach (var w in before) b.Work[w.Key] = w.Value;
+        return stuck;
+    }
+
+    /// <summary>
+    /// Impact is checked against the definition rather than against itself: block the node, work through everything that still can be
+    /// worked, and see which nodes are left.
+    /// </summary>
+    [Fact]
+    public void Impact_is_what_a_blocker_would_actually_hold_back()
+    {
+        var held = 0;
+        for (var seed = 0; seed < 400; seed++)
+        {
+            var rnd = new Random(seed);
+            var b = RandomProject(rnd);
+            var node = b.Nodes[rnd.Next(b.Nodes.Count)].Id;
+            var impact = b.Graph().ImpactOf(node);
+            var all = impact.Direct.Concat(impact.Downstream).Concat(impact.CannotFinish).ToList();
+            var listed = all.ToHashSet();
+            Assert.Equal(listed.Count, all.Count);   // no node twice
+
+            var without = NeverFinished(b);
+            var with = NeverFinished(b.Block(node));
+
+            Assert.True(listed.IsSubsetOf(with), $"seed {seed}: listed but not held back by {node}: {string.Join(",", listed.Except(with))}");
+            var missed = with.Except(without).Except(listed).ToList();
+            Assert.True(missed.Count == 0, $"seed {seed}: held back by {node} but not listed: {string.Join(",", missed)}");
+            held += with.Except(without).Count();
+        }
+        Assert.True(held > 500, $"the sample blocks too little: {held}");
     }
 }

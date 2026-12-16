@@ -217,6 +217,95 @@ public class TaskGraphStoreTests
     }
 
     [Fact]
+    public async Task Accepting_alone_unlocks_nothing_a_confirmed_completion_does_and_unrelated_work_is_unaffected()
+    {
+        using var h = Host();
+        var store = h.Get<TaskGraphStore>();
+        var p = await ProjectAsync(h);
+        var a = await store.AddNodeAsync(p.Id, null, NodeType.Task, "a");
+        var b = await store.AddNodeAsync(p.Id, null, NodeType.Task, "b");
+        var other = await store.AddNodeAsync(p.Id, null, NodeType.Task, "other");
+        await store.AddDependencyAsync(a.Id, b.Id);
+        var item = new WorkItem { ProjectId = p.Id, NodeId = a.Id, Status = WorkItemStatus.ReadyForOwner, OwnerDecision = "accepted" };
+        await using (var db = await Db(h)) { db.Add(item); await db.SaveChangesAsync(); }
+
+        async Task<NodeView> Of(string id) => (await store.ViewAsync(p.Id)).Nodes.Single(n => n.Node.Id == id);
+        var waiting = await Of(b.Id);
+        Assert.Equal((NodeStatus.Locked, false, "waiting for: a"), (waiting.Status, waiting.CanStart, waiting.Reason));
+        Assert.Equal([new Prerequisite(a.Id, "a", NodeStatus.AwaitingMerge)], waiting.WaitingOn);
+        Assert.Equal([b.Id], await store.UnlockedByAsync(a.Id));
+        Assert.Equal([b.Id], (await store.ImpactAsync(a.Id)).Downstream);
+        Assert.True((await Of(other.Id)).CanStart);
+
+        await using (var db = await Db(h))
+        {
+            (await db.Set<WorkItem>().SingleAsync()).CompletedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+        var ready = await Of(b.Id);
+        Assert.Equal((NodeStatus.Available, true, ""), (ready.Status, ready.CanStart, ready.Reason));
+        Assert.Empty(ready.WaitingOn);
+        Assert.Empty(await store.UnlockedByAsync(a.Id));
+        Assert.Single((await store.ViewAsync(p.Id)).Dependencies);
+        await Assert.ThrowsAsync<TaskGraphException>(() => store.ViewAsync("nothing"));
+        await Assert.ThrowsAsync<TaskGraphException>(() => store.ImpactAsync("nothing"));
+        await Assert.ThrowsAsync<TaskGraphException>(() => store.UnlockedByAsync("nothing"));
+    }
+
+    [Fact]
+    public async Task Adding_a_feature_alters_no_existing_node_or_evidence_and_a_link_removed_unlocks()
+    {
+        using var h = Host();
+        var store = h.Get<TaskGraphStore>();
+        var p = await ProjectAsync(h);
+        var module = await store.AddNodeAsync(p.Id, null, NodeType.Module, "Equipment");
+        var first = await store.AddNodeAsync(p.Id, module.Id, NodeType.Task, "Registration");
+        var next = await store.AddNodeAsync(p.Id, null, NodeType.Task, "Report");
+        var link = await store.AddDependencyAsync(module.Id, next.Id);
+        await using (var db = await Db(h))
+        {
+            db.Add(new WorkItem { ProjectId = p.Id, NodeId = first.Id, Status = WorkItemStatus.ReadyForOwner, OwnerDecision = "accepted", CompletedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        async Task<NodeStatus> Status(string id) => (await store.LoadAsync(p.Id)).State(id).Status;
+        Assert.Equal(NodeStatus.Available, await Status(next.Id));
+
+        async Task<(List<string> Nodes, List<string> Evidence)> Snapshot()
+        {
+            await using var db = await Db(h);
+            return ((await db.Set<DevelopmentNode>().AsNoTracking().ToListAsync()).Select(n => System.Text.Json.JsonSerializer.Serialize(n)).ToList(),
+                await db.Evidence.OrderBy(e => e.Id).Select(e => e.Hash).ToListAsync());
+        }
+        var before = await Snapshot();
+        await store.AddNodeAsync(p.Id, module.Id, NodeType.Feature, "Maintenance");
+        await store.AddNodeAsync(p.Id, module.Id, NodeType.Task, "Schedule");
+        var after = await Snapshot();
+
+        Assert.Subset(after.Nodes.ToHashSet(), before.Nodes.ToHashSet());
+        Assert.Equal(before.Evidence, after.Evidence.Take(before.Evidence.Count));
+        Assert.Equal(NodeStatus.Done, await Status(first.Id));
+        Assert.Equal(NodeStatus.Locked, await Status(next.Id));   // the module is open again
+
+        await store.RemoveDependencyAsync(link.Id);
+        Assert.Equal(NodeStatus.Available, await Status(next.Id));
+    }
+
+    [Fact]
+    public async Task A_deferred_prerequisite_holds_its_dependent_until_the_link_is_removed()
+    {
+        using var h = Host();
+        var store = h.Get<TaskGraphStore>();
+        var p = await ProjectAsync(h);
+        var a = await store.AddNodeAsync(p.Id, null, NodeType.Task, "a");
+        var b = await store.AddNodeAsync(p.Id, null, NodeType.Task, "b");
+        var link = await store.AddDependencyAsync(a.Id, b.Id);
+        await store.UpdateNodeAsync(a.Id, "a", "", 0, deferred: true);
+        Assert.Equal(NodeStatus.Locked, (await store.LoadAsync(p.Id)).State(b.Id).Status);
+        await store.RemoveDependencyAsync(link.Id);
+        Assert.Equal(NodeStatus.Available, (await store.LoadAsync(p.Id)).State(b.Id).Status);
+    }
+
+    [Fact]
     public async Task Work_state_comes_from_the_linked_work_items()
     {
         using var h = Host();
