@@ -523,3 +523,15 @@ pre { background:#f9fafb; border:1px solid var(--line); border-radius:var(--radi
 .map-box { position:absolute; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; padding:4px 8px; border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); color:var(--text); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
 .map-box.on { border-color:var(--accent); background:var(--accent-tint); }
 @media (max-width: 1100px) { .map-split { grid-template-columns:1fr; } }
+
+/* NEXORA Map: only what is running moves. Hovering or focusing it brings the movement forward. */
+.map-run { display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:var(--warn); animation:map-pulse 1.6s ease-out infinite; }
+@keyframes map-pulse { 0% { box-shadow:0 0 0 0 rgba(232,137,12,.55); } 70%, 100% { box-shadow:0 0 0 8px rgba(232,137,12,0); } }
+.map-tree li.running, .map-box.running, tr.running > td { background-image:linear-gradient(100deg, transparent 30%, rgba(245,165,36,.18) 50%, transparent 70%); background-size:300% 100%; animation:map-sweep 2.8s linear infinite; }
+.map-box.running { border-color:var(--warn); }
+@keyframes map-sweep { from { background-position:100% 0; } to { background-position:0 0; } }
+.map-tree li.running:hover, .map-tree li.running:focus-visible, .map-box.running:hover, .map-box.running:focus-visible, tr.running:hover > td { animation-duration:1.1s; }
+.map-tree li.running:hover .map-run, .map-tree li.running:focus-visible .map-run, .map-box.running:hover .map-run, tr.running:hover .map-run { animation-duration:.7s; }
+.map-graph path.map-flow { stroke:var(--warn); stroke-width:2; animation:map-flow .9s linear infinite; }
+@keyframes map-flow { to { stroke-dashoffset:-14; } }
+@media (prefers-reduced-motion: reduce) { .map-run, .map-tree li.running, .map-box.running, tr.running > td, .map-graph path.map-flow { animation:none; } }

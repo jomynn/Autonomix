@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { href, linkClick } from "../router";
 import { when } from "../ui";
-import { COMPLETION, LEVEL, STATUS, failedText, statusTone } from "./model";
+import { COMPLETION, LEVEL, STATUS, failedText, runningText, statusTone } from "./model";
 import type { Completion, CompletionRecord, MapNode } from "./types";
 
 export const StatusPill = ({ status }: { status: string }) => <span className={"pill " + statusTone(status)}>{STATUS[status] ?? status}</span>;
@@ -17,6 +17,12 @@ export function CompletionText({ record, state }: { record?: CompletionRecord | 
       {record?.commit && <span className="dim mono"> Recorded commit {record.commit.slice(0, 12)}.</span>}
     </span>
   );
+}
+
+/** A pulsing dot for a node whose work is running, and nothing otherwise. */
+export function Running({ node }: { node: MapNode }) {
+  const text = runningText(node);
+  return text ? <span className="map-run" role="img" aria-label={text} title={text} /> : null;
 }
 
 /** Status, verification, failures and blockers of one node, in words as well as colour. */
