@@ -8,7 +8,7 @@ namespace Autonomix.Developer.TaskGraph;
 /// <summary>Everything stored for one project's graph.</summary>
 public sealed record GraphRows(IReadOnlyList<DevelopmentNode> Nodes, IReadOnlyList<NodeDependency> Dependencies,
     IReadOnlyList<Blocker> Blockers, IReadOnlyDictionary<string, WorkState> Work, IReadOnlyDictionary<string, CompletionMethod> Completions,
-    IReadOnlyList<(string? NodeId, string Problem)> Faults);
+    IReadOnlyList<(string? NodeId, string Problem)> Faults, IReadOnlyList<WorkItem> Items);
 
 /// <summary>A node this one waits for, and where that node stands.</summary>
 public sealed record Prerequisite(string Id, string Name, NodeStatus Status, CompletionMethod? Completion);
@@ -51,6 +51,14 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var snapshot = await SnapshotAsync(db, ct);
         return await RowsAsync(db, projectId, ct);
+    }
+
+    /// <summary>Answers from the graph's rows and whatever else is read, all from one view of the database. It must not write.</summary>
+    public async Task<T> ReadAsync<T>(string projectId, Func<AutonomixDb, GraphRows, Task<T>> read, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var snapshot = await SnapshotAsync(db, ct);
+        return await read(db, await RowsAsync(db, projectId, ct));
     }
 
     // What is read with several queries needs one view of the database, so that a write in between cannot, for example,
@@ -181,7 +189,7 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
                 work[g.Key] = open == null || open.Status == WorkItemStatus.Unrecognized ? WorkState.None : WorkStates.Of(open, completed: false);
             }
         }
-        return new GraphRows(nodes, links, blockers, work, completions, faults);
+        return new GraphRows(nodes, links, blockers, work, completions, faults, items);
     }
 
     // ---------- nodes ----------
