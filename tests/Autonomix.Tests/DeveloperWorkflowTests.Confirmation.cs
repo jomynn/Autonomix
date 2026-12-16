@@ -97,6 +97,21 @@ public partial class DeveloperWorkflowTests
     }
 
     [Fact]
+    public async Task A_work_item_with_an_unreadable_status_is_not_reviewed_or_verified_but_can_be_rejected()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        using var _ = s.H;
+        var wi = await HandMadeAsync(s, null);
+        await using (var db = await s.H.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync())
+            await db.Database.ExecuteSqlRawAsync("UPDATE \"WorkItem\" SET \"Status\" = 'bogus'");
+
+        await RefusedAsync(() => s.Svc.StartReviewAsync(wi.Id), "not recognised");
+        await RefusedAsync(() => s.Svc.VerifyAsync(wi.Id), "not recognised");
+        await RefusedAsync(() => s.Svc.StartDeveloperAsync(wi.Id), "Unrecognized");
+        Assert.Equal("rejected", (await s.Svc.RecordOwnerDecisionAsync(wi.Id, false, "damaged", "owner")).OwnerDecision);
+    }
+
+    [Fact]
     public async Task A_confirmation_waits_while_the_graph_is_being_changed()
     {
         var s = await SetupAsync(new FakeProvider());

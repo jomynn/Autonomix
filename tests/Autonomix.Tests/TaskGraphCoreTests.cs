@@ -1,5 +1,6 @@
 using Autonomix.Developer;
 using Autonomix.Developer.TaskGraph;
+using Autonomix.Platform.Agents;
 using Autonomix.Platform.Approvals;
 using Autonomix.Platform.Evidence;
 using Autonomix.Platform.Mcp;
@@ -267,6 +268,62 @@ public class TaskGraphCoreTests
             await db.SaveChangesAsync();
         }
         Assert.Equal(stored, await StoredAsync<WorkItem>(h, "CompletionMethod"));
+    }
+
+    [Theory]
+    [InlineData("CompletedAt", "")]
+    [InlineData("CompletedAt", "garbage")]
+    [InlineData("CreatedAt", "garbage")]
+    public async Task A_work_item_row_that_cannot_be_read_marks_its_node_and_the_rest_reads(string column, string stored)
+    {
+        using var h = Host();
+        var store = h.Get<TaskGraphStore>();
+        var p = await ProjectAsync(h);
+        var a = await store.AddNodeAsync(p.Id, null, NodeType.Task, "a");
+        var fine = await store.AddNodeAsync(p.Id, null, NodeType.Task, "fine");
+        await using (var db = await Db(h))
+        {
+            db.Add(new WorkItem { ProjectId = p.Id, NodeId = a.Id, CompletedAt = DateTime.UtcNow, CompletedCommit = "abc1234", CompletionRecord = "VerifiedMerge" });
+            await db.SaveChangesAsync();
+        }
+        await OverwriteAsync<WorkItem>(h, column, stored);
+
+        var view = await store.ViewAsync(p.Id);
+
+        var bad = view.Nodes.Single(n => n.Node.Id == a.Id);
+        Assert.Contains("cannot be read", Assert.Single(bad.Problems));
+        Assert.Equal((false, false), (bad.CanStart, bad.UnlockEligible));
+        Assert.True(view.Nodes.Single(n => n.Node.Id == fine.Id).CanStart);
+        Assert.False(view.Complete);
+        Assert.Equal(stored, await StoredAsync<WorkItem>(h, column));
+    }
+
+    [Theory]
+    [InlineData("7")]
+    [InlineData("reviewer")]
+    [InlineData("")]
+    public async Task An_unreadable_role_task_kind_or_workspace_kind_grants_nothing(string stored)
+    {
+        using var h = Host();
+        await h.AddAgentAndWorkspaceAsync(AgentRole.Reviewer);
+        await using (var db = await Db(h))
+        {
+            db.Tasks.Add(new AgentTask { Kind = TaskKind.Review });
+            await db.SaveChangesAsync();
+        }
+        await OverwriteAsync<AgentProfile>(h, "Role", stored);
+        await OverwriteAsync<AgentTask>(h, "Kind", stored);
+        await OverwriteAsync<Workspace>(h, "Kind", stored);
+
+        await using (var db = await Db(h))
+        {
+            var role = (await db.Agents.AsNoTracking().SingleAsync()).Role;
+            Assert.Equal(AgentRole.Unrecognized, role);
+            foreach (var tool in new[] { ToolNames.WikiRead, ToolNames.WikiWrite, "write_file", "submit_review" })
+                Assert.False(ToolNames.RoleMayUse(role, tool));
+            Assert.Equal(TaskKind.Chat, (await db.Tasks.AsNoTracking().SingleAsync()).Kind);
+            Assert.Equal(WorkspaceKind.Worktree, (await db.Workspaces.AsNoTracking().SingleAsync()).Kind);
+        }
     }
 
     [Theory]

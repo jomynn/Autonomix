@@ -110,7 +110,8 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
             var unresolved = before == null
                 ? citedIds.Where(id => !existing.Contains(id)).Order().Select(id => new MapUnresolved("missing", id)).ToList()
                 : [];
-            var scope = new Scope(nodes, items, tasks, blockers, cited);
+            var links = rows.Items.ToDictionary(w => w.Id, w => w.NodeId!);
+            var scope = new Scope(nodes, items, links, tasks, blockers, cited);
             var older = db.Evidence.AsNoTracking().Where(e => before == null || e.Id < before).OrderByDescending(e => e.Id).AsAsyncEnumerable();
             long? next = null;
             await foreach (var r in older.WithCancellation(ct))
@@ -127,8 +128,9 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
         }, ct);
     }
 
-    private sealed record Scope(IReadOnlySet<string> Nodes, IReadOnlyDictionary<string, string> Items, IReadOnlyDictionary<string, string> Tasks,
-        IReadOnlyDictionary<string, string> Blockers, IReadOnlyDictionary<long, string> Cited);
+    /// <param name="Items">The work items of the nodes asked about. <paramref name="Links"/> holds every linked one in the project.</param>
+    private sealed record Scope(IReadOnlySet<string> Nodes, IReadOnlyDictionary<string, string> Items, IReadOnlyDictionary<string, string> Links,
+        IReadOnlyDictionary<string, string> Tasks, IReadOnlyDictionary<string, string> Blockers, IReadOnlyDictionary<long, string> Cited);
 
     private readonly record struct Tie(string NodeId, string Via, Anchor Anchor);
 
@@ -168,7 +170,9 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
                 var item = Text("id");
                 var named = Text("nodeId");
                 var linked = item != null && s.Items.TryGetValue(item, out var n) ? n : null;
-                if (named != null && linked != null && named != linked) conflict = true;
+                var stored = item != null && s.Links.TryGetValue(item, out var at) ? at : null;
+                // Seen from whichever of the two nodes is asked about: neither gets the record.
+                if (named != null && stored != null && named != stored) (tie, conflict) = (null, s.Nodes.Contains(named) || s.Nodes.Contains(stored));
                 else tie = Named(named, "work item") ?? (linked == null ? null : new Tie(linked, "work item", Anchor.Table));
             }
         }

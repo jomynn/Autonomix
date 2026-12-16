@@ -69,6 +69,7 @@ public static class ToolNames
     {
         AgentRole.Reviewer => kind is ToolKind.Read or ToolKind.Review,
         AgentRole.Developer => kind is not ToolKind.Review and not ToolKind.Delegate,
-        _ => kind is not ToolKind.Review,
+        AgentRole.General => kind is not ToolKind.Review,
+        _ => false,
     };
 }

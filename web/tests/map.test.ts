@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { COMPLETION, LEVEL, ancestors, buildTree, chainOf, failedText, layers, openByDefault, progressText, visibleRows } from "../src/map/model.ts";
+import { COMPLETION, LEVEL, ancestors, buildTree, chainOf, failedText, layers, openByDefault, progressText, reveal, visibleRows } from "../src/map/model.ts";
 import { STALE_MS, createRefresher, isStale, type Fresh } from "../src/map/refresher.ts";
 import type { MapNode, TaskCounts } from "../src/map/types.ts";
 
@@ -42,6 +42,14 @@ test("a large tree starts with two levels open", () => {
   assert.equal(visibleRows(buildTree(many), new Set()).length, 2);
   assert.equal(visibleRows(buildTree(many), new Set(["c"])).length, 302);
   assert.equal(openByDefault(200, 9), true);
+});
+
+test("selecting a deep node in a large tree opens its parents and only those", () => {
+  const many = [node("m"), node("c", "m"), node("f", "c"), node("deep", "f"), ...Array.from({ length: 300 }, (_, i) => node("t" + i, "c"))];
+  const tree = buildTree(many);
+  assert.ok(!visibleRows(tree, new Set()).some((r) => r.node.id === "deep"));
+  assert.ok(visibleRows(tree, reveal(tree, new Set(), "deep")).some((r) => r.node.id === "deep"));
+  assert.ok(visibleRows(tree, reveal(tree, new Set(["m"]), "deep")).some((r) => r.node.id === "deep"));
 });
 
 test("an incomplete failed count is never shown as zero or as exact", () => {

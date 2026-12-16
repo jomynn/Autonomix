@@ -101,6 +101,18 @@ export function visibleRows(tree: Tree, toggled: ReadonlySet<string>, filter = "
   return rows;
 }
 
+/** The toggles that leave every parent of a node open, so that a linked or bookmarked node is on screen. */
+export function reveal(tree: Tree, toggled: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  const parents = ancestors(tree, id);
+  const next = new Set(toggled);
+  parents.forEach((p, i) => {
+    const depth = parents.length - 1 - i;
+    if (openByDefault(tree.byId.size, depth)) next.delete(p.id);
+    else next.add(p.id);
+  });
+  return next;
+}
+
 /** Everything the node depends on and everything that depends on it, through any number of links, including the node. */
 export function chainOf(dependencies: Dependency[], id: string): Set<string> {
   const found = new Set([id]);

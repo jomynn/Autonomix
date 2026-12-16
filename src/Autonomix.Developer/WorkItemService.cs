@@ -245,6 +245,7 @@ public sealed partial class WorkItemService : ITaskListener
     private async Task<VerificationReport> VerifyRunAsync(string workItemId, RunBy by, CancellationToken ct)
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
+        RequireReadableStatus(wi);
         Project project;
         await using (var db = await _factory.CreateDbContextAsync(ct))
             project = await db.Set<Project>().AsNoTracking().FirstAsync(p => p.Id == wi.ProjectId, ct);
@@ -336,6 +337,7 @@ public sealed partial class WorkItemService : ITaskListener
     private async Task<AgentTask> StartReviewRunAsync(string workItemId, RunBy by, CancellationToken ct)
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
+        RequireReadableStatus(wi);
         if (by != RunBy.Pipeline) RequireOpen(wi);
         RequireUndecidedForToken(wi, by);
         if (wi.ReviewsJson != null) await UpdateAsync(wi.Id, w => w.ReviewsJson = null, ct);

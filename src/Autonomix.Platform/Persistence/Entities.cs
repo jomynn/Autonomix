@@ -5,7 +5,8 @@ namespace Autonomix.Platform.Persistence;
 /// <summary>Marker for entity types registered into the shared database model (also by other modules).</summary>
 public interface IEntity { }
 
-public enum AgentRole { General, Developer, Reviewer }
+/// <summary><see cref="Unrecognized"/> is a stored value nothing wrote: it may use no tool.</summary>
+public enum AgentRole { General, Developer, Reviewer, Unrecognized }
 
 public enum AgentTaskStatus { Queued, Running, WaitingApproval, Succeeded, Failed, Cancelled, TimedOut, Interrupted }
 
@@ -33,6 +34,7 @@ public sealed class AgentProfile : IEntity
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
+    [StrictText(AgentRole.Unrecognized)]
     public AgentRole Role { get; set; }
     public string Model { get; set; } = "";
     public string Instructions { get; set; } = "";
@@ -75,6 +77,8 @@ public sealed class Workspace : IEntity
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     public string RootPath { get; set; } = "";
+    /// <summary>A stored value nothing wrote reads as a worktree, which may never be written as a whole.</summary>
+    [StrictText(WorkspaceKind.Worktree)]
     public WorkspaceKind Kind { get; set; }
     public bool ReadOnly { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -86,6 +90,8 @@ public sealed class AgentTask : IEntity
     public string SessionId { get; set; } = "";
     public string AgentId { get; set; } = "";
     public string WorkspaceId { get; set; } = "";
+    /// <summary>A stored value nothing wrote reads as chat, which gets no review tools.</summary>
+    [StrictText(TaskKind.Chat)]
     public TaskKind Kind { get; set; }
     public string Prompt { get; set; } = "";
     /// <summary>JSON array of workspace-relative folders the task may write. "." means the whole sandbox workspace.</summary>

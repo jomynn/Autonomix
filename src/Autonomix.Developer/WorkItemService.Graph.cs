@@ -106,6 +106,12 @@ public sealed partial class WorkItemService
             ?? throw new WorkItemException("the work item's project no longer exists");
     }
 
+    private static void RequireReadableStatus(WorkItem wi)
+    {
+        if (wi.Status == WorkItemStatus.Unrecognized)
+            throw new WorkItemException("this work item's stored status is not recognised, so it cannot be run; reject it and create a new one");
+    }
+
     /// <summary>A completed work item is finished, and a rejected one linked to a task is closed: neither can be run or decided again.</summary>
     private static void RequireOpen(WorkItem wi)
     {

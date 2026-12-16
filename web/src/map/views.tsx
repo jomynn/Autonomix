@@ -1,12 +1,14 @@
-import { useRef, useState, type KeyboardEvent } from "react";
-import { LEVEL, STATUS, ancestors, chainOf, layers, progressText, visibleRows, type Tree } from "./model";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { LEVEL, STATUS, ancestors, chainOf, layers, progressText, reveal, visibleRows, type Tree } from "./model";
 import { Marks, NodeLink, StatusPill } from "./parts";
 import type { MapNode, MapView } from "./types";
 
 type Pick = { selected: string; select: (id: string) => void };
 
 export function TreeView({ tree, selected, select }: { tree: Tree } & Pick) {
-  const [toggled, setToggled] = useState<Set<string>>(new Set());
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  // Only when the selection changes: a parent the reader closes afterwards stays closed.
+  useEffect(() => { setToggled((t) => reveal(tree, t, selected)); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const [filter, setFilter] = useState("");
   const [status, setStatus] = useState("");
   const box = useRef<HTMLUListElement>(null);

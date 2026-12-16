@@ -163,12 +163,12 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
             .OrderByDescending(n => n.Priority).ThenBy(n => n.CreatedAt).ThenBy(n => n.Id).ToListAsync(ct);
         var links = await db.Set<NodeDependency>().AsNoTracking().Where(d => d.ProjectId == projectId).OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).ToListAsync(ct);
         var blockers = await db.Set<Blocker>().AsNoTracking().Where(b => b.ProjectId == projectId).OrderBy(b => b.CreatedAt).ThenBy(b => b.Id).ToListAsync(ct);
-        var items = await db.Set<WorkItem>().AsNoTracking().Where(w => w.ProjectId == projectId && w.NodeId != null).ToListAsync(ct);
+        var faults = new List<(string?, string)>();
+        var items = await WorkItemsAsync(db, projectId, faults, ct);
 
         var types = nodes.ToDictionary(n => n.Id, n => n.NodeType);
         var work = new Dictionary<string, WorkState>();
         var completions = new Dictionary<string, CompletionMethod>();
-        var faults = new List<(string?, string)>();
         foreach (var g in items.GroupBy(w => w.NodeId!))
         {
             if (!types.TryGetValue(g.Key, out var type)) { faults.Add((null, $"a work item is linked to node {g.Key}, which is not in this project")); continue; }
@@ -190,6 +190,21 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
             }
         }
         return new GraphRows(nodes, links, blockers, work, completions, faults, items);
+    }
+
+    // A value the database holds but its column type cannot (a date that is not a date) fails the whole query, so the rows are then
+    // read one by one and the bad one is reported against its node.
+    private static async Task<List<WorkItem>> WorkItemsAsync(AutonomixDb db, string projectId, List<(string?, string)> faults, CancellationToken ct)
+    {
+        var linked = db.Set<WorkItem>().AsNoTracking().Where(w => w.ProjectId == projectId && w.NodeId != null);
+        try { return await linked.ToListAsync(ct); }
+        catch (Exception e) when (e is FormatException or InvalidCastException) { }
+
+        var items = new List<WorkItem>();
+        foreach (var row in await linked.Select(w => new { w.Id, w.NodeId }).ToListAsync(ct))
+            try { items.Add(await linked.FirstAsync(w => w.Id == row.Id, ct)); }
+            catch (Exception e) when (e is FormatException or InvalidCastException) { faults.Add((row.NodeId, $"work item {row.Id} cannot be read")); }
+        return items;
     }
 
     // ---------- nodes ----------

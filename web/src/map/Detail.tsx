@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { get } from "../api";
 import { Err, useLoad, when } from "../ui";
-import { ANCHOR, LEVEL, ancestors, progressText, type Tree } from "./model";
+import { ANCHOR, LEVEL, ancestors, failedText, progressText, type Tree } from "./model";
 import { CompletionText, Leave, Marks, NodeLink, StatusPill } from "./parts";
 import type { EvidencePage, Impact, MapNode, MapView, NodeDetail } from "./types";
 
@@ -13,8 +13,8 @@ type Props = { view: MapView; tree: Tree; node: MapNode; tab: Tab; setTab: (t: T
 
 export function Detail({ view, tree, node, tab, setTab, to }: Props) {
   const path = ancestors(tree, node.id).reverse();
-  // Changes when anything is recorded, so the panel reloads with the map.
-  const version = view.asOf.lastEvidenceId;
+  // The panel reloads with every answer of the map. Not every change adds a record, so the evidence id would miss some.
+  const version = view.asOf.serverTime;
   return (
     <section className="card map-detail" aria-label={"Details of " + node.name}>
       <div className="dim">
@@ -29,13 +29,13 @@ export function Detail({ view, tree, node, tab, setTab, to }: Props) {
         {tab === "overview" && <Overview key={node.id} tree={tree} node={node} version={version} to={to} />}
         {tab === "impact" && <ImpactTab key={node.id} tree={tree} node={node} version={version} to={to} />}
         {tab === "work" && <Work key={node.id} node={node} version={version} />}
-        {tab === "evidence" && <Evidence key={node.id} tree={tree} node={node} version={version} to={to} />}
+        {tab === "evidence" && <Evidence key={node.id} tree={tree} node={node} version={version} recorded={view.asOf.lastEvidenceId} to={to} />}
       </div>
     </section>
   );
 }
 
-type TabProps = { tree: Tree; node: MapNode; version: number; to: (id: string) => string };
+type TabProps = { tree: Tree; node: MapNode; version: string; to: (id: string) => string };
 
 function Overview({ tree, node, version, to }: TabProps) {
   const detail = useLoad<NodeDetail>(() => get(`/nodes/${node.id}?take=1`), [node.id, version]);
@@ -51,7 +51,7 @@ function Overview({ tree, node, version, to }: TabProps) {
         <dd>{node.type === "Task" ? <CompletionText record={node.completion} state={node.completionState} />
           : node.completionState ? <CompletionText state={node.completionState} /> : <span className="dim">Not done.</span>}</dd>
         {node.status === "Done" && !node.unlockEligible && <><dt>Unlocking</dt><dd>Done but not verified: what depends on it stays locked.</dd></>}
-        {node.taskCounts && <><dt>Tasks</dt><dd>{progressText(node.taskCounts)} · {node.taskCounts.complete ? `${node.taskCounts.failed} failed` : `at least ${node.taskCounts.failed} failed (count incomplete)`}</dd></>}
+        {node.taskCounts && <><dt>Tasks</dt><dd>{progressText(node.taskCounts)} · {failedText(node.taskCounts) ?? "0 failed"}</dd></>}
         {node.waitingOn.length > 0 && <><dt>Waiting on</dt><dd>{node.waitingOn.map((w) => (
           <div key={w.id}>{tree.byId.get(w.id) ? <NodeLink node={tree.byId.get(w.id)!} to={to} /> : w.name} <StatusPill status={w.status} />
             {w.status === "Done" && " done without verification"}</div>))}</dd></>}
@@ -95,7 +95,7 @@ function ImpactTab({ tree, node, version, to }: TabProps) {
   );
 }
 
-function Work({ node, version }: { node: MapNode; version: number }) {
+function Work({ node, version }: { node: MapNode; version: string }) {
   const [older, setOlder] = useState<string[]>([]);
   const before = older.at(-1);
   const detail = useLoad<NodeDetail>(() => get(`/nodes/${node.id}${before ? "?before=" + encodeURIComponent(before) : ""}`), [node.id, version, before]);
@@ -130,12 +130,12 @@ function Work({ node, version }: { node: MapNode; version: number }) {
   );
 }
 
-function Evidence({ tree, node, version, to }: TabProps) {
+function Evidence({ tree, node, version, recorded, to }: TabProps & { recorded: number }) {
   const [children, setChildren] = useState(node.type !== "Task");
   const [older, setOlder] = useState<number[]>([]);
   const before = older.at(-1);
   const page = useLoad<EvidencePage>(() => get(`/nodes/${node.id}/evidence?includeChildren=${children}&take=50${before ? "&before=" + before : ""}`), [node.id, version, children, before]);
-  const chain = useLoad<{ ok: boolean; records: number; reason: string | null }>(() => get("/evidence/verify"), [version]);
+  const chain = useLoad<{ ok: boolean; records: number; reason: string | null }>(() => get("/evidence/verify"), [recorded]);
   const broken = chain.data && !chain.data.ok;
   return (
     <>

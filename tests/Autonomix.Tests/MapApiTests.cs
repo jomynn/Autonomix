@@ -186,10 +186,12 @@ public class MapApiTests : IClassFixture<ApiFixture>
             await db.SaveChangesAsync();
         }
 
-        var page = await OkAsync(owner.GetAsync($"/api/nodes/{b.Next}/evidence"));
-
-        Assert.DoesNotContain(page.GetProperty("records").EnumerateArray(), r => Str(r, "type") == "work_item_created");
-        Assert.Equal("conflict", Str(Assert.Single(page.GetProperty("unresolved").EnumerateArray()), "reason"));
+        foreach (var node in new[] { b.Next, b.Task })
+        {
+            var page = await OkAsync(owner.GetAsync($"/api/nodes/{node}/evidence"));
+            Assert.DoesNotContain(page.GetProperty("records").EnumerateArray(), r => Str(r, "type") == "work_item_created");
+            Assert.Equal("conflict", Str(Assert.Single(page.GetProperty("unresolved").EnumerateArray()), "reason"));
+        }
     }
 
     [Fact]

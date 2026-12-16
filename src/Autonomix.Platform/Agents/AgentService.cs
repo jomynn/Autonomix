@@ -58,6 +58,7 @@ public sealed class AgentService
     public void Validate(AgentInput i, IReadOnlyCollection<string>? alreadyHeld = null)
     {
         if (string.IsNullOrWhiteSpace(i.Name) || i.Name.Length > 60) throw new AgentValidationException("name must be 1-60 characters");
+        if (!Enum.IsDefined(i.Role) || i.Role == AgentRole.Unrecognized) throw new AgentValidationException("unknown role");
         if (string.IsNullOrWhiteSpace(i.Model)) throw new AgentValidationException("model is required");
         ModelRef mr;
         try { mr = ModelRef.Parse(i.Model); }
