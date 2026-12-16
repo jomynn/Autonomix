@@ -27,6 +27,7 @@ export function Marks({ node }: { node: MapNode }) {
       <StatusPill status={node.status} />
       {node.completionState && <CompletionPill state={node.completionState} />}
       {failed && <span className="pill bad">{failed}</span>}
+      {node.failed && node.status !== "Failed" && <span className="pill bad">run failed</span>}
       {node.openBlockers > 0 && <span className="pill bad">{node.openBlockers} open blocker{node.openBlockers > 1 ? "s" : ""}</span>}
       {node.problems.length > 0 && <span className="pill bad" title={node.problems.join("; ")}>unreadable data</span>}
     </span>

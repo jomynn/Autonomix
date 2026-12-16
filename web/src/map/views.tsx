@@ -55,6 +55,7 @@ export function TreeView({ tree, selected, select }: { tree: Tree } & Pick) {
 }
 
 const EXPLORED = ["Module", "Feature", "SubFeature"] as const;
+const PLURAL = { Module: "Modules", Feature: "Capabilities", SubFeature: "Features" } as const;
 
 /** Modules, capabilities and features side by side with how far each one is. */
 export function ExplorerView({ view, tree, to }: { view: MapView; tree: Tree; to: (id: string) => string }) {
@@ -64,7 +65,7 @@ export function ExplorerView({ view, tree, to }: { view: MapView; tree: Tree; to
     <>
       <div className="row" role="group" aria-label="Level">
         {EXPLORED.map((l) => <button key={l} className={"chip" + (l === level ? " on" : "")} aria-pressed={l === level} onClick={() => setLevel(l)}>
-          {LEVEL[l]}s ({view.nodes.filter((n) => n.type === l).length})</button>)}
+          {PLURAL[l]} ({view.nodes.filter((n) => n.type === l).length})</button>)}
       </div>
       {nodes.length === 0 ? <p className="dim">There is no {LEVEL[level].toLowerCase()} in this project.</p> : (
         <table><thead><tr><th>{LEVEL[level]}</th><th>Under</th><th>State</th><th>Tasks</th></tr></thead>

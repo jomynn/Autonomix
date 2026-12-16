@@ -70,11 +70,12 @@ function Project({ projectId, live, route }: { projectId: string; live: Live; ro
       {!data.countsComplete && <div className="err">Some stored data cannot be read. Counts are lower bounds, and affected nodes are not treated as done.</div>}
       {data.nodes.length === 0 ? <p className="dim">This product has no modules or tasks yet. They are added through the graph API.</p> : (
         <>
-          <nav className="map-tabs" aria-label="Map views">
+          {/* Not a <nav>: the app styles every nav as its sidebar. */}
+          <div className="map-tabs" role="navigation" aria-label="Map views">
             {(Object.keys(VIEWS) as View[]).map((v) => (
               <a key={v} className={"chip" + (v === view ? " on" : "")} aria-current={v === view ? "page" : undefined} href={address(selected, v)} onClick={linkClick(address(selected, v))}>{VIEWS[v]}</a>
             ))}
-          </nav>
+          </div>
           <div className={view === "tree" ? "map-split" : ""}>
             <div className="card map-main">
               {view === "tree" && <TreeView tree={tree} selected={selected} select={select} />}
