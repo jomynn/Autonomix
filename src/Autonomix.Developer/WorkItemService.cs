@@ -162,10 +162,21 @@ public sealed partial class WorkItemService : ITaskListener
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
         var w = await db.Set<WorkItem>().FirstAsync(x => x.Id == id, ct);
-        change(w);
+        Change(w, change);
         w.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         await _events.PublishAsync("workitem", new { w.Id, status = w.Status.ToString() });
+    }
+
+    /// <summary>
+    /// Applies a change to a stored work item. A status that could not be read is never written over: a run that ends after the status
+    /// was damaged must not turn it into one that can be accepted or run again.
+    /// </summary>
+    public static void Change(WorkItem w, Action<WorkItem> change)
+    {
+        var was = w.Status;
+        change(w);
+        if (was == WorkItemStatus.Unrecognized) w.Status = was;
     }
 
     /// <summary>Changes a work item and records it as evidence in one transaction: either both are stored or neither is.</summary>
@@ -173,7 +184,7 @@ public sealed partial class WorkItemService : ITaskListener
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
         var w = await db.Set<WorkItem>().FirstAsync(x => x.Id == id, ct);
-        change(w);
+        Change(w, change);
         w.UpdatedAt = DateTime.UtcNow;
         await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, type, taskId, data, ct);
         await _events.PublishAsync("workitem", new { w.Id, status = w.Status.ToString() });
@@ -428,6 +439,11 @@ public sealed partial class WorkItemService : ITaskListener
         if (task.WorkItemId == null) return;
         var wi = await GetAsync(task.WorkItemId, ct);
         if (wi == null) return;
+        if (wi.Status == WorkItemStatus.Unrecognized)
+        {
+            _log.LogWarning("pipeline stopped for {Id}: its stored status is not recognised", wi.Id);
+            return;
+        }
 
         if (task.Kind == TaskKind.Developer && task.Id == wi.DeveloperTaskId)
         {

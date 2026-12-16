@@ -104,7 +104,9 @@ function Work({ node, version }: { node: MapNode; version: string }) {
   if (!detail.data) return <p className="dim">Loading…</p>;
   return (
     <>
-      {detail.data.workItems.length === 0 && <p className="dim">No work item has been linked to this task.</p>}
+      {detail.data.unreadableWorkItems.map((id) => (
+        <div key={id} className="err">Work item {id} is linked to this task, but its stored data cannot be read, so it is not listed. Its records are still on the Evidence tab.</div>))}
+      {detail.data.workItems.length + detail.data.unreadableWorkItems.length === 0 && <p className="dim">No work item has been linked to this task.</p>}
       {detail.data.workItems.map((w) => (
         <article key={w.id} className="map-work">
           <h4>{w.title} <span className="pill info">{w.status}</span></h4>

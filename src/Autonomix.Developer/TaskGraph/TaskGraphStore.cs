@@ -8,7 +8,7 @@ namespace Autonomix.Developer.TaskGraph;
 /// <summary>Everything stored for one project's graph.</summary>
 public sealed record GraphRows(IReadOnlyList<DevelopmentNode> Nodes, IReadOnlyList<NodeDependency> Dependencies,
     IReadOnlyList<Blocker> Blockers, IReadOnlyDictionary<string, WorkState> Work, IReadOnlyDictionary<string, CompletionMethod> Completions,
-    IReadOnlyList<(string? NodeId, string Problem)> Faults, IReadOnlyList<WorkItem> Items);
+    IReadOnlyList<(string? NodeId, string Problem)> Faults, IReadOnlyList<WorkItem> Items, IReadOnlyList<(string Id, string NodeId)> Unreadable);
 
 /// <summary>A node this one waits for, and where that node stands.</summary>
 public sealed record Prerequisite(string Id, string Name, NodeStatus Status, CompletionMethod? Completion);
@@ -159,12 +159,12 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
 
     private static async Task<GraphRows> RowsAsync(AutonomixDb db, string projectId, CancellationToken ct)
     {
-        var nodes = await db.Set<DevelopmentNode>().AsNoTracking().Where(n => n.ProjectId == projectId)
-            .OrderByDescending(n => n.Priority).ThenBy(n => n.CreatedAt).ThenBy(n => n.Id).ToListAsync(ct);
-        var links = await db.Set<NodeDependency>().AsNoTracking().Where(d => d.ProjectId == projectId).OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).ToListAsync(ct);
-        var blockers = await db.Set<Blocker>().AsNoTracking().Where(b => b.ProjectId == projectId).OrderBy(b => b.CreatedAt).ThenBy(b => b.Id).ToListAsync(ct);
         var faults = new List<(string?, string)>();
-        var items = await WorkItemsAsync(db, projectId, faults, ct);
+        var nodes = await NodesAsync(db, projectId, faults, ct);
+        var links = await DependenciesAsync(db, projectId, faults, ct);
+        var blockers = await BlockersOfAsync(db, projectId, faults, ct);
+        var unreadable = new List<(string, string)>();
+        var items = await WorkItemsAsync(db, projectId, faults, unreadable, ct);
 
         var types = nodes.ToDictionary(n => n.Id, n => n.NodeType);
         var work = new Dictionary<string, WorkState>();
@@ -189,21 +189,120 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
                 work[g.Key] = open == null || open.Status == WorkItemStatus.Unrecognized ? WorkState.None : WorkStates.Of(open, completed: false);
             }
         }
-        return new GraphRows(nodes, links, blockers, work, completions, faults, items);
+        return new GraphRows(nodes, links, blockers, work, completions, faults, items, unreadable);
     }
 
-    // A value the database holds but its column type cannot (a date that is not a date) fails the whole query, so the rows are then
-    // read one by one and the bad one is reported against its node.
-    private static async Task<List<WorkItem>> WorkItemsAsync(AutonomixDb db, string projectId, List<(string?, string)> faults, CancellationToken ct)
+    // A value the database holds but its column type cannot (a date that is not a date) fails the whole query. The rows are then read
+    // one by one and the bad one is reported against its node. A bad node, dependency or blocker is kept, with the unreadable values
+    // left at their defaults: leaving it out could let something start that should not.
+
+    private static bool Unreadable(Exception e) => e is FormatException or InvalidCastException or OverflowException or ArgumentOutOfRangeException;
+
+    private static async Task<T> OrDefaultAsync<T>(IQueryable<T> value, CancellationToken ct)
+    {
+        try { return await value.FirstAsync(ct); }
+        catch (Exception e) when (Unreadable(e)) { return default!; }
+    }
+
+    private static async Task<List<DevelopmentNode>> NodesAsync(AutonomixDb db, string projectId, List<(string?, string)> faults, CancellationToken ct)
+    {
+        var all = db.Set<DevelopmentNode>().AsNoTracking().Where(n => n.ProjectId == projectId);
+        var sorted = all.OrderByDescending(n => n.Priority).ThenBy(n => n.CreatedAt).ThenBy(n => n.Id);
+        try { return await sorted.ToListAsync(ct); }
+        catch (Exception e) when (Unreadable(e)) { }
+
+        var nodes = new List<DevelopmentNode>();
+        foreach (var id in await sorted.Select(n => n.Id).ToListAsync(ct))
+        {
+            var one = all.Where(n => n.Id == id);
+            try { nodes.Add(await one.FirstAsync(ct)); }
+            catch (Exception e) when (Unreadable(e))
+            {
+                var node = await one.Select(n => new DevelopmentNode
+                {
+                    Id = n.Id, ProjectId = n.ProjectId, ParentNodeId = n.ParentNodeId, NodeType = n.NodeType, Name = n.Name, Description = n.Description,
+                }).FirstAsync(ct);
+                node.Priority = await OrDefaultAsync(one.Select(n => n.Priority), ct);
+                node.Deferred = await OrDefaultAsync(one.Select(n => n.Deferred), ct);
+                node.CreatedAt = await OrDefaultAsync(one.Select(n => n.CreatedAt), ct);
+                node.UpdatedAt = await OrDefaultAsync(one.Select(n => n.UpdatedAt), ct);
+                nodes.Add(node);
+                faults.Add((id, "some of its stored values cannot be read"));
+            }
+        }
+        return nodes;
+    }
+
+    private static async Task<List<NodeDependency>> DependenciesAsync(AutonomixDb db, string projectId, List<(string?, string)> faults, CancellationToken ct)
+    {
+        var all = db.Set<NodeDependency>().AsNoTracking().Where(d => d.ProjectId == projectId);
+        var sorted = all.OrderBy(d => d.CreatedAt).ThenBy(d => d.Id);
+        try { return await sorted.ToListAsync(ct); }
+        catch (Exception e) when (Unreadable(e)) { }
+
+        var links = new List<NodeDependency>();
+        foreach (var id in await sorted.Select(d => d.Id).ToListAsync(ct))
+        {
+            var one = all.Where(d => d.Id == id);
+            try { links.Add(await one.FirstAsync(ct)); }
+            catch (Exception e) when (Unreadable(e))
+            {
+                var link = await one.Select(d => new NodeDependency
+                {
+                    Id = d.Id, ProjectId = d.ProjectId, PredecessorNodeId = d.PredecessorNodeId, SuccessorNodeId = d.SuccessorNodeId,
+                    DependencyType = d.DependencyType,
+                }).FirstAsync(ct);
+                link.CreatedAt = await OrDefaultAsync(one.Select(d => d.CreatedAt), ct);
+                links.Add(link);
+                faults.Add((link.SuccessorNodeId, $"dependency {id} has stored values that cannot be read"));
+            }
+        }
+        return links;
+    }
+
+    private static async Task<List<Blocker>> BlockersOfAsync(AutonomixDb db, string projectId, List<(string?, string)> faults, CancellationToken ct)
+    {
+        var all = db.Set<Blocker>().AsNoTracking().Where(b => b.ProjectId == projectId);
+        var sorted = all.OrderBy(b => b.CreatedAt).ThenBy(b => b.Id);
+        try { return await sorted.ToListAsync(ct); }
+        catch (Exception e) when (Unreadable(e)) { }
+
+        var blockers = new List<Blocker>();
+        foreach (var id in await sorted.Select(b => b.Id).ToListAsync(ct))
+        {
+            var one = all.Where(b => b.Id == id);
+            try { blockers.Add(await one.FirstAsync(ct)); }
+            catch (Exception e) when (Unreadable(e))
+            {
+                var blocker = await one.Select(b => new Blocker
+                {
+                    Id = b.Id, ProjectId = b.ProjectId, NodeId = b.NodeId, Category = b.Category, Severity = b.Severity, Status = b.Status,
+                    Description = b.Description, ResolutionCriteria = b.ResolutionCriteria, ResolutionNote = b.ResolutionNote,
+                }).FirstAsync(ct);
+                blocker.CreatedAt = await OrDefaultAsync(one.Select(b => b.CreatedAt), ct);
+                blocker.ResolvedAt = await OrDefaultAsync(one.Select(b => b.ResolvedAt), ct);
+                blockers.Add(blocker);
+                faults.Add((blocker.NodeId, $"blocker {id} has stored values that cannot be read"));
+            }
+        }
+        return blockers;
+    }
+
+    private static async Task<List<WorkItem>> WorkItemsAsync(AutonomixDb db, string projectId, List<(string?, string)> faults,
+        List<(string Id, string NodeId)> unreadable, CancellationToken ct)
     {
         var linked = db.Set<WorkItem>().AsNoTracking().Where(w => w.ProjectId == projectId && w.NodeId != null);
         try { return await linked.ToListAsync(ct); }
-        catch (Exception e) when (e is FormatException or InvalidCastException) { }
+        catch (Exception e) when (Unreadable(e)) { }
 
         var items = new List<WorkItem>();
         foreach (var row in await linked.Select(w => new { w.Id, w.NodeId }).ToListAsync(ct))
             try { items.Add(await linked.FirstAsync(w => w.Id == row.Id, ct)); }
-            catch (Exception e) when (e is FormatException or InvalidCastException) { faults.Add((row.NodeId, $"work item {row.Id} cannot be read")); }
+            catch (Exception e) when (Unreadable(e))
+            {
+                faults.Add((row.NodeId, $"work item {row.Id} cannot be read"));
+                unreadable.Add((row.Id, row.NodeId!));
+            }
         return items;
     }
 

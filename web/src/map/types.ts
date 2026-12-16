@@ -32,7 +32,7 @@ export type WorkItem = {
 };
 export type NodeDetail = {
   node: { id: string; name: string; description: string; type: NodeType; createdAt: string; updatedAt: string };
-  blockers: Blocker[]; workItems: WorkItem[]; next: string | null;
+  blockers: Blocker[]; workItems: WorkItem[]; next: string | null; unreadableWorkItems: string[];
 };
 
 export type Anchor = "Chain" | "Table" | "Cited";

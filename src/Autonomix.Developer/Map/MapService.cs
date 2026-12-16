@@ -55,7 +55,8 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
             for (var id = nodeId; id != null && lineage.Add(id); id = graph.ParentOf(id)) { }
             var mine = rows.Blockers.Where(b => lineage.Contains(b.NodeId)).ToList();
             var ids = mine.Select(b => b.Id).ToList();
-            var attached = (await db.Set<BlockerEvidence>().AsNoTracking().Where(e => ids.Contains(e.BlockerId)).ToListAsync(ct)).ToLookup(e => e.BlockerId);
+            var attached = (await db.Set<BlockerEvidence>().AsNoTracking().Where(e => ids.Contains(e.BlockerId))
+                .Select(e => new { e.BlockerId, e.EvidenceId }).ToListAsync(ct)).ToLookup(e => e.BlockerId);
             var blockers = mine.Select(b => new MapBlocker(b.Id, b.NodeId, names[b.NodeId], b.Category, b.Severity, b.Status, b.Description,
                 b.ResolutionCriteria, b.ResolutionNote, b.CreatedAt, b.ResolvedAt, attached[b.Id].Select(e => e.EvidenceId).Order().ToList())).ToList();
 
@@ -79,7 +80,8 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
                 }).ToList())).ToList();
 
             return new MapNodeDetail(new MapNodeInfo(node.Id, node.ProjectId, node.NodeType, node.Name, node.Description, node.Priority,
-                node.Deferred, node.CreatedAt, node.UpdatedAt), blockers, work, from + shown.Count < all.Count ? shown[^1].Id : null);
+                node.Deferred, node.CreatedAt, node.UpdatedAt), blockers, work, from + shown.Count < all.Count ? shown[^1].Id : null,
+                rows.Unreadable.Where(u => u.NodeId == nodeId).Select(u => u.Id).Order(StringComparer.Ordinal).ToList());
         }, ct);
     }
 
@@ -95,13 +97,16 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
         {
             var graph = TaskGraphStore.Build(rows.Nodes.First(n => n.Id == nodeId).ProjectId, rows);
             var nodes = (includeChildren ? graph.Subtree(nodeId) : []).Append(nodeId).ToHashSet();
-            var items = rows.Items.Where(w => nodes.Contains(w.NodeId!)).ToDictionary(w => w.Id, w => w.NodeId!);
+            // A work item that cannot be read is still linked to its node, so its records are still tied to it.
+            var links = rows.Items.Select(w => (w.Id, NodeId: w.NodeId!)).Concat(rows.Unreadable).ToDictionary(w => w.Id, w => w.NodeId);
+            var items = links.Where(w => nodes.Contains(w.Value)).ToDictionary(w => w.Key, w => w.Value);
             var itemIds = items.Keys.ToList();
             var tasks = await db.Tasks.AsNoTracking().Where(t => t.WorkItemId != null && itemIds.Contains(t.WorkItemId))
                 .Select(t => new { t.Id, t.WorkItemId }).ToDictionaryAsync(t => t.Id, t => items[t.WorkItemId!], ct);
             var blockers = rows.Blockers.Where(b => nodes.Contains(b.NodeId)).ToDictionary(b => b.Id, b => b.NodeId);
             var blockerIds = blockers.Keys.ToList();
-            var cited = (await db.Set<BlockerEvidence>().AsNoTracking().Where(e => blockerIds.Contains(e.BlockerId)).ToListAsync(ct))
+            var cited = (await db.Set<BlockerEvidence>().AsNoTracking().Where(e => blockerIds.Contains(e.BlockerId))
+                    .Select(e => new { e.BlockerId, e.EvidenceId }).ToListAsync(ct))
                 .GroupBy(e => e.EvidenceId).ToDictionary(g => g.Key, g => blockers[g.First().BlockerId]);
             var citedIds = cited.Keys.ToList();
             var existing = (await db.Evidence.Where(e => citedIds.Contains(e.Id)).Select(e => e.Id).ToListAsync(ct)).ToHashSet();
@@ -110,7 +115,6 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
             var unresolved = before == null
                 ? citedIds.Where(id => !existing.Contains(id)).Order().Select(id => new MapUnresolved("missing", id)).ToList()
                 : [];
-            var links = rows.Items.ToDictionary(w => w.Id, w => w.NodeId!);
             var scope = new Scope(nodes, items, links, tasks, blockers, cited);
             var older = db.Evidence.AsNoTracking().Where(e => before == null || e.Id < before).OrderByDescending(e => e.Id).AsAsyncEnumerable();
             long? next = null;

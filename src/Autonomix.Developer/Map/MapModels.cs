@@ -35,7 +35,8 @@ public sealed record MapAgentTask(string Id, string Kind, string Status, string 
 public sealed record MapWorkItem(string Id, string Title, WorkItemStatus Status, string? Decision, bool? TestsPassed, MapCompletion? Completion,
     DateTime CreatedAt, DateTime UpdatedAt, IReadOnlyList<MapAgentTask> AgentTasks);
 
-public sealed record MapNodeDetail(MapNodeInfo Node, IReadOnlyList<MapBlocker> Blockers, IReadOnlyList<MapWorkItem> WorkItems, string? Next);
+public sealed record MapNodeDetail(MapNodeInfo Node, IReadOnlyList<MapBlocker> Blockers, IReadOnlyList<MapWorkItem> WorkItems, string? Next,
+    IReadOnlyList<string> UnreadableWorkItems);
 
 /// <summary>How a record is tied to the node. Ordered from strongest to weakest.</summary>
 public enum Anchor

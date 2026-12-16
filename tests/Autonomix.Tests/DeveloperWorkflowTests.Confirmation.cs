@@ -111,6 +111,40 @@ public partial class DeveloperWorkflowTests
         Assert.Equal("rejected", (await s.Svc.RecordOwnerDecisionAsync(wi.Id, false, "damaged", "owner")).OwnerDecision);
     }
 
+    [Theory]
+    [InlineData(TaskKind.Review, AgentTaskStatus.Succeeded)]
+    [InlineData(TaskKind.Review, AgentTaskStatus.Failed)]
+    [InlineData(TaskKind.Developer, AgentTaskStatus.Failed)]
+    public async Task A_run_that_ends_after_the_status_was_damaged_changes_nothing(TaskKind kind, AgentTaskStatus ended)
+    {
+        var s = await SetupAsync(new FakeProvider());
+        using var _ = s.H;
+        var wi = await HandMadeAsync(s, null);
+        await using (var db = await s.H.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync())
+            await db.Database.ExecuteSqlRawAsync(
+                "UPDATE \"WorkItem\" SET \"Status\" = 'bogus', \"DeveloperTaskId\" = 'run', \"ReviewerTaskId\" = 'run', \"ReviewVerdict\" = 'pass'");
+
+        await s.Svc.OnFinishedAsync(new AgentTask { Id = "run", WorkItemId = wi.Id, Kind = kind, Status = ended, AgentId = "a" }, default);
+
+        var after = (await s.Svc.GetAsync(wi.Id))!;
+        Assert.Equal(WorkItemStatus.Unrecognized, after.Status);
+        Assert.Empty(after.GetReviews());
+        await using (var db = await s.H.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync())
+            Assert.Equal("bogus", (await db.Database.SqlQueryRaw<string>("SELECT \"Status\" AS \"Value\" FROM \"WorkItem\"").ToListAsync()).Single());
+    }
+
+    [Fact]
+    public void A_change_never_writes_over_a_status_that_could_not_be_read()
+    {
+        var damaged = new WorkItem { Status = WorkItemStatus.Unrecognized };
+        WorkItemService.Change(damaged, w => { w.Status = WorkItemStatus.ReadyForOwner; w.Note = "n"; });
+        Assert.Equal((WorkItemStatus.Unrecognized, "n"), (damaged.Status, damaged.Note));
+
+        var sound = new WorkItem();
+        WorkItemService.Change(sound, w => w.Status = WorkItemStatus.Failed);
+        Assert.Equal(WorkItemStatus.Failed, sound.Status);
+    }
+
     [Fact]
     public async Task A_confirmation_waits_while_the_graph_is_being_changed()
     {

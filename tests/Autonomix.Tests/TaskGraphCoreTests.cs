@@ -355,6 +355,46 @@ public class TaskGraphCoreTests
     }
 
     [Theory]
+    [InlineData("DevelopmentNode", "CreatedAt", "garbage")]
+    [InlineData("DevelopmentNode", "UpdatedAt", "")]
+    [InlineData("DevelopmentNode", "Priority", "99999999999999")]
+    [InlineData("NodeDependency", "CreatedAt", "garbage")]
+    [InlineData("Blocker", "CreatedAt", "garbage")]
+    [InlineData("Blocker", "ResolvedAt", "garbage")]
+    public async Task A_value_that_cannot_be_read_marks_its_node_and_drops_nothing(string table, string column, string stored)
+    {
+        using var h = Host();
+        var store = h.Get<TaskGraphStore>();
+        var p = await ProjectAsync(h);
+        var first = await store.AddNodeAsync(p.Id, null, NodeType.Task, "first");
+        var second = await store.AddNodeAsync(p.Id, null, NodeType.Task, "second");
+        var held = await store.AddNodeAsync(p.Id, null, NodeType.Task, "held");
+        var fine = await store.AddNodeAsync(p.Id, null, NodeType.Task, "fine");
+        await store.AddDependencyAsync(first.Id, second.Id);
+        await store.OpenBlockerAsync(held.Id, BlockerCategory.TechnicalConstraint, BlockerSeverity.Low, "d", "c");
+        await using (var db = await Db(h))
+        {
+            var sql = $"UPDATE \"{table}\" SET \"{column}\" = {{0}}" + (table == "DevelopmentNode" ? " WHERE \"Id\" = {1}" : "");
+#pragma warning disable EF1002 // the table and column names are the test's own constants
+            await db.Database.ExecuteSqlRawAsync(sql, stored, first.Id);
+#pragma warning restore EF1002
+        }
+
+        var view = await store.ViewAsync(p.Id);
+        NodeView Of(DevelopmentNode n) => view.Nodes.Single(v => v.Node.Id == n.Id);
+
+        Assert.False(view.Complete);
+        var marked = table == "DevelopmentNode" ? first : table == "NodeDependency" ? second : held;
+        Assert.NotEmpty(Of(marked).Problems);
+        Assert.False(Of(marked).CanStart);
+        // Nothing that held something back was left out.
+        Assert.Single(view.Dependencies);
+        Assert.False(Of(second).CanStart);
+        Assert.Equal(NodeStatus.Blocked, Of(held).Status);
+        Assert.True(Of(fine).CanStart);
+    }
+
+    [Theory]
     [InlineData("1")]
     [InlineData("")]
     [InlineData("resolved")]

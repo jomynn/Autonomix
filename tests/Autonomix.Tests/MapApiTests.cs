@@ -115,6 +115,28 @@ public class MapApiTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public async Task Damaged_rows_leave_the_map_readable_and_name_the_work_item_that_cannot_be_read()
+    {
+        using var owner = _f.Client();
+        var b = await BuildAsync(owner);
+        await using (var db = await Db())
+        {
+            await db.Database.ExecuteSqlAsync($"UPDATE \"DevelopmentNode\" SET \"CreatedAt\" = 'garbage' WHERE \"Id\" = {b.Feature}");
+            await db.Database.ExecuteSqlAsync($"UPDATE \"Blocker\" SET \"CreatedAt\" = 'garbage' WHERE \"Id\" = {b.Blocker}");
+            await db.Database.ExecuteSqlAsync($"UPDATE \"WorkItem\" SET \"CreatedAt\" = 'garbage' WHERE \"Id\" = {b.Item}");
+        }
+
+        var nodes = Nodes(await OkAsync(owner.GetAsync($"/api/projects/{b.Project}/map")));
+        Assert.Equal(6, nodes.Count);
+        Assert.NotEmpty(nodes[b.Feature].GetProperty("problems").EnumerateArray());
+        var detail = await OkAsync(owner.GetAsync($"/api/nodes/{b.Task}"));
+        Assert.Empty(detail.GetProperty("workItems").EnumerateArray());
+        Assert.Equal(b.Item, detail.GetProperty("unreadableWorkItems")[0].GetString());
+        var evidence = await OkAsync(owner.GetAsync($"/api/nodes/{b.Task}/evidence"));
+        Assert.Contains(evidence.GetProperty("records").EnumerateArray(), r => Str(r, "type") == "work_item_created");
+    }
+
+    [Fact]
     public async Task Node_detail_shows_inherited_blockers_and_work_with_its_agent_tasks()
     {
         using var owner = _f.Client();
