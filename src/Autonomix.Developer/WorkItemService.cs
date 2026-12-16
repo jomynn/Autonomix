@@ -181,7 +181,10 @@ public sealed partial class WorkItemService : ITaskListener
 
     // ---------- developer ----------
 
-    public async Task<AgentTask> StartDeveloperAsync(string workItemId, CancellationToken ct = default, RunBy by = RunBy.Owner)
+    public Task<AgentTask> StartDeveloperAsync(string workItemId, CancellationToken ct = default, RunBy by = RunBy.Owner) =>
+        AloneAsync(workItemId, by, () => StartDeveloperRunAsync(workItemId, ct, by), ct);
+
+    private async Task<AgentTask> StartDeveloperRunAsync(string workItemId, CancellationToken ct, RunBy by)
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         RequireOpen(wi);
@@ -214,7 +217,7 @@ public sealed partial class WorkItemService : ITaskListener
 
         // The id and status are recorded BEFORE the task exists, so a fast task cannot finish ahead of them.
         var taskId = Guid.NewGuid().ToString("N");
-        var run = await BeginRunAsync(wi.Id, by, w =>
+        var cleared = await BeginRunAsync(wi.Id, by, w =>
         {
             w.DeveloperTaskId = taskId; w.Status = WorkItemStatus.Developing; w.Note = null;
             w.VerificationJson = null; w.VerificationPassed = null; w.VerifiedDiffSha = null;
@@ -227,7 +230,7 @@ public sealed partial class WorkItemService : ITaskListener
         }
         catch
         {
-            await UndoRunAsync(wi.Id, run, w => { w.Status = wi.Status; w.DeveloperTaskId = wi.DeveloperTaskId; });
+            await UndoRunAsync(wi.Id, cleared, w => { w.Status = wi.Status; w.DeveloperTaskId = wi.DeveloperTaskId; });
             throw;
         }
     }
@@ -236,7 +239,10 @@ public sealed partial class WorkItemService : ITaskListener
 
     public Task<VerificationReport> VerifyAsync(string workItemId, CancellationToken ct = default, RunBy by = RunBy.Owner) => VerifyAsync(workItemId, by, ct);
 
-    private async Task<VerificationReport> VerifyAsync(string workItemId, RunBy by, CancellationToken ct)
+    private Task<VerificationReport> VerifyAsync(string workItemId, RunBy by, CancellationToken ct) =>
+        AloneAsync(workItemId, by, () => VerifyRunAsync(workItemId, by, ct), ct);
+
+    private async Task<VerificationReport> VerifyRunAsync(string workItemId, RunBy by, CancellationToken ct)
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         Project project;
@@ -254,7 +260,7 @@ public sealed partial class WorkItemService : ITaskListener
         }
         catch (GitException e) { throw new WorkItemException("the worktree cannot be read: " + e.Message); }
         var profile = _runner.Find(project.VerifyProfile) ?? throw new WorkItemException("verification profile no longer exists");
-        var run = await BeginRunAsync(wi.Id, by, w => { w.Status = WorkItemStatus.Verifying; w.VerificationPassed = null; }, ct);
+        var cleared = await BeginRunAsync(wi.Id, by, w => { w.Status = WorkItemStatus.Verifying; w.VerificationPassed = null; }, ct);
 
         var roots = wi.GetWriteRoots();
         var outOfScope = diff.Files.Where(f => !PathGuard.InsideWriteRoots(f, roots)).ToArray();
@@ -269,8 +275,8 @@ public sealed partial class WorkItemService : ITaskListener
         {
             // Nothing was verified, so an accept or reject that beginning the run cleared still stands.
             // An item still marked as being developed or reviewed has no run left to move it on, so it is failed rather than put back.
-            var failed = (e is ContainerException && run.Cleared == null) || wi.Status is WorkItemStatus.Developing or WorkItemStatus.Reviewing;
-            await UndoRunAsync(wi.Id, run, w =>
+            var failed = (e is ContainerException && cleared == null) || wi.Status is WorkItemStatus.Developing or WorkItemStatus.Reviewing;
+            await UndoRunAsync(wi.Id, cleared, w =>
             {
                 w.Status = failed ? WorkItemStatus.Failed : wi.Status;
                 w.VerificationPassed = wi.VerificationPassed;
@@ -324,7 +330,10 @@ public sealed partial class WorkItemService : ITaskListener
     /// <summary>Starts a fresh review round: the first reviewer of the chain. Earlier reviews of this work item are discarded.</summary>
     public Task<AgentTask> StartReviewAsync(string workItemId, CancellationToken ct = default, RunBy by = RunBy.Owner) => StartReviewAsync(workItemId, by, ct);
 
-    private async Task<AgentTask> StartReviewAsync(string workItemId, RunBy by, CancellationToken ct)
+    private Task<AgentTask> StartReviewAsync(string workItemId, RunBy by, CancellationToken ct) =>
+        AloneAsync(workItemId, by, () => StartReviewRunAsync(workItemId, by, ct), ct);
+
+    private async Task<AgentTask> StartReviewRunAsync(string workItemId, RunBy by, CancellationToken ct)
     {
         var wi = await GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         if (by != RunBy.Pipeline) RequireOpen(wi);
@@ -374,7 +383,7 @@ public sealed partial class WorkItemService : ITaskListener
                 "You can read files and the diff. You cannot change anything. Finish by calling submit_review once.");
 
         var taskId = Guid.NewGuid().ToString("N");
-        var run = await BeginRunAsync(wi.Id, by, w => { w.ReviewerTaskId = taskId; w.Status = WorkItemStatus.Reviewing; w.ReviewVerdict = null; w.ReviewSummary = null; w.ReviewFindings = null; w.ReviewedDiffSha = null; }, ct);
+        var cleared = await BeginRunAsync(wi.Id, by, w => { w.ReviewerTaskId = taskId; w.Status = WorkItemStatus.Reviewing; w.ReviewVerdict = null; w.ReviewSummary = null; w.ReviewFindings = null; w.ReviewedDiffSha = null; }, ct);
         try
         {
             return await _tasks.CreateAsync(new CreateTaskRequest(reviewer.Id, wi.ReviewerWorkspaceId, prompt.ToString(),
@@ -382,7 +391,7 @@ public sealed partial class WorkItemService : ITaskListener
         }
         catch
         {
-            await UndoRunAsync(wi.Id, run, w => { w.Status = wi.Status; w.ReviewerTaskId = wi.ReviewerTaskId; w.ReviewVerdict = wi.ReviewVerdict; w.ReviewSummary = wi.ReviewSummary; w.ReviewFindings = wi.ReviewFindings; w.ReviewedDiffSha = wi.ReviewedDiffSha; });
+            await UndoRunAsync(wi.Id, cleared, w => { w.Status = wi.Status; w.ReviewerTaskId = wi.ReviewerTaskId; w.ReviewVerdict = wi.ReviewVerdict; w.ReviewSummary = wi.ReviewSummary; w.ReviewFindings = wi.ReviewFindings; w.ReviewedDiffSha = wi.ReviewedDiffSha; });
             throw;
         }
     }
@@ -430,7 +439,13 @@ public sealed partial class WorkItemService : ITaskListener
                 var report = await VerifyAsync(wi.Id, RunBy.Pipeline, ct);
                 if (report.Passed_) await StartReviewAsync(wi.Id, RunBy.Pipeline, ct);
             }
-            catch (WorkItemException e) { _log.LogWarning("pipeline stopped for {Id}: {Msg}", wi.Id, e.Message); }
+            catch (Exception e)
+            {
+                _log.LogWarning(e, "pipeline stopped for {Id}: {Msg}", wi.Id, e.Message);
+                // Stopped before the verification began: the developer task is over, so nothing else would move the item on.
+                if ((await GetAsync(wi.Id, CancellationToken.None))?.Status == WorkItemStatus.Developing)
+                    await UpdateAsync(wi.Id, w => { w.Status = WorkItemStatus.Failed; w.Note = "verification could not run: " + e.Message; }, CancellationToken.None);
+            }
         }
         else if (task.Kind == TaskKind.Review && task.Id == wi.ReviewerTaskId)
         {
@@ -447,7 +462,7 @@ public sealed partial class WorkItemService : ITaskListener
             try
             {
                 var chain = await ResolveChainAsync(wi, ct);
-                if (rec.Verdict == "pass" && reviews.Count < chain.Count) { await StartReviewStepAsync(wi.Id, reviews.Count, RunBy.Pipeline, ct); return; }
+                if (rec.Verdict == "pass" && reviews.Count < chain.Count) { await AloneAsync(wi.Id, RunBy.Pipeline, () => StartReviewStepAsync(wi.Id, reviews.Count, RunBy.Pipeline, ct), ct); return; }
             }
             catch (WorkItemException e)
             {

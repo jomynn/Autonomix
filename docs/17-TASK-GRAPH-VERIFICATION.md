@@ -74,7 +74,13 @@ A code review of draft PR #23 found defects the checks above missed. Two mattere
 
 Items verified or reviewed before this branch and not yet decided must be verified again, because the patch hash changed.
 
-Left for a separate change, both older than this branch: a refused review request still deletes earlier reviews, and two start requests at once can run two developer agents in one worktree.
+A re-check of those fixes found two more cases, both fixed: an automatic run that could not start verification left the item `Developing`, and overlapping runs of one item could undo each other. One run of a work item now starts or is verified at a time, which also stops two simultaneous start requests from launching two developer agents. 543 tests passed, none skipped.
+
+Left for a separate change, older than this branch:
+
+- a refused review request still deletes earlier reviews;
+- a manual verify while a developer is running moves the item on, after which a second developer can be started in the same worktree (the two run at once only if `Engine.Concurrency` is above 1);
+- a git or process error while starting a later reviewer leaves the item `Reviewing` until it is verified again.
 
 ## Not implemented
 
