@@ -130,6 +130,11 @@ public sealed class Graph
     /// <summary>What is wrong with what is stored for this node; empty for a sound one.</summary>
     public IReadOnlyList<string> Problems(string nodeId) => _faults.TryGetValue(Get(nodeId).Id, out var list) ? list : [];
 
+    /// <summary>
+    /// Whether everything stored for the node and the nodes above it could be read. If not, what it waits for may not all be known.
+    /// </summary>
+    public bool IsReadable(string nodeId) => Ancestors(Get(nodeId).Id).Select(a => a.Id).Prepend(nodeId).All(id => !_faults.ContainsKey(id));
+
     /// <summary>The id of the node this one hangs under; null for a top node and for one whose parent link does not fit.</summary>
     public string? ParentOf(string nodeId) => _parents.GetValueOrDefault(Get(nodeId).Id);
 
@@ -227,7 +232,7 @@ public sealed class Graph
         var state = State(nodeId);
         var unfinished = state.WaitingOn.Where(id => !IsDone(id)).ToList();
         reason = node.NodeType != NodeType.Task ? "only a task can be started"
-            : Ancestors(nodeId).Prepend(node).Any(n => _faults.ContainsKey(n.Id)) ? "the task or a parent of it has unreadable data"
+            : !IsReadable(nodeId) ? "the task or a parent of it has unreadable data"
             : IsDeferred(nodeId) ? "the task or a parent of it is deferred"
             : state.BlockerIds.Count > 0 ? "the task or a parent of it has an open blocker"
             : IsDone(nodeId) ? "the task is already done"
@@ -314,7 +319,7 @@ public sealed class Graph
             WorkState.AwaitingOwner => NodeStatus.AwaitingOwner,
             WorkState.AwaitingMerge => NodeStatus.AwaitingMerge,
             WorkState.Failed => NodeStatus.Failed,
-            _ => waiting || _faults.ContainsKey(task.Id) ? NodeStatus.Locked : NodeStatus.Available,
+            _ => waiting || !IsReadable(task.Id) ? NodeStatus.Locked : NodeStatus.Available,
         };
     }
 

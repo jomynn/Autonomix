@@ -276,6 +276,8 @@ public sealed partial class WorkItemService
         try
         {
             graph = await _graph.LoadAsync(project.Id, ct);
+            // A dependency that cannot be read is not in the waiting list, so it has to be refused here.
+            if (!graph.IsReadable(nodeId)) return "the task or a parent of it has unreadable data";
             var waiting = graph.State(nodeId).WaitingOn;
             if (waiting.Count > 0) return "its prerequisites are not all done and verified: " + graph.Names(waiting);
         }

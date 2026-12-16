@@ -84,6 +84,19 @@ public partial class DeveloperWorkflowTests
     }
 
     [Fact]
+    public async Task A_dependent_is_not_confirmed_when_its_dependency_cannot_be_read()
+    {
+        var s = await SetupAsync(new FakeProvider());
+        using var _ = s.H;
+        var (_, _, pending) = await PendingDependentAsync(s);
+        await using (var db = await s.H.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync())
+            await db.Database.ExecuteSqlRawAsync("UPDATE \"NodeDependency\" SET \"DependencyType\" = 'finishtostart'");
+
+        await RefusedAsync(() => s.Svc.ConfirmMergedAsync(pending.Id), "unreadable data");
+        Assert.Null((await s.Svc.GetAsync(pending.Id))!.CompletedAt);
+    }
+
+    [Fact]
     public async Task A_confirmation_waits_while_the_graph_is_being_changed()
     {
         var s = await SetupAsync(new FakeProvider());
