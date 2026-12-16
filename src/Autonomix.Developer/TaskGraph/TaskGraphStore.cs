@@ -20,6 +20,10 @@ public sealed record NodeView(DevelopmentNode Node, NodeStatus Status, IReadOnly
 
 public sealed record GraphView(IReadOnlyList<NodeView> Nodes, IReadOnlyList<NodeDependency> Dependencies);
 
+/// <summary>One blocker with what is attached to it.</summary>
+/// <param name="Evidence">Oldest record first. When each was attached tells what backed a resolution from what was added later.</param>
+public sealed record BlockerView(Blocker Blocker, string NodeName, IReadOnlyList<BlockerEvidence> Evidence);
+
 /// <summary>
 /// The only writer of the graph tables. Every change is checked against the current graph, saved, and recorded as evidence.
 /// Writes are serialised, so two changes that are each valid alone cannot together break the graph (for example a cycle).
@@ -27,6 +31,7 @@ public sealed record GraphView(IReadOnlyList<NodeView> Nodes, IReadOnlyList<Node
 /// </summary>
 public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence)
 {
+    public const int MaxEvidencePerResolve = 100;
     private readonly SemaphoreSlim _writing = new(1, 1);
 
     // ---------- reading ----------
@@ -34,12 +39,18 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
     public async Task<GraphRows> RowsAsync(string projectId, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        // The graph is read with several queries. A read transaction gives them one view, so a write in between
-        // cannot produce a link to a node that was not read. Deferred: it takes no write lock.
-        await db.Database.OpenConnectionAsync(ct);
-        await using var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
-        await db.Database.UseTransactionAsync(snapshot, ct);
+        await using var snapshot = await SnapshotAsync(db, ct);
         return await RowsAsync(db, projectId, ct);
+    }
+
+    // What is read with several queries needs one view of the database, so that a write in between cannot, for example,
+    // produce a link to a node that was not read. Deferred: it takes no write lock.
+    private static async Task<SqliteTransaction> SnapshotAsync(AutonomixDb db, CancellationToken ct)
+    {
+        await db.Database.OpenConnectionAsync(ct);
+        var snapshot = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+        await db.Database.UseTransactionAsync(snapshot, ct);
+        return snapshot;
     }
 
     public async Task<Graph> LoadAsync(string projectId, CancellationToken ct = default) =>
@@ -80,10 +91,31 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         return await LoadAsync(projectId, ct);   // nodes are never deleted or moved, so the project cannot change in between
     }
 
-    public async Task<List<long>> EvidenceIdsAsync(string blockerId, CancellationToken ct = default)
+    /// <summary>
+    /// Blockers, open and resolved, oldest first. With a node, those that apply to it: its own and those of the nodes above it.
+    /// </summary>
+    public async Task<IReadOnlyList<BlockerView>> BlockersAsync(string projectId, string? nodeId = null, BlockerStatus? status = null,
+        CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        return await db.Set<BlockerEvidence>().Where(e => e.BlockerId == blockerId).OrderBy(e => e.EvidenceId).Select(e => e.EvidenceId).ToListAsync(ct);
+        await using var snapshot = await SnapshotAsync(db, ct);
+        if (!await db.Set<Project>().AnyAsync(p => p.Id == projectId, ct)) throw new TaskGraphException("unknown project");
+        var rows = await RowsAsync(db, projectId, ct);
+        var nodes = rows.Nodes.ToDictionary(n => n.Id);
+        var blockers = rows.Blockers.Where(b => status == null || b.Status == status);
+        if (nodeId != null)
+        {
+            if (!nodes.ContainsKey(nodeId)) throw new TaskGraphException("unknown node");
+            var lineage = new HashSet<string>();
+            for (string? id = nodeId; id != null && lineage.Add(id); id = nodes[id].ParentNodeId) { }
+            blockers = blockers.Where(b => lineage.Contains(b.NodeId));
+        }
+        var found = blockers.ToList();
+        // Selected through the project, not by a list of ids: blockers are kept for ever and a query takes only so many parameters.
+        var attached = (await db.Set<BlockerEvidence>().AsNoTracking()
+                .Where(e => db.Set<Blocker>().Any(b => b.Id == e.BlockerId && b.ProjectId == projectId)).ToListAsync(ct))
+            .ToLookup(e => e.BlockerId);
+        return found.Select(b => new BlockerView(b, nodes[b.NodeId].Name, attached[b.Id].OrderBy(e => e.EvidenceId).ToList())).ToList();
     }
 
     private static Graph Build(string projectId, GraphRows r) => new(projectId, r.Nodes, r.Dependencies, r.Blockers, r.Work);
@@ -93,7 +125,7 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         var nodes = await db.Set<DevelopmentNode>().AsNoTracking().Where(n => n.ProjectId == projectId)
             .OrderByDescending(n => n.Priority).ThenBy(n => n.CreatedAt).ThenBy(n => n.Id).ToListAsync(ct);
         var links = await db.Set<NodeDependency>().AsNoTracking().Where(d => d.ProjectId == projectId).OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).ToListAsync(ct);
-        var blockers = await db.Set<Blocker>().AsNoTracking().Where(b => b.ProjectId == projectId).OrderBy(b => b.CreatedAt).ToListAsync(ct);
+        var blockers = await db.Set<Blocker>().AsNoTracking().Where(b => b.ProjectId == projectId).OrderBy(b => b.CreatedAt).ThenBy(b => b.Id).ToListAsync(ct);
         var items = await db.Set<WorkItem>().AsNoTracking().Where(w => w.ProjectId == projectId && w.NodeId != null).ToListAsync(ct);
         // A confirmed completion wins; otherwise the newest work item decides (at most one per task is ever open).
         var work = items.GroupBy(w => w.NodeId!).ToDictionary(g => g.Key, g =>
@@ -163,14 +195,21 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         return (blocker, "graph.blocker_opened", new { blocker.Id, nodeId, category = category.ToString(), severity = severity.ToString(), blocker.Description, blocker.ResolutionCriteria });
     }, ct);
 
-    public Task<Blocker> ResolveBlockerAsync(string blockerId, string note, CancellationToken ct = default) => WriteAsync(async db =>
+    /// <summary>Resolves a blocker. The note says how its criteria were met; evidence records that show it are optional.</summary>
+    public Task<Blocker> ResolveBlockerAsync(string blockerId, string note, IReadOnlyList<long>? evidenceIds = null, CancellationToken ct = default) =>
+        WriteAsync(async db =>
     {
         var blocker = await db.Set<Blocker>().FirstOrDefaultAsync(b => b.Id == blockerId, ct) ?? throw new TaskGraphException("unknown blocker");
         if (blocker.Status == BlockerStatus.Resolved) throw new TaskGraphException("this blocker is already resolved; a recurrence is a new blocker");
         blocker.ResolutionNote = Required(note, "resolution note");
         blocker.Status = BlockerStatus.Resolved;
         blocker.ResolvedAt = DateTime.UtcNow;
-        return (blocker, "graph.blocker_resolved", new { blocker.Id, blocker.NodeId, note = blocker.ResolutionNote });
+        var given = (evidenceIds ?? []).Distinct().ToList();
+        if (given.Count > MaxEvidencePerResolve) throw new TaskGraphException($"at most {MaxEvidencePerResolve} evidence records can be given at once");
+        if (await db.Evidence.CountAsync(e => given.Contains(e.Id), ct) != given.Count) throw new TaskGraphException("unknown evidence record");
+        var already = await db.Set<BlockerEvidence>().Where(e => e.BlockerId == blockerId).Select(e => e.EvidenceId).ToListAsync(ct);
+        db.AddRange(given.Except(already).Select(id => new BlockerEvidence { BlockerId = blockerId, EvidenceId = id }));
+        return (blocker, "graph.blocker_resolved", new { blocker.Id, blocker.NodeId, note = blocker.ResolutionNote, evidenceIds = given });
     }, ct);
 
     public Task<BlockerEvidence> AttachEvidenceAsync(string blockerId, long evidenceId, CancellationToken ct = default) => WriteAsync(async db =>

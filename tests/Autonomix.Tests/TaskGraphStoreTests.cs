@@ -13,7 +13,7 @@ public class TaskGraphStoreTests
     private static readonly string[] Tables = ["DevelopmentNode", "NodeDependency", "Blocker", "BlockerEvidence"];
     private static readonly string[] Columns = ["NodeId", "AcceptedDiffSha", "CompletedCommit", "CompletedAt", "CompletionMethod"];
 
-    private static TestHost Host() => new(extra: s => s.AddSingleton<TaskGraphStore>(), moduleAssemblies: DeveloperServices.Assembly);
+    private static TestHost Host() => new(extra: s => s.AddAutonomixDeveloper(), moduleAssemblies: DeveloperServices.Assembly);
 
     private static async Task<AutonomixDb> Db(TestHost h) => await h.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
 
@@ -140,7 +140,7 @@ public class TaskGraphStoreTests
         var graph = await store.LoadAsync(p.Id);
         Assert.Equal(NodeStatus.Blocked, graph.State(a.Id).Status);
         Assert.Equal(NodeStatus.Locked, graph.State(b.Id).Status);
-        Assert.Equal([record.Id], await store.EvidenceIdsAsync(blocker.Id));
+        Assert.Equal([record.Id], (await store.BlockersAsync(p.Id)).Single().Evidence.Select(e => e.EvidenceId));
 
         await store.ResolveBlockerAsync(blocker.Id, "installed");
         await store.RemoveDependencyAsync(link.Id);
@@ -303,6 +303,124 @@ public class TaskGraphStoreTests
         Assert.Equal(NodeStatus.Locked, (await store.LoadAsync(p.Id)).State(b.Id).Status);
         await store.RemoveDependencyAsync(link.Id);
         Assert.Equal(NodeStatus.Available, (await store.LoadAsync(p.Id)).State(b.Id).Status);
+    }
+
+    [Fact]
+    public async Task Blocker_history_keeps_resolved_ones_and_follows_the_node_and_what_is_above_it()
+    {
+        using var h = Host();
+        var store = h.Get<TaskGraphStore>();
+        var p = await ProjectAsync(h);
+        var module = await store.AddNodeAsync(p.Id, null, NodeType.Module, "m");
+        var task = await store.AddNodeAsync(p.Id, module.Id, NodeType.Task, "t");
+        var sibling = await store.AddNodeAsync(p.Id, module.Id, NodeType.Task, "s");
+        Task<Blocker> Open(string node, string what) =>
+            store.OpenBlockerAsync(node, BlockerCategory.MissingRequirement, BlockerSeverity.Low, what, "answered");
+        var first = await Open(task.Id, "first");
+        var above = await Open(module.Id, "above");
+        await Open(sibling.Id, "beside");
+        var record = await h.Get<EvidenceService>().AppendAsync(EvidenceKind.Observed, "seen", null, new { });
+        await store.AttachEvidenceAsync(first.Id, record.Id);
+        var second = await h.Get<EvidenceService>().AppendAsync(EvidenceKind.Observed, "seen", null, new { });
+        await store.ResolveBlockerAsync(first.Id, "answered by the supplier", [second.Id, record.Id, second.Id]);
+        await Open(task.Id, "it came back");
+
+        var history = await store.BlockersAsync(p.Id, task.Id);
+        Assert.Equal(["first", "above", "it came back"], history.Select(b => b.Blocker.Description));
+        Assert.Equal(["t", "m", "t"], history.Select(b => b.NodeName));
+        Assert.Equal([record.Id, second.Id], history[0].Evidence.Select(e => e.EvidenceId));
+        await using (var db = await Db(h))
+        {
+            var recorded = (await db.Evidence.SingleAsync(e => e.Type == "graph.blocker_resolved")).DataJson;
+            var data = System.Text.Json.JsonDocument.Parse(recorded).RootElement;
+            Assert.Equal((first.Id, "answered by the supplier"), (data.GetProperty("id").GetString(), data.GetProperty("note").GetString()));
+            Assert.Equal([second.Id, record.Id], data.GetProperty("evidenceIds").EnumerateArray().Select(e => e.GetInt64()));
+        }
+        Assert.Equal((BlockerStatus.Resolved, "answered by the supplier"), (history[0].Blocker.Status, history[0].Blocker.ResolutionNote));
+        Assert.NotNull(history[0].Blocker.ResolvedAt);
+        Assert.Equal(["above", "beside", "it came back"],
+            (await store.BlockersAsync(p.Id, status: BlockerStatus.Open)).Select(b => b.Blocker.Description));
+        Assert.Equal(["first"], (await store.BlockersAsync(p.Id, status: BlockerStatus.Resolved)).Select(b => b.Blocker.Description));
+        Assert.Equal(4, (await store.BlockersAsync(p.Id)).Count);
+        await Assert.ThrowsAsync<TaskGraphException>(() => store.BlockersAsync("nothing"));
+        await Assert.ThrowsAsync<TaskGraphException>(() => store.BlockersAsync(p.Id, "nothing"));
+
+        // The task is still held by the other two until both are resolved.
+        foreach (var open in (await store.BlockersAsync(p.Id, task.Id, BlockerStatus.Open)).Select(b => b.Blocker.Id))
+        {
+            Assert.Equal(NodeStatus.Blocked, (await store.LoadAsync(p.Id)).State(task.Id).Status);
+            await store.ResolveBlockerAsync(open, "done");
+        }
+        Assert.Equal(NodeStatus.Available, (await store.LoadAsync(p.Id)).State(task.Id).Status);
+        Assert.Equal(above.Id, (await store.BlockersAsync(p.Id, module.Id)).Single().Blocker.Id);
+    }
+
+    [Fact]
+    public async Task Resolving_with_unknown_evidence_changes_nothing()
+    {
+        using var h = Host();
+        var store = h.Get<TaskGraphStore>();
+        var p = await ProjectAsync(h);
+        var a = await store.AddNodeAsync(p.Id, null, NodeType.Task, "a");
+        var blocker = await store.OpenBlockerAsync(a.Id, BlockerCategory.VerificationFailure, BlockerSeverity.Critical, "d", "c");
+        var record = await h.Get<EvidenceService>().AppendAsync(EvidenceKind.Observed, "seen", null, new { });
+
+        await Assert.ThrowsAsync<TaskGraphException>(() => store.ResolveBlockerAsync(blocker.Id, "note", [record.Id, 9999]));
+        await Assert.ThrowsAsync<TaskGraphException>(() => store.ResolveBlockerAsync(blocker.Id, " ", [record.Id]));
+
+        var kept = Assert.Single(await store.BlockersAsync(p.Id));
+        Assert.Equal((BlockerStatus.Open, null, 0), (kept.Blocker.Status, kept.Blocker.ResolutionNote, kept.Evidence.Count));
+        await Assert.ThrowsAsync<TaskGraphException>(() => store.ResolveBlockerAsync(blocker.Id, "note",
+            Enumerable.Range(1, TaskGraphStore.MaxEvidencePerResolve + 1).Select(i => (long)i).ToList()));
+    }
+
+    [Fact]
+    public async Task Any_category_and_severity_blocks_and_a_blocker_neither_cancels_work_nor_stops_acceptance()
+    {
+        using var h = Host();
+        h.Get<Microsoft.Extensions.Options.IOptions<Autonomix.Platform.Config.AutonomixOptions>>().Value.Audit.Required = false;
+        var store = h.Get<TaskGraphStore>();
+        var p = await ProjectAsync(h);
+        foreach (var category in Enum.GetValues<BlockerCategory>())
+            foreach (var severity in Enum.GetValues<BlockerSeverity>())
+            {
+                var node = await store.AddNodeAsync(p.Id, null, NodeType.Task, $"{category} {severity}");
+                await store.OpenBlockerAsync(node.Id, category, severity, "d", "c");
+                Assert.Equal(NodeStatus.Blocked, (await store.LoadAsync(p.Id)).State(node.Id).Status);
+            }
+
+        var a = await store.AddNodeAsync(p.Id, null, NodeType.Task, "a");
+        var b = await store.AddNodeAsync(p.Id, null, NodeType.Task, "b");
+        await store.AddDependencyAsync(a.Id, b.Id);
+        var item = new WorkItem { ProjectId = p.Id, NodeId = a.Id, Status = WorkItemStatus.Developing };
+        await using (var db = await Db(h)) { db.Add(item); await db.SaveChangesAsync(); }
+        await store.OpenBlockerAsync(a.Id, BlockerCategory.RequirementConflict, BlockerSeverity.Low, "d", "c");
+        await using (var db = await Db(h))
+        {
+            var running = await db.Set<WorkItem>().SingleAsync();
+            Assert.Equal(WorkItemStatus.Developing, running.Status);     // a blocker cancels nothing
+            running.Status = WorkItemStatus.ReadyForOwner;                // the run finishes under the blocker
+            await db.SaveChangesAsync();
+        }
+
+        var accepted = await h.Get<WorkItemService>().RecordOwnerDecisionAsync(item.Id, true, "", "owner");
+        Assert.Equal("accepted", accepted.OwnerDecision);
+        await using (var db = await Db(h))
+        {
+            (await db.Set<WorkItem>().SingleAsync()).CompletedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+        var graph = await store.LoadAsync(p.Id);
+        Assert.Equal((NodeStatus.Blocked, NodeStatus.Locked), (graph.State(a.Id).Status, graph.State(b.Id).Status));
+    }
+
+    [Fact]
+    public void No_agent_tool_can_reach_the_graph()
+    {
+        var tools = new[] { DeveloperServices.Assembly, typeof(AutonomixDb).Assembly }.SelectMany(a => a.GetTypes())
+            .Where(t => !t.IsAbstract && typeof(Autonomix.Platform.Tools.ITool).IsAssignableFrom(t)).ToList();
+        Assert.True(tools.Count > 5, $"found only {tools.Count} tools");
+        Assert.DoesNotContain(tools, t => t.GetConstructors().SelectMany(c => c.GetParameters()).Any(a => a.ParameterType == typeof(TaskGraphStore)));
     }
 
     [Fact]

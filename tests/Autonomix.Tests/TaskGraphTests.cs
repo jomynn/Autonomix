@@ -434,4 +434,31 @@ public class TaskGraphTests
         }
         Assert.True(held > 500, $"the sample blocks too little: {held}");
     }
+
+    /// <summary>Whatever a blocker changes is something the impact view names, and resolving it leaves no trace in any status.</summary>
+    [Fact]
+    public void A_blocker_changes_nothing_outside_its_impact_and_resolving_restores_every_status()
+    {
+        var changed = 0;
+        for (var seed = 0; seed < 400; seed++)
+        {
+            var rnd = new Random(seed);
+            var b = RandomProject(rnd);
+            var node = b.Nodes[rnd.Next(b.Nodes.Count)].Id;
+            var impact = b.Graph().ImpactOf(node);
+            var named = impact.Direct.Concat(impact.Downstream).Concat(impact.CannotFinish).ToHashSet();
+            Dictionary<string, NodeStatus> Statuses() => b.Nodes.ToDictionary(n => n.Id, n => b.Status(n.Id));
+            var before = Statuses();
+
+            b.Block(node);
+            var during = Statuses();
+            var moved = b.Nodes.Select(n => n.Id).Where(id => before[id] != during[id]).ToList();
+            Assert.True(moved.All(named.Contains), $"seed {seed}: blocking {node} changed {string.Join(",", moved.Where(m => !named.Contains(m)))}");
+            changed += moved.Count;
+
+            b.Blockers[^1].Status = BlockerStatus.Resolved;
+            Assert.Equal(before, Statuses());
+        }
+        Assert.True(changed > 500, $"the sample changes too little: {changed}");
+    }
 }
