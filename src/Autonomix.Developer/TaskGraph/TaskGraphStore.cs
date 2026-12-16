@@ -127,10 +127,10 @@ public sealed class TaskGraphStore(IDbContextFactory<AutonomixDb> factory, Evide
         var links = await db.Set<NodeDependency>().AsNoTracking().Where(d => d.ProjectId == projectId).OrderBy(d => d.CreatedAt).ThenBy(d => d.Id).ToListAsync(ct);
         var blockers = await db.Set<Blocker>().AsNoTracking().Where(b => b.ProjectId == projectId).OrderBy(b => b.CreatedAt).ThenBy(b => b.Id).ToListAsync(ct);
         var items = await db.Set<WorkItem>().AsNoTracking().Where(w => w.ProjectId == projectId && w.NodeId != null).ToListAsync(ct);
-        // A confirmed completion wins; otherwise the newest work item decides (at most one per task is ever open).
+        // A confirmed completion wins; otherwise the open work item decides (there is at most one).
         var work = items.GroupBy(w => w.NodeId!).ToDictionary(g => g.Key, g =>
             g.Any(w => w.CompletedAt != null) ? WorkState.Completed
-                : WorkStates.Of(g.MaxBy(w => w.CreatedAt)!, completed: false));
+                : g.FirstOrDefault(w => !WorkStates.IsClosed(w)) is { } open ? WorkStates.Of(open, completed: false) : WorkState.None);
         return new GraphRows(nodes, links, blockers, work);
     }
 

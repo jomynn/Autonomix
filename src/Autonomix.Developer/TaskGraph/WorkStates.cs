@@ -3,13 +3,14 @@ namespace Autonomix.Developer.TaskGraph;
 public static class WorkStates
 {
     /// <summary>
-    /// The work state a work item stands for. <paramref name="completed"/> is the confirmed merge, which the persistence work package stores.
-    /// <para>
-    /// This assumes the Owner's decision belongs to the run the item is showing. The work item service does not guarantee that yet: nothing
-    /// clears <see cref="WorkItem.OwnerDecision"/> when a new run or review starts, so after a rerun an earlier rejection can hide the item
-    /// and an earlier acceptance can show as <see cref="WorkState.AwaitingMerge"/>. That must be fixed before this mapping is wired in.
-    /// </para>
-    /// A run that is under way counts as such whatever was decided before.
+    /// A closed work item no longer occupies its task: it is completed or rejected. A run still under way for a rejected item changes
+    /// nothing in the graph. A task has at most one work item that is not closed.
+    /// </summary>
+    public static bool IsClosed(WorkItem item) => item.CompletedAt != null || item.OwnerDecision == "rejected";
+
+    /// <summary>
+    /// The work state a work item stands for. <paramref name="completed"/> is the confirmed merge. A run that is under way counts as such
+    /// whatever was decided before.
     /// </summary>
     public static WorkState Of(WorkItem item, bool completed) => completed ? WorkState.Completed : item.Status switch
     {

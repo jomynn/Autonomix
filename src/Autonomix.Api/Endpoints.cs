@@ -28,7 +28,7 @@ public sealed record ChatTaskDto(string AgentId, string WorkspaceId, string Prom
 public sealed record DecideDto(bool Approve);
 public sealed record ModelCheckDto(string Model);
 public sealed record ProjectDto(string Name, string RepoPath, string BaseRef, string VerifyProfile);
-public sealed record WorkItemDto(string ProjectId, string Title, string Prompt, string[] WriteRoots, string? DeveloperAgentId = null, string? ReviewerAgentId = null, string? TeamId = null);
+public sealed record WorkItemDto(string ProjectId, string Title, string Prompt, string[] WriteRoots, string? DeveloperAgentId = null, string? ReviewerAgentId = null, string? TeamId = null, string? NodeId = null);
 public sealed record TeamDto(string Name, string? Description, string DeveloperAgentId, string[] ReviewerAgentIds)
 {
     public TeamInput ToInput() => new(Name, Description ?? "", DeveloperAgentId, ReviewerAgentIds ?? []);
@@ -75,7 +75,7 @@ public static class Endpoints
             var code = (e as Autonomix.Platform.Providers.ProviderKeyStoreException)?.Code;
             var (status, msg) = e switch
             {
-                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Kickoff.DocReviewException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or Autonomix.Developer.TaskGraph.TaskGraphException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Kickoff.DocReviewException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -374,21 +374,27 @@ public static class Endpoints
         api.MapPost("/projects", async (ProjectDto d, WorkItemService w, CancellationToken ct) =>
             await w.CreateProjectAsync(d.Name, d.RepoPath, d.BaseRef, d.VerifyProfile, ct));
         api.MapGet("/work-items", async (WorkItemService w, string? projectId, CancellationToken ct) => await w.ListAsync(projectId, ct));
-        api.MapPost("/work-items", async (WorkItemDto d, WorkItemService w, CancellationToken ct) =>
-            await w.CreateWorkItemAsync(d.ProjectId, d.Title, d.Prompt, d.WriteRoots ?? [], d.DeveloperAgentId, d.ReviewerAgentId, d.TeamId, ct));
+        api.MapPost("/work-items", async (WorkItemDto d, HttpContext http, WorkItemService w, CancellationToken ct) =>
+        {
+            // Creating work items is open to tasks:create tokens; placing one in the task graph is the Owner's decision.
+            if (!string.IsNullOrWhiteSpace(d.NodeId) && http.Items.ContainsKey("accessToken"))
+                return Results.Json(new { error = "linking a work item to a task needs the Owner token" }, statusCode: 403);
+            return Results.Ok(await w.CreateWorkItemAsync(d.ProjectId, d.Title, d.Prompt, d.WriteRoots ?? [], d.DeveloperAgentId, d.ReviewerAgentId, d.TeamId, d.NodeId, ct));
+        });
         api.MapGet("/work-items/{id}", async (string id, WorkItemService w, CancellationToken ct) => await w.GetAsync(id, ct) is { } x ? Results.Ok(x) : Results.NotFound());
         api.MapGet("/work-items/{id}/diff", async (string id, WorkItemService w, CancellationToken ct) =>
             await w.GetAsync(id, ct) is { } x ? Results.Ok(await w.DiffAsync(x, ct)) : Results.NotFound());
-        api.MapPost("/work-items/{id}/start", async (string id, WorkItemService w, CancellationToken ct) => await w.StartDeveloperAsync(id, ct));
-        api.MapPost("/work-items/{id}/verify", async (string id, WorkItemService w, CancellationToken ct) => await w.VerifyAsync(id, ct));
+        api.MapPost("/work-items/{id}/start", async (string id, HttpContext http, WorkItemService w, CancellationToken ct) => await w.StartDeveloperAsync(id, ct, Asker(http)));
+        api.MapPost("/work-items/{id}/verify", async (string id, HttpContext http, WorkItemService w, CancellationToken ct) => await w.VerifyAsync(id, ct, Asker(http)));
         api.MapPost("/work-items/{id}/audit", async (string id, AuditService a, CancellationToken ct) => await a.AuditAsync(id, ct));
-        api.MapPost("/work-items/{id}/review", async (string id, WorkItemService w, CancellationToken ct) => await w.StartReviewAsync(id, ct));
+        api.MapPost("/work-items/{id}/review", async (string id, HttpContext http, WorkItemService w, CancellationToken ct) => await w.StartReviewAsync(id, ct, Asker(http)));
         api.MapPost("/work-items/{id}/owner-decision", async (string id, OwnerDecisionDto d, WorkItemService w, CancellationToken ct) =>
             await w.RecordOwnerDecisionAsync(id, d.Accept, d.Note ?? "", "owner", ct));
 
         // An unknown API path is an error, not the web page (the UI fallback below used to answer it with HTML). Routing still
         // answers a wrong method on a real endpoint with 405; only an empty 404 under /api is given a JSON body.
         KickoffEndpoints.Map(api);
+        TaskGraphEndpoints.Map(api);
 
         app.Use(async (ctx, next) =>
         {
@@ -407,6 +413,8 @@ public static class Endpoints
             app.MapFallbackToFile("{*path:nonfile:regex(^(?!(api|hub|mcp)(/|$)))}", "index.html");
         }
     }
+
+    private static RunBy Asker(HttpContext http) => http.Items.ContainsKey("accessToken") ? RunBy.Token : RunBy.Owner;
 
     private static object TokenView(Autonomix.Platform.AccessTokens.AccessToken t) => new
     {

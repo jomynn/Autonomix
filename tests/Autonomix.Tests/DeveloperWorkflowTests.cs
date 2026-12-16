@@ -14,7 +14,7 @@ using Microsoft.Extensions.Options;
 namespace Autonomix.Tests;
 
 [Collection("docker")]
-public class DeveloperWorkflowTests
+public partial class DeveloperWorkflowTests
 {
     private const string Verify = "py-unittest";
 

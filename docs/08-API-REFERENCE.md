@@ -190,7 +190,7 @@ Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
 | `GET /projects` | | list projects |
 | `POST /projects` | `{ "name", "repoPath", "baseRef", "verifyProfile" }` | register a repository (must be strictly inside an allowed root) |
 | `GET /work-items?projectId=` | | list work items |
-| `POST /work-items` | `{ "projectId", "title", "prompt", "writeRoots", "developerAgentId"?, "reviewerAgentId"?, "teamId"? }` | create a work item. `teamId` cannot be combined with `developerAgentId` or `reviewerAgentId` (`400`). |
+| `POST /work-items` | `{ "projectId", "title", "prompt", "writeRoots", "developerAgentId"?, "reviewerAgentId"?, "teamId"?, "nodeId"? }` | create a work item. `teamId` cannot be combined with `developerAgentId` or `reviewerAgentId` (`400`). `nodeId` places it on a task of the [task graph](#task-graph) and needs the Owner token (`403` otherwise). |
 | `GET /work-items/{id}` | | one work item |
 | `GET /work-items/{id}/diff` | | current diff of the worktree |
 | `POST /work-items/{id}/start` | | run the Developer agent in a new worktree and branch |
@@ -199,7 +199,29 @@ Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
 | `POST /work-items/{id}/audit` | | run the local pre-merge audit on the current diff (only when ready for the Owner). Returns the report; see [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md). |
 | `POST /work-items/{id}/owner-decision` | `{ "accept": true, "note"? }` | record the Owner's decision. Accepting needs a passed audit of the current diff while `Audit.Required` is on (`400` otherwise). |
 
+| `PUT /work-items/{id}/node` | `{ "nodeId" }` | link an existing work item that is not running to a task (Owner token) |
+| `POST /work-items/{id}/confirm-merged` | `{ "commit"? }` | record that an accepted change is in the base branch (Owner token). See [confirming a merge](10-DEVELOPER-WORKFLOW.md#confirming-a-merge). |
+
 States and meaning: [10-DEVELOPER-WORKFLOW.md](10-DEVELOPER-WORKFLOW.md).
+
+## Task graph
+
+A project can be broken into modules, features, sub-features and tasks, with finish-to-start dependencies and blockers. Reading needs the Owner token or a `read` access token; **every change needs the Owner token**. Agents have no tool that reads or edits the graph. Refusals are `400` with the reason.
+
+| Method and path | Body | Purpose |
+|---|---|---|
+| `GET /projects/{id}/graph` | | every node with its status, what it waits for, its open blockers, and why it cannot start; and the dependency links |
+| `POST /projects/{id}/nodes` | `{ "nodeType", "name", "description"?, "parentNodeId"?, "priority"? }` | add a node. `nodeType`: `Module`, `Feature`, `SubFeature`, `Task`. A child must be of a lower type; a task has no children. Nodes are never deleted or moved. |
+| `PUT /nodes/{id}` | `{ "name", "description", "priority", "deferred" }` | rename, describe, prioritise, defer |
+| `GET /nodes/{id}/impact` | | what is held up if this node is blocked (`direct`, `downstream`, `cannotFinish`), and what completing it would unlock (`wouldUnlock`) |
+| `POST /dependencies` | `{ "predecessorNodeId", "successorNodeId" }` | the successor waits until the predecessor is done. Cycles are refused. |
+| `DELETE /dependencies/{id}` | | remove a link |
+| `GET /projects/{id}/blockers?nodeId=&status=` | | blockers, open and resolved; with `nodeId`, those that apply to that node |
+| `POST /nodes/{id}/blockers` | `{ "category", "severity", "description", "resolutionCriteria" }` | open a blocker. `category`: `MissingRequirement`, `DependencyMissing`, `RequirementConflict`, `TechnicalConstraint`, `VerificationFailure`. `severity`: `Low`, `Medium`, `High`, `Critical` (information only: any open blocker blocks). |
+| `POST /blockers/{id}/resolve` | `{ "note", "evidenceIds"? }` | resolve, saying how the criteria were met |
+| `POST /blockers/{id}/evidence` | `{ "evidenceId" }` | attach an evidence record |
+
+Node status: `Deferred`, `Blocked`, `Done`, `InProgress`, `Verifying`, `AwaitingOwner`, `AwaitingMerge`, `Failed`, `Locked` (a prerequisite is not done), `Available`, `Planned` (a parent with nothing to start).
 
 ## Kickoff document review (Owner token only)
 

@@ -162,6 +162,18 @@ public sealed class Graph
         return reason.Length == 0;
     }
 
+    /// <summary>
+    /// The tasks whose completed work the node builds on: every task under each prerequisite declared on the node or above it, leaving
+    /// out deferred ones.
+    /// </summary>
+    public IReadOnlyList<string> PrerequisiteTasks(string nodeId)
+    {
+        var node = Get(nodeId);
+        return Ancestors(nodeId).Prepend(node).SelectMany(n => _predecessors[n.Id]).Distinct()
+            .SelectMany(p => Descendants(p).Prepend(_nodes[p]))
+            .Where(n => n.NodeType == NodeType.Task && !IsDeferred(n.Id)).Select(n => n.Id).Distinct().ToList();
+    }
+
     private bool IsDeferred(string nodeId) => _nodes[nodeId].Deferred || Ancestors(nodeId).Any(a => a.Deferred);
 
     // Done depends only on the node and what is under it, never on dependencies, so this cannot recurse through a link.

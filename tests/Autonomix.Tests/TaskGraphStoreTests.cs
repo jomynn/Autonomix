@@ -435,7 +435,7 @@ public class TaskGraphStoreTests
         {
             var early = DateTime.UtcNow.AddHours(-1);
             db.AddRange(
-                new WorkItem { ProjectId = p.Id, NodeId = rejectedThenNew.Id, Status = WorkItemStatus.Failed, CreatedAt = early },
+                new WorkItem { ProjectId = p.Id, NodeId = rejectedThenNew.Id, Status = WorkItemStatus.Failed, OwnerDecision = "rejected", CreatedAt = early },
                 new WorkItem { ProjectId = p.Id, NodeId = rejectedThenNew.Id, Status = WorkItemStatus.ReadyForOwner, OwnerDecision = "rejected" },
                 new WorkItem { ProjectId = p.Id, NodeId = completed.Id, Status = WorkItemStatus.ReadyForOwner, OwnerDecision = "accepted",
                     CompletedAt = early, CompletionMethod = CompletionMethod.VerifiedMerge, CreatedAt = early },
@@ -445,7 +445,7 @@ public class TaskGraphStoreTests
         }
         var rows = await store.RowsAsync(p.Id);
         Assert.Equal(2, rows.Work.Count);
-        Assert.Equal(WorkState.None, rows.Work[rejectedThenNew.Id]);   // the newest was rejected; the older failure is history
+        Assert.Equal(WorkState.None, rows.Work[rejectedThenNew.Id]);   // both attempts were rejected, so nothing is open
         Assert.Equal(WorkState.Completed, rows.Work[completed.Id]);
     }
 }
