@@ -14,7 +14,7 @@ Settings was read-only (`GET /api/settings`). `AllowedRepositoryRoots` came from
 
 ## Results
 Commands (dotnet needs the sandbox off on /Volumes/External):
-`dotnet test tests/Autonomix.Tests --artifacts-path <scratch>` → **Passed 697, Failed 0** (690 before the code-review fixes) (includes the whole earlier suite, Docker tests too).
+`dotnet test tests/Autonomix.Tests --artifacts-path <scratch>` → **Passed 699, Failed 0** (690 before the code-review fixes) (includes the whole earlier suite, Docker tests too).
 New tests: `OwnerSettingsTests.cs` (authorization, persistence/restart, invalid, failed save, concurrency, override, evidence, damaged file, path security) and `WorkspaceManagerTests.cs` (isolation, baseline, source unchanged, no overwrite, worktree confinement, cleanup).
 `cd web && npm run build` (tsc + vite) passes. `npm test` (web) cannot run here: Node 20 cannot load `.ts` test files; it fails identically on `map.test.ts`, which this change does not touch. NOT VERIFIED.
 End-to-end: the real app was started on a temporary data folder and driven through the UI in Chrome (save roots, confirm, restart banner, check and register a disposable stand-in source). Source HEAD and status unchanged, clone at the same commit with no remote, evidence holds `owner_config.changed` and `project_registered_from_source`.
@@ -56,3 +56,6 @@ Eight findings, all fixed: partial registration now reported as `registered-inco
 
 ## Second code review of PR #31
 Nine findings. Eight fixed: no phantom changes under an environment override (the page seeds from the effective value and omits overridden fields); registering a project no longer bumps the settings revision; a failed save restores only a backup it made itself (not covered by a test, because a failing evidence write cannot be injected); every failure after the clone or project is made is reported or cleaned up, including cancellation; folder-creation and write errors give a clear 500 `save_failed`; a dangling symbolic link is refused as a root; a workspace-only proposal is checked against the saved roots; `.prev` is created with mode 600. One finding was not a defect: `git status` on the source already runs with `GIT_OPTIONAL_LOCKS=0`, and a test shows the source's `.git/index` is byte-identical after registration.
+
+## Third code review of PR #31
+Seven findings; two (cleanup catch, override diff) and the revision-bump cause of a third were already fixed in the pushed code. Fixed now: a damaged config file is set aside as `.damaged` instead of replacing the last good `.prev`; a rolled-back save removes the folders it created; a full or read-only root already in force is a warning and no longer blocks an unrelated edit; a saved default workspace root outside the roots now in force is ignored at startup and reported; the page reloads on a revision conflict. Not tested on its own: the warning for a root already in force.

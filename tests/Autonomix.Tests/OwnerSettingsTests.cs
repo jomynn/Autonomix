@@ -414,6 +414,52 @@ public class OwnerSettingsReviewFix2Tests
     }
 }
 
+public class OwnerSettingsReviewFix3Tests
+{
+    [Fact]
+    public async Task A_saved_default_workspace_root_outside_the_roots_now_in_force_is_ignored_and_reported()
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "autonomix-owner-" + Guid.NewGuid().ToString("N"));
+        await using var a = new OwnerApp(baseDir);
+        var oldRoot = a.Dir("old-root"); var forced = a.Dir("forced-root");
+        Directory.CreateDirectory(Path.Combine(oldRoot, "ws"));
+        Directory.CreateDirectory(a.DataDir);
+        File.WriteAllText(Path.Combine(a.DataDir, OwnerConfigStore.FileName), JsonSerializer.Serialize(new
+        { revision = 1, workspace = new { defaultRoot = Path.Combine(oldRoot, "ws"), strategy = "DisposableClone", executionMode = "ControlledDevelopment" } }));
+        await a.StartAsync("--Autonomix:AllowedRepositoryRoots:0", forced);
+        var cfg = await a.ConfigAsync();
+        Assert.Equal(forced, cfg.GetProperty("fields").GetProperty("workspaceDefaultRoot").GetProperty("effective").GetString());
+        Assert.Contains("ignored at startup", cfg.GetProperty("status").GetProperty("errors")[0].GetString());
+    }
+
+    [Fact]
+    public async Task An_unrelated_edit_is_not_blocked_by_the_state_of_a_root_already_in_force_and_failed_saves_remove_the_folders_they_made()
+    {
+        await using var a = await new OwnerApp().StartAsync();
+        using var c = a.Client();
+        var inForce = Path.Combine(a.DataDir, "repos");
+        var fresh = Path.Combine(a.Dir("p"), "fresh");
+
+        // a failed write rolls back the folder it created
+        File.SetUnixFileMode(a.DataDir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try { Assert.False((await c.PutAsJsonAsync("/api/settings/configuration", a.Proposal(0, [inForce, fresh], inForce))).IsSuccessStatusCode); }
+        finally { File.SetUnixFileMode(a.DataDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+        Assert.False(Directory.Exists(fresh));
+
+        // a damaged current file is not copied over the last good copy
+        var (st, _) = await OwnerApp.PutAsync(c, a.Proposal(0, [inForce, fresh], inForce));
+        Assert.Equal(HttpStatusCode.OK, st);
+        var file = Path.Combine(a.DataDir, OwnerConfigStore.FileName);
+        File.WriteAllText(file + ".prev", File.ReadAllText(file));
+        var good = File.ReadAllText(file + ".prev");
+        File.WriteAllText(file, "{ truncated");
+        (st, _) = await OwnerApp.PutAsync(c, a.Proposal(1, [inForce], inForce));
+        Assert.Equal(HttpStatusCode.OK, st);
+        Assert.Equal(good, File.ReadAllText(file + ".prev"));
+        Assert.Equal("{ truncated", File.ReadAllText(file + ".damaged"));
+    }
+}
+
 public class OwnerSettingsPathSecurityTests
 {
     private static OwnerApp NewApp() => new();

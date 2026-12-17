@@ -42,6 +42,7 @@ public static class ApiApp
         var ownerState = OwnerConfigStore.Load(opts, envAndCli);
         if (opts.AllowedRepositoryRoots.Count == 0) opts.AllowedRepositoryRoots.Add(Path.Combine(opts.DataDir, "repos"));
         opts.AllowedRepositoryRoots = opts.AllowedRepositoryRoots.Select(Path.GetFullPath).ToList();
+        OwnerConfigStore.Reconcile(opts, ownerState);
         if (string.IsNullOrWhiteSpace(opts.Workspace.DefaultRoot)) opts.Workspace.DefaultRoot = opts.AllowedRepositoryRoots[0];
         opts.Workspace.DefaultRoot = Path.GetFullPath(opts.Workspace.DefaultRoot);
         configure?.Invoke(opts);

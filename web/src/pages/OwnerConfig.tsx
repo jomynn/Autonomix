@@ -49,7 +49,7 @@ export function OwnerConfig() {
     || ws.defaultRoot !== start(f.workspaceDefaultRoot) || ws.strategy !== start(f.workspaceStrategy)
     || ws.executionMode !== start(f.executionMode);
 
-  const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(null); setMsg(null); try { await fn(); } catch (e) { setErr(e); if (e instanceof ApiError && e.data?.report) setReport(e.data.report); } finally { setBusy(false); } };
+  const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(null); setMsg(null); try { await fn(); } catch (e) { setErr(e); if (e instanceof ApiError && e.data?.report) setReport(e.data.report); if (e instanceof ApiError && e.code === "revision_conflict") { setConfirming(false); await reload(); setMsg({ ok: false, text: "The configuration changed elsewhere. It was reloaded and your edits were discarded; make them again." }); } } finally { setBusy(false); } };
   const validate = () => run(async () => { setReport(await post("/settings/configuration/validate", body(false))); setConfirming(false); });
   const review = () => run(async () => {
     const r: Report = await post("/settings/configuration/validate", body(false));

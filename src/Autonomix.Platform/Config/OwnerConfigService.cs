@@ -110,6 +110,21 @@ public static class OwnerConfigStore
         return state;
     }
 
+    /// <summary>
+    /// Run after the roots are final (defaults filled in). A saved default workspace root that is not inside a root now in force is not applied:
+    /// the roots may have been overridden by the environment or rejected at startup since it was saved.
+    /// </summary>
+    public static void Reconcile(AutonomixOptions opts, OwnerConfigState state)
+    {
+        if (!state.FromOwner.Contains(OwnerConfigState.KeyDefaultRoot)) return;
+        var roots = opts.AllowedRepositoryRoots.Select(r => PathGuard.Canonicalize(r).TrimEnd('/')).ToList();
+        var d = PathGuard.Canonicalize(opts.Workspace.DefaultRoot).TrimEnd('/');
+        if (roots.Any(r => PathRules.Inside(r, d))) return;
+        state.LoadErrors.Add($"The saved default workspace root '{opts.Workspace.DefaultRoot}' was ignored at startup: it is not inside a repository root now in force.");
+        state.FromOwner.Remove(OwnerConfigState.KeyDefaultRoot);
+        opts.Workspace.DefaultRoot = "";
+    }
+
     private static OwnerConfigFile? TryRead(string path, List<string> errors, string label = "")
     {
         if (!File.Exists(path)) return null;
@@ -163,7 +178,15 @@ public sealed class OwnerConfigService
             errors.Add("AllowedRepositoryRoots is set by an environment variable or command-line argument; it cannot be changed here");
         if (rootInputs.Count == 0) errors.Add("at least one repository root is required");
         if (rootInputs.Count > 20) errors.Add("at most 20 repository roots");
-        foreach (var r in rootInputs.Take(20)) roots.Add(PathRules.Check(r, ctx, allowCreate: true, checkWritable: true));
+        var inForce = _opts.AllowedRepositoryRoots.Select(Canon).ToHashSet();
+        foreach (var r in rootInputs.Take(20))
+        {
+            var rep = PathRules.Check(r, ctx, allowCreate: true, checkWritable: true);
+            // A root already in force that the Owner is not changing: a full disk or a read-only moment is reported, but does not block an unrelated edit.
+            if (rep.Canonical != null && inForce.Contains(rep.Canonical))
+                foreach (var e in rep.Errors.Where(e => e.StartsWith("the folder is not writable") || e.Contains(" MB free;")).ToList()) { rep.Errors.Remove(e); rep.Warnings.Add(e); }
+            roots.Add(rep);
+        }
         var canon = roots.Where(r => r.Canonical != null && r.Valid).Select(r => r.Canonical!).ToList();
         var dup = canon.GroupBy(c => c).FirstOrDefault(g => g.Count() > 1);
         if (dup != null) errors.Add("the same folder is listed twice: " + dup.Key);
@@ -247,12 +270,14 @@ public sealed class OwnerConfigService
             if (report.Changes.Count == 0) return new SaveOutcome("unchanged", report, _state.File.Revision, RestartRequired());
             if (!confirm) return new SaveOutcome("confirmation-required", report, _state.File.Revision, RestartRequired());
 
+            var madeFolders = new List<string>();
+            void UndoFolders() { foreach (var d in madeFolders.AsEnumerable().Reverse()) { try { Directory.Delete(d); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* not empty or not ours any more: leave it */ } } }
             try
             {
                 foreach (var r in report.Roots.Concat(report.WorkspaceRoot is null ? [] : [report.WorkspaceRoot]))
-                    if (r.WillCreate && r.Canonical != null) Directory.CreateDirectory(r.Canonical);
+                    if (r.WillCreate && r.Canonical != null && !Directory.Exists(r.Canonical)) { Directory.CreateDirectory(r.Canonical); madeFolders.Add(r.Canonical); }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ConfigSaveException("a folder could not be created, so nothing was saved: " + e.Message, e); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { UndoFolders(); throw new ConfigSaveException("a folder could not be created, so nothing was saved: " + e.Message, e); }
 
             var next = Clone(_state.File);
             // Store canonical paths: a link retargeted later cannot move a root.
@@ -273,7 +298,7 @@ public sealed class OwnerConfigService
 
             bool backedUp;
             try { backedUp = WriteAtomic(next); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ConfigSaveException("the configuration could not be written, so nothing was changed: " + e.Message, e); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { UndoFolders(); throw new ConfigSaveException("the configuration could not be written, so nothing was changed: " + e.Message, e); }
             try
             {
                 await _evidence.AppendAsync(EvidenceKind.Observed, "owner_config.changed", null,
@@ -282,6 +307,7 @@ public sealed class OwnerConfigService
             catch
             {
                 RestorePrevious(backedUp);          // the change is not on record, so it does not stand
+                UndoFolders();
                 throw;
             }
             lock (_state) _state.File = next;
@@ -338,7 +364,14 @@ public sealed class OwnerConfigService
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path_)!);
         var backedUp = false;
-        if (File.Exists(Path_)) { CopyPrivate(Path_, Path_ + ".prev"); backedUp = true; }
+        if (File.Exists(Path_))
+        {
+            // Only a file that reads back is kept as the previous copy: a damaged one must not replace the last good copy.
+            var readable = false;
+            try { readable = JsonSerializer.Deserialize<OwnerConfigFile>(File.ReadAllText(Path_), OwnerConfigStore.Json) != null; } catch (JsonException) { }
+            if (readable) { CopyPrivate(Path_, Path_ + ".prev"); backedUp = true; }
+            else CopyPrivate(Path_, Path_ + ".damaged");
+        }
         var tmp = Path_ + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
