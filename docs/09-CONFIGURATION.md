@@ -180,6 +180,8 @@ The evidence checkpoint (`evidence.checkpoint`, see [04-SECURITY-MODEL.md](04-SE
    **If the copy has a folder next to it** (`autonomix.db.before-upgrade-v<from>-<time>.evidence`, made by upgrades from this version on, always for a copy of schema version 2), put the files from that folder into the data folder instead, as `evidence.checkpoint` and `evidence.highwater`: they are the ones that matched that copy. From schema version 2 on a missing checkpoint is not recreated, so a version 2 copy needs them. For older copies (no folder) the files stay aside and the next start takes a new baseline.
 5. Start the version that matches the copy. If it is this build (or a newer one), the next start takes a new baseline from the restored log, and the first new record creates a fresh `evidence.highwater`.
 
+**Revoked access tokens come back with a restore.** Revocation is stored in the database (`RevokedAt`), so a copy made before a revoke has the token active again. After a restore, open Access tokens and revoke again any token you had revoked since the copy was made.
+
 The database tail (`EvidenceTail`, schema version 3) lives in the database file, so it comes back with the restored copy and needs no step. A restored version 2 copy (`before-upgrade-v2-...`) gets its tail when it is upgraded again; if `evidence.highwater` is still in the folder and above its log, it is not upgraded and the message names the files to move.
 
 **Everything written after the copy was made is lost**, including the evidence records, work items and decisions. A baseline taken this way cannot rule out records removed before it, and the check says so. Builds from before the checkpoint existed ignore the file.

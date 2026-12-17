@@ -45,8 +45,15 @@ public static class Security
                 if (!token.Matches(presented))
                 {
                     if (!presented.StartsWith(AccessTokenService.SecretPrefix, StringComparison.Ordinal)) { await Deny(ctx, 401, "owner token required"); return; }
-                    var pat = await ctx.RequestServices.GetRequiredService<AccessTokenService>().ValidateAsync(presented, ctx.RequestAborted);
-                    if (pat == null) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
+                    var auth = await ctx.RequestServices.GetRequiredService<AccessTokenService>().AuthenticateAsync(presented, ctx.RequestAborted);
+                    if (auth.State == TokenAuthState.StateUnavailable)
+                    {
+                        // The stored state of this token cannot be read or trusted: refused (never "nothing is revoked"). Only the error type is logged, never the token.
+                        ctx.RequestServices.GetRequiredService<ILogger<AccessTokenService>>().LogWarning("an access token was refused because its stored state could not be read ({Problem})", auth.Problem);
+                        await Deny(ctx, 503, "the stored state of this access token cannot be read, so it is refused"); return;
+                    }
+                    var pat = auth.Token;
+                    if (auth.State != TokenAuthState.Valid || pat == null) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
                     var need = RequiredScope(ctx.Request.Method, path);
                     if (need == null) { await Deny(ctx, 403, "this action needs the Owner token; access tokens cannot do it"); return; }
                     if (!pat.GetScopes().Contains(need)) { await Deny(ctx, 403, $"access token lacks the '{need}' scope"); return; }

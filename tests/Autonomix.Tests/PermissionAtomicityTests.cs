@@ -64,7 +64,7 @@ public class PermissionApiTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
-    public async Task A_revocation_that_cannot_be_recorded_is_refused_at_once_but_reported_as_not_stored_and_can_be_repeated()
+    public async Task A_revocation_whose_evidence_record_fails_is_still_stored_and_reported_as_partial_then_the_record_is_written_once()
     {
         var owner = _f.Client();
         var created = JsonDocument.Parse(await (await owner.PostAsJsonAsync("/api/access-tokens", new { name = "to revoke", scopes = new[] { "read" }, expiresInDays = 3 })).Content.ReadAsStringAsync()).RootElement;
@@ -79,18 +79,20 @@ public class PermissionApiTests : IClassFixture<ApiFixture>
         {
             var res = await owner.DeleteAsync("/api/access-tokens/" + id);
             var body = await res.Content.ReadAsStringAsync();
-            Assert.Equal(HttpStatusCode.InternalServerError, res.StatusCode);       // never shown as done
-            Assert.Contains("NOT stored", body);
-            Assert.Null((await TokensAsync()).Single(t => t.Id == id).RevokedAt);   // nothing stored without its record
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);                          // the revocation itself does not depend on evidence
+            Assert.Contains("\"evidenceRecorded\":false", body);
+            Assert.DoesNotContain(secret, body);
+            Assert.NotNull((await TokensAsync()).Single(t => t.Id == id).RevokedAt);  // durable state is stored
             Assert.Equal(records, await RecordsAsync("access_token.revoked"));
-            Assert.NotEqual(HttpStatusCode.OK, (await pat.GetAsync("/api/agents")).StatusCode);   // but this program already refuses the token
+            Assert.Equal(HttpStatusCode.Unauthorized, (await pat.GetAsync("/api/agents")).StatusCode);
         }
         finally { await Repair("no_tok_revoke"); }
 
-        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync("/api/access-tokens/" + id)).StatusCode);   // repeated: stored with its record
-        Assert.NotNull((await TokensAsync()).Single(t => t.Id == id).RevokedAt);
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync("/api/access-tokens/" + id)).StatusCode);   // repeated: writes the missing record
         Assert.Equal(records + 1, await RecordsAsync("access_token.revoked"));
-        Assert.NotEqual(HttpStatusCode.OK, (await pat.GetAsync("/api/agents")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync("/api/access-tokens/" + id)).StatusCode);   // and only once
+        Assert.Equal(records + 1, await RecordsAsync("access_token.revoked"));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await pat.GetAsync("/api/agents")).StatusCode);
     }
 
     private static object AgentBody(string name, string[] approval) => new

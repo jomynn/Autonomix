@@ -187,7 +187,16 @@ public static class Endpoints
         });
         // Every use of an access token, every MCP gateway call and every pre-merge audit, newest first.
         api.MapGet("/access-tokens/activity", async (EvidenceService ev, int? take, CancellationToken ct) => await ev.ListActivityAsync(take ?? 200, ct));
-        api.MapDelete("/access-tokens/{id}", async (string id, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) => TokenView(await s.RevokeAsync(id, ct)));
+        api.MapDelete("/access-tokens/{id}", async (string id, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) =>
+        {
+            var r = await s.RevokeAsync(id, ct);
+            if (r.RecordWritten) return Results.Ok(TokenView(r.Token));
+            // REVOKED, durable; only the evidence record is missing. Said plainly, with the token's own fields as before.
+            var fields = System.Text.Json.JsonSerializer.SerializeToElement(TokenView(r.Token), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var body = fields.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone());
+            body["evidenceRecorded"] = false; body["warning"] = r.RecordProblem;
+            return Results.Ok(body);
+        });
 
         api.MapGet("/provider-keys", (IOptions<AutonomixOptions> o, IProviderKeyStore keys) =>
         {
