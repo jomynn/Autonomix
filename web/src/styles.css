@@ -535,3 +535,55 @@ pre { background:#f9fafb; border:1px solid var(--line); border-radius:var(--radi
 .map-graph path.map-flow { stroke:var(--warn); stroke-width:2; animation:map-flow .9s linear infinite; }
 @keyframes map-flow { to { stroke-dashoffset:-14; } }
 @media (prefers-reduced-motion: reduce) { .map-run, .map-tree li.running, .map-box.running, tr.running > td, .map-graph path.map-flow { animation:none; } }
+
+/* ---- Motion: tokens, page transitions, menus ---- */
+:root { --dur-fast:120ms; --dur-med:200ms; --dur-slow:320ms; --ease-out:cubic-bezier(.2,.7,.2,1); --ease-spring:cubic-bezier(.34,1.56,.64,1); }
+
+/* Page enter: fade and rise, then children stagger (capped at 8 so long pages stay snappy). */
+@keyframes m-page { from { opacity:0; transform:translateY(6px); } }
+@keyframes m-item { from { opacity:0; transform:translateY(8px); } }
+@keyframes m-fade { from { opacity:0; } }
+.page { animation:m-page var(--dur-med) var(--ease-out) both; }
+.page > * { animation:m-item var(--dur-slow) var(--ease-out) both; }
+.page > :nth-child(2) { animation-delay:40ms; } .page > :nth-child(3) { animation-delay:80ms; } .page > :nth-child(4) { animation-delay:120ms; }
+.page > :nth-child(5) { animation-delay:160ms; } .page > :nth-child(6) { animation-delay:200ms; } .page > :nth-child(7) { animation-delay:240ms; } .page > :nth-child(n+8) { animation-delay:280ms; }
+
+/* Cards and buttons respond to the pointer. */
+.card { transition:box-shadow var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out); }
+.btn { transition:background-color var(--dur-fast), transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast); }
+.btn:active { transform:scale(.96); }
+
+/* Sidebar: smooth width, label fade, hover nudge, accent bar that grows on the active link. */
+.shell { transition:grid-template-columns var(--dur-slow) var(--ease-out); }
+.sidebar .navlink { position:relative; transition:background-color var(--dur-fast), color var(--dur-fast), padding var(--dur-med) var(--ease-out); }
+.sidebar .navlink::before { content:""; position:absolute; left:-3px; top:50%; width:3px; height:100%; margin-top:-50%; background:var(--accent); border-radius:0 3px 3px 0; transform:scaleY(0); transition:transform var(--dur-med) var(--ease-spring); }
+.sidebar .navlink.on { border-left-color:transparent; } .sidebar .navlink.on::before { transform:scaleY(1); }
+.sidebar .navlink .ico { transition:transform var(--dur-med) var(--ease-spring), color var(--dur-fast); }
+.sidebar .navlink:hover .ico { transform:translateX(2px) scale(1.08); }
+.sidebar .navlink.on .ico { animation:m-pop var(--dur-slow) var(--ease-spring); }
+@keyframes m-pop { 40% { transform:scale(1.25); } }
+.sidebar .navlabel, .sidebar .nav-title, .sidebar .brand-name { transition:opacity var(--dur-med) var(--ease-out), max-width var(--dur-slow) var(--ease-out); max-width:200px; white-space:nowrap; overflow:hidden; }
+.shell.mini .brand-name, .shell.mini .navlabel, .shell.mini .nav-title { display:block; opacity:0; max-width:0; margin-left:0; margin-right:0; }
+.shell.mini .sidebar .navlink { gap:0; }
+.burger .ico, .burger svg { transition:transform var(--dur-slow) var(--ease-out); } .burger[aria-pressed="true"] svg { transform:rotate(90deg); }
+.sidebar .badge { animation:m-pop var(--dur-slow) var(--ease-spring); }
+
+/* Search dropdown: scales in from the input, results cascade, highlight eases. */
+.results { transform-origin:top center; animation:m-drop var(--dur-med) var(--ease-out); }
+@keyframes m-drop { from { opacity:0; transform:translateY(-6px) scale(.98); } }
+.r-item { transition:background-color var(--dur-fast), transform var(--dur-fast) var(--ease-out); animation:m-item var(--dur-med) var(--ease-out) both; animation-delay:calc(var(--i, 0) * 20ms); }
+.r-item.cur { transform:translateX(3px); }
+.search input { transition:box-shadow var(--dur-med) var(--ease-out), outline-color var(--dur-fast); } .search input:focus { box-shadow:0 0 0 4px color-mix(in srgb, var(--accent) 15%, transparent); }
+
+/* Bell: rings and the count pops when the number of waiting approvals changes. */
+.bell { transition:background-color var(--dur-fast), transform var(--dur-fast); } .bell:active { transform:scale(.92); }
+.bell .ring { transform-origin:50% 15%; animation:m-ring 900ms var(--ease-out); }
+@keyframes m-ring { 15% { transform:rotate(16deg); } 30% { transform:rotate(-14deg); } 45% { transform:rotate(10deg); } 60% { transform:rotate(-6deg); } 75% { transform:rotate(3deg); } }
+.bell-n { animation:m-pop var(--dur-slow) var(--ease-spring); }
+
+/* One switch for everything above. */
+@media (prefers-reduced-motion: reduce) {
+  .page, .page > *, .results, .r-item, .bell .ring, .bell-n, .sidebar .badge, .sidebar .navlink.on .ico { animation:none; }
+  .shell, .sidebar .navlink, .sidebar .navlink::before, .sidebar .navlink .ico, .sidebar .navlabel, .sidebar .nav-title, .sidebar .brand-name, .card, .btn, .r-item, .burger svg { transition:none; }
+  .sidebar .navlink:hover .ico, .r-item.cur, .btn:active { transform:none; }
+}

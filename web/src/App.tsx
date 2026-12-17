@@ -146,6 +146,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
               : h.kind === "Team" ? href("Teams", [h.id]) : href("Evidence", [], { task: h.id }))} />
         </header>
         <main>
+        <div className="page" key={page ?? "404"}>
           {page && page !== "Dashboard" && (
             <div className="crumbs" role="navigation" aria-label="Breadcrumb">
               <a href={href("Dashboard")} onClick={linkClick(href("Dashboard"))}>Home</a>
@@ -170,6 +171,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         {page === "Evidence" && <Evidence live={live} route={route} />}
         {page === "Access" && <Access />}
         {page === "Settings" && <Settings />}
+        </div>
         </main>
       </div>
     </div>
