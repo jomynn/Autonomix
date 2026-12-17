@@ -106,5 +106,29 @@
   "kind": "session scratch path",
   "text": "/(?:private/)?tmp/claude-[A-Za-z0-9._/-]*",
   "reason": "Evidence scripts from an earlier verification, kept as they ran. Reviewed, not changed: the Owner decides whether to rewrite them (listed in docs/20, proof 5)."
+ },
+ {
+  "file": "docs/10-DEVELOPER-WORKFLOW.md",
+  "kind": "volume path",
+  "text": "/Volumes/External",
+  "reason": "Older document (from main, not written for M1) that names the Owner's local volume. Reviewed, not changed: the Owner decides whether to rewrite it (listed in docs/20, proof 5)."
+ },
+ {
+  "file": "docs/20-OWNER-SETTINGS-REPORT.md",
+  "kind": "volume path",
+  "text": "/Volumes/External",
+  "reason": "Report from the Owner-settings pull request (main, not written for M1) that names the Owner's local volume. Reviewed, not changed: the Owner decides (listed in docs/20, proof 5)."
+ },
+ {
+  "file": "tests/Autonomix.Tests/OwnerSettingsTests.cs",
+  "kind": "volume path",
+  "text": "/Volumes/External(?:/\\.\\./\\.\\./etc)?",
+  "reason": "Hostile path the Owner-settings tests feed to the path rules (a traversal through a volume path). Not a secret; from main."
+ },
+ {
+  "file": "docs/*.mp4",
+  "kind": "e-mail address",
+  "text": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+",
+  "reason": "Random bytes inside a video file that happen to look like an address; the file is a screen recording, not text."
  }
 ]

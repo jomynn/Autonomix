@@ -12,7 +12,7 @@ git checkout feature/m1-integrity-foundation
 AUTONOMIX_REQUIRE_DOCKER=1 dotnet test tests/Autonomix.Tests   # Docker must be running
 ```
 
-Last local run after work order 3, Fix 3: backend 852 passed, 0 failed, 0 skipped; web 21 of 21 (Node 24; Node 22 or newer is required). The count includes the N-2 follow-up below. `AUTONOMIX_REQUIRE_DOCKER=1` turns a missing Docker into a failure instead of a skip. CI is `.github/workflows/ci.yml` (both jobs, actions pinned by commit). Baseline at `1ad066d`: backend 646, web 16.
+Last local run after work order 4, item 1 and the merge of main (3d5cec9): backend 921 passed, 0 failed, 0 skipped; web 21 of 21 (Node 24; Node 22 or newer is required). The count includes the N-2 follow-up below. `AUTONOMIX_REQUIRE_DOCKER=1` turns a missing Docker into a failure instead of a skip. CI is `.github/workflows/ci.yml` (both jobs, actions pinned by commit). Baseline at `1ad066d`: backend 646, web 16.
 
 Proof of failure first: for each fix the new tests were run against the code without the fix (by stashing `src`, or with a temporary stub) and had to fail. The counts are given per item. A test that cannot compile on the old code (it uses a new field) counts as failing, and is marked so.
 
@@ -285,4 +285,6 @@ Accepted as they are, with the reason:
 - Records of observations without state (`tool_*`, `policy_decision`, `model_turn`, `mcp_probe`, `container_run`, `provider.*`, `access_token.used`, `mcp_gateway.call`): nothing is stored with them; a failed record fails the call that wrote it. Not changed.
 - `provider_key.set/reset/removed` in `Endpoints.cs`: the key is a file in the data folder, not a row, so one save cannot cover both; a key stored without its record is an Owner-only action on the Owner's own machine and shows in the key list. Accepted, limit stated.
 Full backend suite after this item: 873 passed.
+
+Note on the branch: while this order was running, `feature/m1-integrity-foundation` received a commit that is not mine (`3d5cec9`, "Merge main into feature/m1-integrity-foundation": the product tour, owner settings and UI motion from `main`, 48 files, `src` changes in `OwnerConfigService`, `WorkspaceManager`, `GitService`, `SettingsEndpoints`, `PathRules`). I merged it into my work (no force-push; the merge had no conflicts) and ran everything on the result: backend 921 passed, web 21 of 21. The audit commit `37ab089` and everything after it up to `04e3944` is mine; those 48 files are not part of M1 and were not audited here, except where the inventory in item 2 lists them. `docs/product-tour.mp4` in that merge is a screen recording of the real running instance (it shows real data); the Owner decides whether it belongs in the repository.
 
