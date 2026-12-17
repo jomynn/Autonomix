@@ -60,8 +60,7 @@ public sealed partial class WorkItemService : ITaskListener
         var p = new Project { Name = name.Trim(), RepoPath = canon, BaseRef = baseRef, VerifyProfile = verifyProfile };
         await using var db = await _factory.CreateDbContextAsync(ct);
         db.Set<Project>().Add(p);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "project_created", null, new { p.Id, p.Name, p.RepoPath, p.BaseRef, baseSha, p.VerifyProfile }, ct);
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "project_created", null, new { p.Id, p.Name, p.RepoPath, p.BaseRef, baseSha, p.VerifyProfile }, ct);
         return p;
     }
 
@@ -130,9 +129,20 @@ public sealed partial class WorkItemService : ITaskListener
         wi.DeveloperWorkspaceId = dev.Id;
         wi.ReviewerWorkspaceId = rev.Id;
         db.Set<WorkItem>().Add(wi);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "work_item_created", null,
-            new { wi.Id, wi.Title, project = project.Name, wi.Branch, wi.BaseCommit, writeRoots = roots, developerAgentId, reviewerAgentId, teamId, reviewerChain = chain, nodeId }, ct);
+        try
+        {
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "work_item_created", null,
+                new { wi.Id, wi.Title, project = project.Name, wi.Branch, wi.BaseCommit, writeRoots = roots, developerAgentId, reviewerAgentId, teamId, reviewerChain = chain, nodeId }, ct);
+        }
+        catch (Exception e)
+        {
+            // The row and its record were not stored. The git worktree, its branch and the two workspace registrations were made above,
+            // each by its own step, and no transaction can undo them. They carry this call's new id, so nothing else uses them, but they
+            // are left in place and named here rather than deleted.
+            _log.LogWarning(e, "work item {Id} was not saved; its worktree {Path}, branch {Branch} and workspaces {Dev} and {Rev} were left in place",
+                wi.Id, wi.WorktreePath, wi.Branch, dev.Id, rev.Id);
+            throw;
+        }
         return wi;
         }
         finally { if (nodeId != null) _standing.Release(); }
@@ -180,13 +190,14 @@ public sealed partial class WorkItemService : ITaskListener
     }
 
     /// <summary>Changes a work item and records it as evidence in one transaction: either both are stored or neither is.</summary>
-    private async Task UpdateRecordedAsync(string id, Action<WorkItem> change, string type, string? taskId, object data, CancellationToken ct)
+    private async Task UpdateRecordedAsync(string id, Action<WorkItem> change, string type, string? taskId, object data, CancellationToken ct,
+        EvidenceKind kind = EvidenceKind.Observed)
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
         var w = await db.Set<WorkItem>().FirstAsync(x => x.Id == id, ct);
         Change(w, change);
         w.UpdatedAt = DateTime.UtcNow;
-        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, type, taskId, data, ct);
+        await _evidence.SaveWithEvidenceAsync(db, kind, type, taskId, data, ct);
         await _events.PublishAsync("workitem", new { w.Id, status = w.Status.ToString() });
     }
 
@@ -320,12 +331,8 @@ public sealed partial class WorkItemService : ITaskListener
             ran.Ms, ran.RunId, ran.SnapshotSha, ran.ImageId, hasChanges, inScope, nothingHidden, testsClean, passed,
             failures.ToArray(), tail.Length <= 2500 ? tail : "…" + tail[^2500..]);
 
-        // "Verified" is written only here, by the platform, and only when every gate held.
-        await _evidence.AppendAsync(passed ? EvidenceKind.Verified : EvidenceKind.Observed,
-            passed ? "verification_passed" : "verification_failed", wi.DeveloperTaskId,
-            new { wi.Id, report.DiffSha, report.ChangedFiles, report.Passed, report.Failed, report.Total, report.RunId, report.SnapshotSha, failures }, ct);
-
-        await UpdateAsync(wi.Id, w =>
+        // "Verified" is written only here, by the platform, and only when every gate held. The result and its record are saved together.
+        await UpdateRecordedAsync(wi.Id, w =>
         {
             w.VerificationJson = JsonSerializer.Serialize(report, JsonOpts.Default);
             w.VerificationPassed = passed;
@@ -333,7 +340,9 @@ public sealed partial class WorkItemService : ITaskListener
             w.ReviewsJson = null;
             w.Status = passed ? WorkItemStatus.Verifying : WorkItemStatus.NeedsWork;
             w.Note = passed ? null : string.Join("; ", failures);
-        }, ct);
+        }, passed ? "verification_passed" : "verification_failed", wi.DeveloperTaskId,
+            new { wi.Id, report.DiffSha, report.ChangedFiles, report.Passed, report.Failed, report.Total, report.RunId, report.SnapshotSha, failures }, ct,
+            passed ? EvidenceKind.Verified : EvidenceKind.Observed);
         return report;
     }
 
@@ -425,9 +434,9 @@ public sealed partial class WorkItemService : ITaskListener
         if (wi.ReviewerTaskId != taskId) throw new WorkItemException("this review task is not the current review of the work item");
         if (wi.ReviewVerdict != null) throw new WorkItemException("a review was already submitted");
         var diff = await _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
-        await UpdateAsync(wi.Id, w => { w.ReviewVerdict = verdict; w.ReviewSummary = summary; w.ReviewFindings = findings; w.ReviewedDiffSha = diff.Sha; }, ct);
-        // The reviewer's verdict is its own statement: a claim, however careful.
-        await _evidence.AppendAsync(EvidenceKind.Claimed, "review_submitted", taskId, new { wi.Id, verdict, summary, findings, diff.Sha }, ct);
+        // The reviewer's verdict is its own statement: a claim, however careful. It is saved together with its record.
+        await UpdateRecordedAsync(wi.Id, w => { w.ReviewVerdict = verdict; w.ReviewSummary = summary; w.ReviewFindings = findings; w.ReviewedDiffSha = diff.Sha; },
+            "review_submitted", taskId, new { wi.Id, verdict, summary, findings, diff.Sha }, ct, EvidenceKind.Claimed);
     }
 
     public Task<DiffResult> DiffAsync(WorkItem wi, CancellationToken ct) => _git.DiffAsync(wi.WorktreePath, wi.BaseCommit, ct);
@@ -504,24 +513,23 @@ public sealed partial class WorkItemService : ITaskListener
         var allPass = reviews.Count == chainLength && reviews.All(r => r.Verdict == "pass");
         var allCurrent = reviews.All(r => r.DiffSha == current);
         var ready = wi.VerificationPassed == true && allPass && wi.VerifiedDiffSha == current && allCurrent;
-        await UpdateAsync(id, w =>
+        await UpdateRecordedAsync(id, w =>
         {
             w.Status = ready ? WorkItemStatus.ReadyForOwner : WorkItemStatus.NeedsWork;
             w.Note = ready ? (chainLength > 1 ? $"verification passed and all {chainLength} reviewers found no blocking issue; waiting for the Owner" : "verification passed and the reviewer found no blocking issue; waiting for the Owner")
                 : w.VerificationPassed != true ? "verification did not pass"
                 : reviews.Any(r => r.Verdict != "pass") ? "a reviewer asked for changes"
                 : "the worktree changed after verification or review";
-        }, ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, ready ? "work_item_ready_for_owner" : "work_item_needs_work", wi.DeveloperTaskId, new { wi.Id, current }, ct);
+        }, ready ? "work_item_ready_for_owner" : "work_item_needs_work", wi.DeveloperTaskId, new { wi.Id, current }, ct);
     }
 
-    /// <summary>Stores an audit report. Written only by <see cref="AuditService"/>, never by an agent.</summary>
-    public Task SaveAuditAsync(string id, AuditReport r, CancellationToken ct) => UpdateAsync(id, w =>
+    /// <summary>Stores an audit report together with its record. Written only by <see cref="AuditService"/>, never by an agent.</summary>
+    public Task SaveAuditAsync(string id, AuditReport r, string evidenceType, string? taskId, object evidence, CancellationToken ct) => UpdateRecordedAsync(id, w =>
     {
         w.AuditJson = JsonSerializer.Serialize(r, JsonOpts.Default);
         w.AuditPassed = r.Passed;
         w.AuditedDiffSha = r.DiffSha;
-    }, ct);
+    }, evidenceType, taskId, evidence, ct);
 
     public Task<WorkItem> RecordOwnerDecisionAsync(string id, bool accept, string note, string by, CancellationToken ct = default) => InTurnAsync(async () =>
     {
@@ -543,8 +551,8 @@ public sealed partial class WorkItemService : ITaskListener
                     : wi.AuditedDiffSha != current ? "the worktree changed after the audit; run the local audit again"
                     : "the local audit did not pass; it must pass before this work item can be accepted");
         }
-        await UpdateAsync(id, w => { w.OwnerDecision = accept ? "accepted" : "rejected"; w.OwnerNote = note; w.AcceptedDiffSha = current; }, ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, accept ? "owner_accepted_work_item" : "owner_rejected_work_item", wi.DeveloperTaskId, new { wi.Id, wi.Branch, note, by, diffSha = current }, ct);
+        await UpdateRecordedAsync(id, w => { w.OwnerDecision = accept ? "accepted" : "rejected"; w.OwnerNote = note; w.AcceptedDiffSha = current; },
+            accept ? "owner_accepted_work_item" : "owner_rejected_work_item", wi.DeveloperTaskId, new { wi.Id, wi.Branch, note, by, diffSha = current }, ct);
         return (await GetAsync(id, ct))!;
     }, ct);
 

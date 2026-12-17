@@ -120,17 +120,24 @@ public sealed class ApprovalService
         }
     }
 
-    /// <summary>Owner decision. Returns false if the approval is not pending (already decided, expired or unknown).</summary>
+    /// <summary>
+    /// Owner decision. Returns false if the approval is not pending (already decided, expired or unknown). The decision and its record are
+    /// saved together; the waiting agent is released and the live event published only after that save. The status is a concurrency token, so
+    /// of several requests that arrive together exactly one is stored, and none can overwrite an expiry that came first.
+    /// </summary>
     public async Task<bool> DecideAsync(string approvalId, bool approve, string decidedBy, CancellationToken ct = default)
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
         var now = DateTime.UtcNow;
         var status = approve ? ApprovalStatus.Approved : ApprovalStatus.Rejected;
-        var n = await db.Approvals.Where(a => a.Id == approvalId && a.Status == ApprovalStatus.Pending && a.ExpiresAt > now)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, status).SetProperty(a => a.DecidedAt, now).SetProperty(a => a.DecidedBy, decidedBy), ct);
-        if (n == 0) return false;
-        var a = await db.Approvals.AsNoTracking().FirstAsync(x => x.Id == approvalId, ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, approve ? "approval_granted" : "approval_rejected", a.TaskId, new { a.Id, a.Tool, a.ArgsHash, decidedBy }, ct);
+        var a = await db.Approvals.FirstOrDefaultAsync(x => x.Id == approvalId && x.Status == ApprovalStatus.Pending && x.ExpiresAt > now, ct);
+        if (a == null) return false;
+        a.Status = status; a.DecidedAt = now; a.DecidedBy = decidedBy;
+        try
+        {
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, approve ? "approval_granted" : "approval_rejected", a.TaskId, new { a.Id, a.Tool, a.ArgsHash, decidedBy }, ct);
+        }
+        catch (DbUpdateConcurrencyException) { return false; }   // someone decided or expired it between the read and the save
         await _events.PublishAsync("approval", new { a.Id, a.TaskId, a.Tool, status = status.ToString() });
         if (_waiters.TryGetValue(approvalId, out var tcs)) tcs.TrySetResult(approve);
         return true;

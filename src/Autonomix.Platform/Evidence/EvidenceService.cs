@@ -67,9 +67,13 @@ public sealed class EvidenceService
     /// <summary>
     /// Saves the changes pending in <paramref name="db"/> together with the record of them, in one transaction:
     /// either both are stored or neither is.
+    /// It must not run inside a transaction of the caller's: it writes the checkpoint file right after its own save, and if an outer
+    /// transaction then rolled back, the checkpoint would be ahead of the log and a false failure would be latched for good.
     /// </summary>
     public async Task<EvidenceRecord> SaveWithEvidenceAsync(AutonomixDb db, EvidenceKind kind, string type, string? taskId, object data, CancellationToken ct = default)
     {
+        if (db.Database.CurrentTransaction != null)
+            throw new InvalidOperationException("SaveWithEvidenceAsync must not run inside an open transaction: the evidence checkpoint is written right after the save and could not be taken back.");
         var json = Redactor.Redact(JsonSerializer.Serialize(data, JsonOpts.Default));
         await _lock.WaitAsync(ct);
         try
