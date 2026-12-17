@@ -14,14 +14,37 @@ internal static class FileToolSupport
     public static bool LooksBinary(string path)
     {
         using var fs = File.OpenRead(path);
+        return LooksBinary(fs);
+    }
+
+    /// <summary>Looks at the first bytes of an already opened file and puts the position back at the start.</summary>
+    public static bool LooksBinary(Stream fs)
+    {
         var buf = new byte[4096];
         var n = fs.Read(buf, 0, buf.Length);
+        fs.Position = 0;
         return buf.AsSpan(0, n).Contains((byte)0);
     }
 
     public static bool Hidden(string name) => PathGuard.IsGitName(name) || PathGuard.IsSecretName(name);
 
     public static string Sha(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+
+    /// <summary>
+    /// Writes below the workspace root through folders opened one by one without following links (<see cref="SafeFs"/>), so a folder swapped for
+    /// a link after the check cannot redirect the write. Where that is not available the path-based write is used.
+    /// </summary>
+    public static void WriteAtomic(string root, string rel, string full, string content)
+    {
+        if (SafeFs.Supported) { try { SafeFs.WriteAtomic(root, rel, content); return; } catch (IOException e) { throw new ToolFailure(e.Message); } }
+        WriteAtomic(full, content);
+    }
+
+    public static FileStream OpenRead(string root, string rel, string full)
+    {
+        if (!SafeFs.Supported) return File.OpenRead(full);
+        try { return SafeFs.OpenRead(root, rel); } catch (IOException e) { throw new ToolFailure(e.Message); }
+    }
 
     /// <summary>Writes through a temporary file in the same folder, so a reader never sees half a file.</summary>
     public static void WriteAtomic(string full, string content)
@@ -45,9 +68,23 @@ public sealed class ListFilesTool : ITool
     public Task<string> RunAsync(AuthorizedCall call, CancellationToken ct)
     {
         var p = call.Recheck();
-        if (!Directory.Exists(p.Full)) throw new ToolFailure("not a folder: " + p.Rel);
         var sb = new StringBuilder();
         var n = 0;
+        if (SafeFs.Supported)
+        {
+            // From the opened folder, not from a path that could be swapped after the check.
+            List<SafeFs.Entry> entries;
+            try { entries = SafeFs.List(call.WorkspaceRoot, p.Rel == "." ? "" : p.Rel); }
+            catch (IOException e) { throw new ToolFailure(e.Message); }
+            foreach (var e in entries.OrderBy(x => x.Name, StringComparer.Ordinal))
+            {
+                if (FileToolSupport.Hidden(e.Name) || e.IsLink) continue;
+                sb.AppendLine(e.IsDirectory ? e.Name + "/" : $"{e.Name}  ({e.Length} bytes)");
+                if (++n >= 200) { sb.AppendLine("... (more entries not shown)"); break; }
+            }
+            return Task.FromResult(n == 0 ? "(empty)" : sb.ToString());
+        }
+        if (!Directory.Exists(p.Full)) throw new ToolFailure("not a folder: " + p.Rel);
         foreach (var e in new DirectoryInfo(p.Full).EnumerateFileSystemInfos().OrderBy(x => x.Name, StringComparer.Ordinal))
         {
             if (FileToolSupport.Hidden(e.Name) || e.LinkTarget != null) continue;
@@ -72,15 +109,16 @@ public sealed class ReadFileTool : ITool
     public Task<string> RunAsync(AuthorizedCall call, CancellationToken ct)
     {
         var p = call.Recheck();
-        var fi = new FileInfo(p.Full);
-        if (!fi.Exists) throw new ToolFailure("no such file: " + p.Rel);
-        if (fi.Length > FileToolSupport.MaxReadBytes) throw new ToolFailure($"file is larger than {FileToolSupport.MaxReadBytes} bytes; use search_files");
-        if (FileToolSupport.LooksBinary(p.Full)) throw new ToolFailure("file looks binary");
+        if (!File.Exists(p.Full)) throw new ToolFailure("no such file: " + p.Rel);
+        using var fs = FileToolSupport.OpenRead(call.WorkspaceRoot, p.Rel, p.Full);   // opened without following links; everything below reads this handle
+        if (fs.Length > FileToolSupport.MaxReadBytes) throw new ToolFailure($"file is larger than {FileToolSupport.MaxReadBytes} bytes; use search_files");
+        if (FileToolSupport.LooksBinary(fs)) throw new ToolFailure("file looks binary");
         var start = Math.Max(1, call.Arguments.Int("start_line") ?? 1);
         var max = Math.Clamp(call.Arguments.Int("max_lines") ?? 200, 1, 400);
         var sb = new StringBuilder();
         var line = 0; var emitted = 0; var more = false;
-        foreach (var l in File.ReadLines(p.Full))
+        using var reader = new StreamReader(fs);
+        for (var l = reader.ReadLine(); l != null; l = reader.ReadLine())
         {
             line++;
             if (line < start) continue;
@@ -110,36 +148,55 @@ public sealed class SearchFilesTool : ITool
         var p = call.Recheck();
         var query = call.Arguments.Str("query")!;
         if (!Directory.Exists(p.Full)) throw new ToolFailure("not a folder: " + p.Rel);
-        var root = call.WorkspaceRoot.TrimEnd('/') + "/";
         var hits = new StringBuilder();
         var count = 0;
+        var baseRel = p.Rel == "." ? "" : p.Rel;
 
-        IEnumerable<string> Walk(string dir)
+        // Folders and files are reached through the workspace root, one opened folder at a time, so a swap after the check cannot send the search elsewhere.
+        IEnumerable<string> Walk(string relDir)
         {
-            foreach (var e in new DirectoryInfo(dir).EnumerateFileSystemInfos().OrderBy(x => x.Name, StringComparer.Ordinal))
+            List<SafeFs.Entry> entries;
+            try { entries = SafeFs.Supported ? SafeFs.List(call.WorkspaceRoot, relDir) : LegacyList(call.WorkspaceRoot, relDir); }
+            catch (IOException) { yield break; }
+            foreach (var e in entries.OrderBy(x => x.Name, StringComparer.Ordinal))
             {
-                if (FileToolSupport.Hidden(e.Name) || e.LinkTarget != null) continue;
-                if (e is DirectoryInfo d) { foreach (var f in Walk(d.FullName)) yield return f; }
-                else if (e is FileInfo fi && fi.Length <= FileToolSupport.MaxReadBytes) yield return fi.FullName;
+                if (FileToolSupport.Hidden(e.Name) || e.IsLink) continue;
+                var rel = relDir.Length == 0 ? e.Name : relDir + "/" + e.Name;
+                if (e.IsDirectory) { foreach (var f in Walk(rel)) yield return f; }
+                else if (e.Length <= FileToolSupport.MaxReadBytes) yield return rel;
             }
         }
 
-        foreach (var file in Walk(p.Full))
+        foreach (var rel in Walk(baseRel))
         {
             ct.ThrowIfCancellationRequested();
-            if (FileToolSupport.LooksBinary(file)) continue;
-            var n = 0;
-            foreach (var l in File.ReadLines(file))
+            FileStream fs;
+            try { fs = FileToolSupport.OpenRead(call.WorkspaceRoot, rel, Path.Combine(call.WorkspaceRoot, rel)); }
+            catch (Exception e) when (e is ToolFailure or IOException or UnauthorizedAccessException) { continue; }
+            using (fs)
             {
-                n++;
-                if (l.Contains(query, StringComparison.OrdinalIgnoreCase))
+                if (FileToolSupport.LooksBinary(fs)) continue;
+                var n = 0;
+                using var reader = new StreamReader(fs);
+                for (var l = reader.ReadLine(); l != null; l = reader.ReadLine())
                 {
-                    hits.Append(file[root.Length..]).Append(':').Append(n).Append(": ").AppendLine(l.Length > 200 ? l[..200] + "…" : l);
-                    if (++count >= 50) { hits.AppendLine("... (stopped at 50 matches)"); return Task.FromResult(hits.ToString()); }
+                    n++;
+                    if (l.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    {
+                        hits.Append(rel).Append(':').Append(n).Append(": ").AppendLine(l.Length > 200 ? l[..200] + "…" : l);
+                        if (++count >= 50) { hits.AppendLine("... (stopped at 50 matches)"); return Task.FromResult(hits.ToString()); }
+                    }
                 }
             }
         }
         return Task.FromResult(count == 0 ? "no matches" : hits.ToString());
+    }
+
+    private static List<SafeFs.Entry> LegacyList(string root, string rel)
+    {
+        var dir = Path.Combine(root, rel);
+        return new DirectoryInfo(dir).EnumerateFileSystemInfos()
+            .Select(e => new SafeFs.Entry(e.Name, e is DirectoryInfo, e.LinkTarget != null, e is FileInfo fi ? fi.Length : 0)).ToList();
     }
 }
 
@@ -157,7 +214,7 @@ public sealed class WriteFileTool : ITool
     {
         var p = call.Recheck();
         var content = call.Arguments.Str("content")!;
-        FileToolSupport.WriteAtomic(p.Full, content);
+        FileToolSupport.WriteAtomic(call.WorkspaceRoot, p.Rel, p.Full, content);
         return Task.FromResult($"wrote {Encoding.UTF8.GetByteCount(content)} bytes to {p.Rel} (sha256 {FileToolSupport.Sha(content)[..16]})");
     }
 }
@@ -177,16 +234,20 @@ public sealed class ReplaceInFileTool : ITool
     public Task<string> RunAsync(AuthorizedCall call, CancellationToken ct)
     {
         var p = call.Recheck();
-        var fi = new FileInfo(p.Full);
-        if (!fi.Exists) throw new ToolFailure("no such file: " + p.Rel);
-        if (fi.Length > FileToolSupport.MaxReadBytes || FileToolSupport.LooksBinary(p.Full)) throw new ToolFailure("file is too large or binary");
-        var text = File.ReadAllText(p.Full);
+        if (!File.Exists(p.Full)) throw new ToolFailure("no such file: " + p.Rel);
+        string text;
+        using (var fs = FileToolSupport.OpenRead(call.WorkspaceRoot, p.Rel, p.Full))
+        {
+            if (fs.Length > FileToolSupport.MaxReadBytes || FileToolSupport.LooksBinary(fs)) throw new ToolFailure("file is too large or binary");
+            using var reader = new StreamReader(fs);
+            text = reader.ReadToEnd();
+        }
         var old = call.Arguments.Str("old_text")!;
         var count = 0;
         for (var i = text.IndexOf(old, StringComparison.Ordinal); i >= 0; i = text.IndexOf(old, i + old.Length, StringComparison.Ordinal)) count++;
         if (count != 1) throw new ToolFailure($"old_text occurs {count} times; it must occur exactly once");
         var updated = text.Replace(old, call.Arguments.Str("new_text")!, StringComparison.Ordinal);
-        FileToolSupport.WriteAtomic(p.Full, updated);
+        FileToolSupport.WriteAtomic(call.WorkspaceRoot, p.Rel, p.Full, updated);
         return Task.FromResult($"replaced 1 occurrence in {p.Rel} (sha256 {FileToolSupport.Sha(updated)[..16]})");
     }
 }

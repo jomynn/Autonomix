@@ -152,28 +152,41 @@ public sealed partial class ContainerRunner
         using var h = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long total = 0; var count = 0;
 
-        void Walk(string src, string dst, string rel)
+        // Folders and files are reached through the workspace root one opened folder at a time (SafeFs), so a folder swapped for a link while
+        // the copy runs cannot pull files from outside the workspace into the snapshot.
+        const UnixFileMode DirMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+
+        List<SafeFs.Entry> Entries(string rel) =>
+            SafeFs.Supported ? SafeFs.List(root, rel)
+            : new DirectoryInfo(Path.Combine(root, rel)).EnumerateFileSystemInfos()
+                .Select(e => new SafeFs.Entry(e.Name, e is DirectoryInfo, e.LinkTarget != null, e is FileInfo fi ? fi.Length : 0)).ToList();
+
+        void Walk(string dst, string rel)
         {
-            var dirInfo = new DirectoryInfo(src);
-            foreach (var e in dirInfo.EnumerateFileSystemInfos().OrderBy(x => x.Name, StringComparer.Ordinal))
+            foreach (var e in Entries(rel).OrderBy(x => x.Name, StringComparer.Ordinal))
             {
                 ct.ThrowIfCancellationRequested();
-                if (e.LinkTarget != null || PathGuard.IsGitName(e.Name) || PathGuard.IsSecretName(e.Name) || e.Name.StartsWith(".ax-")) continue;
+                if (e.IsLink || PathGuard.IsGitName(e.Name) || PathGuard.IsSecretName(e.Name) || e.Name.StartsWith(".ax-")) continue;
                 var r = rel.Length == 0 ? e.Name : rel + "/" + e.Name;
                 var target = Path.Combine(dst, e.Name);
-                if (e is DirectoryInfo d)
+                if (e.IsDirectory)
                 {
                     Directory.CreateDirectory(target);
-                    File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-                    Walk(d.FullName, target, r);
+                    File.SetUnixFileMode(target, DirMode);
+                    Walk(target, r);
                 }
-                else if (e is FileInfo f)
+                else
                 {
-                    if (f.Length > MaxFileBytes) throw new ContainerException($"file too large for a run snapshot: {r}");
-                    total += f.Length;
+                    if (e.Length > MaxFileBytes) throw new ContainerException($"file too large for a run snapshot: {r}");
+                    total += e.Length;
                     if (++count > MaxFiles || total > MaxSnapshotBytes) throw new ContainerException("workspace is too large for a run snapshot");
-                    File.Copy(f.FullName, target);
-                    var exec = (File.GetUnixFileMode(f.FullName) & UnixFileMode.UserExecute) != 0;
+                    bool exec;
+                    using (var from = SafeFs.Supported ? SafeFs.OpenRead(root, r) : File.OpenRead(Path.Combine(root, r)))
+                    {
+                        exec = (File.GetUnixFileMode(from.SafeFileHandle) & UnixFileMode.UserExecute) != 0;
+                        using var to = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        from.CopyTo(to);
+                    }
                     File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead
                         | (exec ? UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute : 0));
                     h.AppendData(Encoding.UTF8.GetBytes(r + "\0"));
@@ -182,7 +195,7 @@ public sealed partial class ContainerRunner
                 }
             }
         }
-        Walk(root, dest, "");
+        Walk(dest, "");
         File.SetUnixFileMode(dest, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         return (Convert.ToHexString(h.GetHashAndReset()).ToLowerInvariant(), count);
     }
