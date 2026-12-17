@@ -23,7 +23,7 @@ public sealed class OwnerApp : IAsyncDisposable
 
     public OwnerApp(string? baseDir = null)
     {
-        Base = PathGuard.Canonicalize(Directory.CreateDirectory(baseDir ?? Path.Combine(Path.GetTempPath(), "autonomix-owner-" + Guid.NewGuid().ToString("N"))).FullName);
+        Base = PathGuard.Canonicalize(Directory.CreateDirectory(baseDir ?? TestPaths.Unique("owner")).FullName);
         DataDir = Path.Combine(Base, "data");
     }
 
@@ -247,7 +247,7 @@ public class OwnerSettingsConfigurationTests
     [Fact]
     public async Task An_environment_or_command_line_override_wins_is_shown_as_such_and_cannot_be_saved_over()
     {
-        var baseDir = Path.Combine(Path.GetTempPath(), "autonomix-owner-" + Guid.NewGuid().ToString("N"));
+        var baseDir = TestPaths.Unique("owner");
         var forced = PathGuard.Canonicalize(Directory.CreateDirectory(Path.Combine(baseDir, "forced")).FullName);
         await using var a = new OwnerApp(baseDir);
         await a.StartAsync("--Autonomix:AllowedRepositoryRoots:0", forced);
@@ -302,7 +302,7 @@ public class OwnerSettingsConfigurationTests
     [Fact]
     public async Task A_damaged_configuration_file_does_not_stop_startup_and_is_reported()
     {
-        var baseDir = Path.Combine(Path.GetTempPath(), "autonomix-owner-" + Guid.NewGuid().ToString("N"));
+        var baseDir = TestPaths.Unique("owner");
         await using var a = new OwnerApp(baseDir);
         Directory.CreateDirectory(a.DataDir);
         File.WriteAllText(Path.Combine(a.DataDir, OwnerConfigStore.FileName), "{ not json");
@@ -316,7 +316,7 @@ public class OwnerSettingsConfigurationTests
     [Fact]
     public async Task A_saved_root_that_has_become_unsafe_is_ignored_at_startup()
     {
-        var baseDir = Path.Combine(Path.GetTempPath(), "autonomix-owner-" + Guid.NewGuid().ToString("N"));
+        var baseDir = TestPaths.Unique("owner");
         await using var a = new OwnerApp(baseDir);
         Directory.CreateDirectory(a.DataDir);
         File.WriteAllText(Path.Combine(a.DataDir, OwnerConfigStore.FileName), JsonSerializer.Serialize(new { revision = 1, allowedRepositoryRoots = new[] { "/" } }));
@@ -368,7 +368,7 @@ public class OwnerSettingsPathSecurityTests
     [InlineData("relative/path", "absolute")]
     [InlineData("~/repos", "absolute")]
     [InlineData("./repos", "absolute")]
-    [InlineData("/Volumes/External/../../etc", "traversal")]
+    [InlineData("/mnt/disk/../../etc", "traversal")]
     [InlineData("/tmp/a/../b/c", "traversal")]
     [InlineData("", "empty")]
     [InlineData("/", "too broad")]
@@ -457,7 +457,7 @@ public class OwnerSettingsPathSecurityTests
     [Fact]
     public async Task A_root_cannot_overlap_a_registered_source_repository()
     {
-        var baseDir = Path.Combine(Path.GetTempPath(), "autonomix-owner-" + Guid.NewGuid().ToString("N"));
+        var baseDir = TestPaths.Unique("owner");
         await using var a = new OwnerApp(baseDir);
         var source = a.Dir("source-repo");
         Directory.CreateDirectory(a.DataDir);

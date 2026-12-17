@@ -34,7 +34,7 @@ public sealed class WorkspaceManagerTests : IDisposable
             s.AddSingleton<WorkspaceManager>();
         }, DeveloperServices.Assembly);
         Directory.CreateDirectory(Path.Combine(_h.DataDir, "repos"));
-        _sources = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "autonomix-src-" + Guid.NewGuid().ToString("N"))).FullName;
+        _sources = Directory.CreateDirectory(TestPaths.Unique("src")).FullName;
         _sources = PathGuard.Canonicalize(_sources);
     }
 
@@ -210,7 +210,7 @@ public sealed class WorkspaceManagerTests : IDisposable
         Assert.False(r2.Ok);
 
         // an unconfigured folder
-        var other = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "autonomix-unlisted-" + Guid.NewGuid().ToString("N"))).FullName;
+        var other = Directory.CreateDirectory(TestPaths.Unique("unlisted")).FullName;
         try
         {
             var r3 = await Manager.RegisterAsync(Req(src, ws: other, name: "c"));

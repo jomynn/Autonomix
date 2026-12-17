@@ -13,7 +13,7 @@ Settings was read-only (`GET /api/settings`). `AllowedRepositoryRoots` came from
 - Docs 04, 08, 09, 10 updated. Screenshots: `docs/screenshots/22-settings-owner.png`, `23-settings-project-registered.png`.
 
 ## Results
-Commands (dotnet needs the sandbox off on /Volumes/External):
+Commands (dotnet needs the sandbox off on an external volume):
 `dotnet test tests/Autonomix.Tests --artifacts-path <scratch>` → **Passed 694, Failed 0** (690 before the code-review fixes) (includes the whole earlier suite, Docker tests too).
 New tests: `OwnerSettingsTests.cs` (authorization, persistence/restart, invalid, failed save, concurrency, override, evidence, damaged file, path security) and `WorkspaceManagerTests.cs` (isolation, baseline, source unchanged, no overwrite, worktree confinement, cleanup).
 `cd web && npm run build` (tsc + vite) passes. `npm test` (web) cannot run here: Node 20 cannot load `.ts` test files; it fails identically on `map.test.ts`, which this change does not touch. NOT VERIFIED.
@@ -47,8 +47,8 @@ End-to-end: the real app was started on a temporary data folder and driven throu
 - A source with uncommitted work is cloned at the commit only (reported as a warning).
 
 ## Owner: configuring ThaiLabHub.LIMS
-1. Settings → Repository access: keep `/Volumes/External/Autonomix/data/repos`; Workspace: default root the same, Disposable Clone, Controlled Development. Save only if you change something, then restart.
-2. Register a project: name `ThaiLabHub.LIMS`, source `/Volumes/External/Workspace/ThaiLabHub.LIMS`, pick a verification profile, write roots (for example `src, tests`). Press **Check**, read every step, tick the confirmation, press **Create clone and register**.
+1. Settings → Repository access: keep `<data folder>/repos`; Workspace: default root the same, Disposable Clone, Controlled Development. Save only if you change something, then restart.
+2. Register a project: name `ThaiLabHub.LIMS`, source `<path to the source repository>`, pick a verification profile, write roots (for example `src, tests`). Press **Check**, read every step, tick the confirmation, press **Create clone and register**.
 3. The source must stay outside `data/repos`. Commit or stash work in the source first: only commits are cloned.
 
 ## Code review of PR #31 (fixed in the follow-up commit)
