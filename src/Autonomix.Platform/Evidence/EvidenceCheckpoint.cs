@@ -46,7 +46,9 @@ public static class CheckpointFile
     }
 
     /// <param name="flush">Force the data to the disk before the rename. Without it a power loss can leave the checkpoint older than the log, which is allowed.</param>
-    public static void Write(string path, CheckpointData data, bool flush)
+    /// <param name="fault">Called at "temp-half" (half of the bytes are in the temporary file), "before-rename" (the temporary file is complete and closed)
+    /// and "after-rename". Null in production; the fault-injection tests make it throw.</param>
+    public static void Write(string path, CheckpointData data, bool flush, Action<string>? fault = null)
     {
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
@@ -54,10 +56,14 @@ public static class CheckpointFile
             using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(data, Json);
-                fs.Write(bytes, 0, bytes.Length);
+                fs.Write(bytes, 0, bytes.Length / 2);
+                fault?.Invoke("temp-half");
+                fs.Write(bytes, bytes.Length / 2, bytes.Length - bytes.Length / 2);
                 fs.Flush(flush);
             }
+            fault?.Invoke("before-rename");
             File.Move(temp, path, overwrite: true);
+            fault?.Invoke("after-rename");
         }
         catch { try { File.Delete(temp); } catch (IOException) { } throw; }
     }
@@ -98,9 +104,16 @@ public sealed class EvidenceCheckpointStore(IOptions<AutonomixOptions> options)
 
     public CheckpointRead Read() => CheckpointFile.Read(_path);
 
+    /// <summary>Fault-injection point for tests (null in production): called with the stage name; throwing simulates a failure there.</summary>
+    public Action<string>? Fault { get; set; }
+
+    /// <summary>
+    /// Never throws: it runs after the database commit, so a failure here must not make the caller think the save failed. Any failure, not only
+    /// an I/O error, leaves the checkpoint behind the log (allowed) and is reported as "writeFailed" until a later write succeeds.
+    /// </summary>
     public void Write(CheckpointData data)
     {
-        try { CheckpointFile.Write(_path, data, _flush); _writeFailed = null; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _writeFailed = e.Message; }
+        try { CheckpointFile.Write(_path, data, _flush, Fault); _writeFailed = null; }
+        catch (Exception e) { _writeFailed = e.Message; }
     }
 }

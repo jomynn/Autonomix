@@ -111,11 +111,15 @@ public sealed class ApprovalService
             catch (OperationCanceledException)
             {
                 var abandoned = ct.IsCancellationRequested;
-                var expired = await MarkExpiredAsync(a.Id, taskId, abandoned ? "approval_abandoned" : "approval_expired");
+                var final = await MarkExpiredAsync(a.Id, taskId, abandoned ? "approval_abandoned" : "approval_expired");
                 if (abandoned) throw;
-                // A decision that was stored just before the expiry is the one final state; report it, not an expiry.
-                if (!expired && tcs.Task.IsCompletedSuccessfully)
-                    return (new ApprovalResult(tcs.Task.Result, a.Id, tcs.Task.Result ? "approved by the Owner" : "rejected by the Owner"), a.Id, hash);
+                // A decision that was stored just before the expiry is the one final state; report it, not an expiry. The stored status is
+                // read, not the waiter: the decision sets the waiter only after its save and its event, so the waiter can still be unset.
+                if (final is ApprovalStatus.Approved or ApprovalStatus.Rejected)
+                {
+                    var yes = final == ApprovalStatus.Approved;
+                    return (new ApprovalResult(yes, a.Id, yes ? "approved by the Owner" : "rejected by the Owner"), a.Id, hash);
+                }
                 return (new ApprovalResult(false, a.Id, "the approval expired without a decision"), a.Id, hash);
             }
             return (new ApprovalResult(approved, a.Id, approved ? "approved by the Owner" : "rejected by the Owner"), a.Id, hash);
@@ -179,16 +183,22 @@ public sealed class ApprovalService
         return await q.OrderByDescending(a => a.CreatedAt).Take(Math.Clamp(take, 1, 500)).ToListAsync(ct);
     }
 
-    /// <summary>Expires a pending approval and records it in one save. False if it was no longer pending (a decision came first).</summary>
-    private async Task<bool> MarkExpiredAsync(string id, string taskId, string type)
+    /// <summary>
+    /// Expires a pending approval and records it, in one save. Returns the final status: Expired if this call did it, otherwise the status
+    /// that was stored first (a decision that came before the expiry).
+    /// </summary>
+    private async Task<ApprovalStatus> MarkExpiredAsync(string id, string taskId, string type)
     {
         await using var db = await _factory.CreateDbContextAsync(CancellationToken.None);
         var a = await db.Approvals.FirstOrDefaultAsync(x => x.Id == id && x.Status == ApprovalStatus.Pending);
-        if (a == null) return false;
-        a.Status = ApprovalStatus.Expired;
-        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, type, taskId, new { a.Id }); }
-        catch (DbUpdateConcurrencyException) { return false; }
-        return true;
+        if (a != null)
+        {
+            a.Status = ApprovalStatus.Expired;
+            try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, type, taskId, new { a.Id }); return ApprovalStatus.Expired; }
+            catch (DbUpdateConcurrencyException) { }
+        }
+        await using var read = await _factory.CreateDbContextAsync(CancellationToken.None);
+        return (await read.Approvals.AsNoTracking().Where(x => x.Id == id).Select(x => x.Status).FirstOrDefaultAsync());
     }
 
     /// <summary>

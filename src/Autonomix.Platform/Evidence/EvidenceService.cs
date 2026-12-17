@@ -108,7 +108,9 @@ public sealed class EvidenceService
             };
             rec.Hash = ComputeHash(rec);
             db.Evidence.Add(rec);
+            _checkpoint.Fault?.Invoke("before-commit");
             await db.SaveChangesAsync(ct);
+            _checkpoint.Fault?.Invoke("after-commit");
 
             // After the commit: the checkpoint follows the log, never leads it. A missing or unreadable file is not recreated or replaced.
             if (data0 != null)

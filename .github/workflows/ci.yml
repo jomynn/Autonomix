@@ -13,6 +13,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  privacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Every tracked file, as bytes, and every text column of a committed database. See scripts/privacy_scan.py and its allow list.
+      - name: Scanner proves it finds each kind
+        run: python3 scripts/privacy_scan.py --self-test
+      - name: Scan the tracked files
+        run: python3 scripts/privacy_scan.py
+
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

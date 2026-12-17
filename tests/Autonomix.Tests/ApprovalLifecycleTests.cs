@@ -39,10 +39,17 @@ public class ApprovalLifecycleTests
         public void Dispose() => H.Dispose();
     }
 
-    private static Ctx Setup()
+    private static Ctx Setup(IEventPublisher? events = null)
     {
         var logs = new Capture();
-        return new Ctx(new TestHost(null, s => s.AddLogging(b => b.AddProvider(logs))), logs);
+        return new Ctx(new TestHost(null, s => { s.AddLogging(b => b.AddProvider(logs)); if (events != null) s.AddSingleton(events); }), logs);
+    }
+
+    /// <summary>Holds back the event of a decision, as a slow subscriber would: the waiter is released only after the event.</summary>
+    private sealed class SlowEvents(TimeSpan delay) : IEventPublisher
+    {
+        public Task PublishAsync(string name, object payload) =>
+            name == "approval" && JsonSerializer.Serialize(payload).Contains("\"status\":\"Approved\"") ? Task.Delay(delay) : Task.CompletedTask;
     }
 
     private static Task<AutonomixDb> Db(TestHost h) => h.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
@@ -255,6 +262,24 @@ public class ApprovalLifecycleTests
             if (decided) { Assert.Equal(ApprovalStatus.Approved, stored); Assert.Equal(1, granted); Assert.True(result.Approved); }
             else { Assert.Equal(ApprovalStatus.Expired, stored); Assert.Equal(1, expired); Assert.False(result.Approved); }
         }
+    }
+
+    [Fact]
+    public async Task A_decision_that_is_stored_just_before_the_expiry_is_reported_to_the_agent_as_that_decision()
+    {
+        // The decision is stored at about 100 ms; its event takes 400 ms, so the waiter is released after the 250 ms expiry has fired.
+        using var c = Setup(new SlowEvents(TimeSpan.FromMilliseconds(400)));
+        var task = await AddTaskAsync(c.H, AgentTaskStatus.Running);
+        var request = Request(c, task, TimeSpan.FromMilliseconds(250));
+        var id = await WaitPendingAsync(c, task);
+
+        Assert.True(await c.Approvals.DecideAsync(id, true, "owner"));
+        var result = (await request.WaitAsync(TimeSpan.FromSeconds(10))).Result;
+
+        Assert.Equal(ApprovalStatus.Approved, (await AllAsync(c)).Single(a => a.Id == id).Status);
+        Assert.True(result.Approved, "the Owner's stored decision was reported to the agent as an expiry");
+        Assert.Equal(0, await CountAsync(c.H, "approval_expired"));
+        Assert.Equal(1, await CountAsync(c.H, "approval_granted"));
     }
 
     // ---------- startup ----------

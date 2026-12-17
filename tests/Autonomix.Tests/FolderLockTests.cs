@@ -147,9 +147,11 @@ public class FolderLockTests
     [Fact]
     public void The_folder_lock_works_on_an_external_volume_when_one_is_mounted_here()
     {
-        // Evidence for the Owner's machine: /Volumes/External is APFS. Skipped where there is no such volume (CI).
-        const string volume = "/Volumes/External";
-        if (!OperatingSystem.IsMacOS() || !Directory.Exists(volume)) return;
+        // Evidence for a machine that keeps the repository on an external volume: the volume this test runs from, when it is one. Skipped
+        // elsewhere (CI). No volume name is written here.
+        var parts = AppContext.BaseDirectory.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (!OperatingSystem.IsMacOS() || parts.Length < 2 || parts[0] != "Volumes") return;
+        var volume = "/" + parts[0] + "/" + parts[1];
         var dir = Path.Combine(volume, "autonomix-flock-" + Guid.NewGuid().ToString("N"));
         try
         {
