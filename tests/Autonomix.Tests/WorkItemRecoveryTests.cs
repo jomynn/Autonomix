@@ -9,6 +9,7 @@ using Autonomix.Platform.Providers;
 using Autonomix.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Autonomix.Tests;
 
@@ -19,12 +20,27 @@ public class WorkItemRecoveryTests
 
     private const string Verify = "py-unittest";
 
+    private sealed class Capture : Microsoft.Extensions.Logging.ILoggerProvider
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Lines { get; } = new();
+        public Microsoft.Extensions.Logging.ILogger CreateLogger(string c) => new L(Lines);
+        public void Dispose() { }
+        private sealed class L(System.Collections.Concurrent.ConcurrentQueue<string> q) : Microsoft.Extensions.Logging.ILogger
+        {
+            public IDisposable? BeginScope<T>(T state) where T : notnull => null;
+            public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel l) => true;
+            public void Log<T>(Microsoft.Extensions.Logging.LogLevel l, Microsoft.Extensions.Logging.EventId e, T state, Exception? ex, Func<T, Exception?, string> f) => q.Enqueue(l + " " + f(state, ex));
+        }
+    }
+
+    private static readonly Capture Logs = new();
+
     private static TestHost Host() => new(o =>
         {
             o.AllowedRepositoryRoots.Add(Path.Combine(o.DataDir, "repos"));
             o.RunProfiles.Add(new RunProfile { Id = Verify, Image = "python:3.13-alpine", TimeoutSeconds = 60, MemoryMb = 256, Command = ["python", "-m", "unittest"] });
         },
-        s => { s.AddSingleton<IModelProvider>(new FakeProvider()); s.AddAutonomixDeveloper(); }, DeveloperServices.Assembly);
+        s => { s.AddSingleton<IModelProvider>(new FakeProvider()); s.AddLogging(b => b.AddProvider(Logs)); s.AddAutonomixDeveloper(); }, DeveloperServices.Assembly);
 
     private sealed record Ctx(TestHost H, WorkItemService Svc, Project Project, AgentProfile Agent, Workspace Ws) : IDisposable
     {
@@ -169,7 +185,7 @@ public class WorkItemRecoveryTests
         await using (var db = await Db(ctx.H))
             await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER no_evidence BEFORE INSERT ON \"Evidence\" BEGIN SELECT RAISE(ABORT, 'no'); END");
 
-        await Assert.ThrowsAnyAsync<Exception>(() => ctx.Svc.RecoverAfterRestartAsync());
+        Assert.Equal(0, await ctx.Svc.RecoverAfterRestartAsync());   // the item that cannot be saved is skipped, not fatal
         Assert.Equal(WorkItemStatus.Developing, (await ctx.Svc.GetAsync(wi.Id))!.Status);   // nothing stored without its record
 
         await using (var db = await Db(ctx.H)) await db.Database.ExecuteSqlRawAsync("DROP TRIGGER no_evidence");
@@ -254,5 +270,35 @@ public class WorkItemRecoveryTests
         Assert.Equal(WorkItemStatus.Failed, after.OpenWorkItem!.Status);
         Assert.NotEqual(NodeStatus.InProgress, after.Status);
         Assert.NotEqual(NodeStatus.Verifying, after.Status);
+    }
+
+    [Fact]
+    public async Task An_item_that_cannot_be_read_is_logged_and_skipped_and_the_ones_behind_it_are_still_recovered()
+    {
+        using var ctx = await SetupAsync();
+        var bad = await ItemAsync(ctx, WorkItemStatus.Developing, AgentTaskStatus.Running);
+        await Task.Delay(20);   // recovery goes oldest first: the damaged item is first
+        var good = await ItemAsync(ctx, WorkItemStatus.Developing, AgentTaskStatus.Running);
+        var good2 = await ItemAsync(ctx, WorkItemStatus.Verifying, AgentTaskStatus.Succeeded);
+        await using (var db = await Db(ctx.H))
+            await db.Database.ExecuteSqlRawAsync("UPDATE \"WorkItem\" SET \"UpdatedAt\" = 'garbage' WHERE \"Id\" = {0}", bad.Id);
+        string Raw(string col)
+        {
+            using var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(ctx.H.DataDir, "autonomix.db")};Pooling=False");
+            c.Open(); var cmd = c.CreateCommand();
+            cmd.CommandText = $"SELECT \"{col}\" FROM \"WorkItem\" WHERE \"Id\" = $id"; cmd.Parameters.AddWithValue("$id", bad.Id);
+            return Convert.ToString(cmd.ExecuteScalar()) ?? "";
+        }
+        var rawBefore = (Raw("Status"), Raw("UpdatedAt"), Raw("Note"));
+
+        Assert.Equal(2, await ctx.Svc.RecoverAfterRestartAsync());
+
+        Assert.Equal(WorkItemStatus.Failed, (await ctx.Svc.GetAsync(good.Id))!.Status);
+        Assert.Equal(WorkItemStatus.Failed, (await ctx.Svc.GetAsync(good2.Id))!.Status);
+        Assert.Single(await RecoveryRecordsAsync(ctx, good.Id));
+        Assert.Empty(await RecoveryRecordsAsync(ctx, bad.Id));
+        Assert.Equal(rawBefore, (Raw("Status"), Raw("UpdatedAt"), Raw("Note")));   // the damaged row is never written
+        Assert.Contains(Logs.Lines, l => l.StartsWith("Error") && l.Contains(bad.Id));
+        Assert.DoesNotContain(Logs.Lines, l => l.StartsWith("Error") && (l.Contains(good.Id) || l.Contains(good2.Id)));
     }
 }
