@@ -104,6 +104,24 @@ public sealed class EvidenceCheckpointStore(IOptions<AutonomixOptions> options)
 
     public CheckpointRead Read() => CheckpointFile.Read(_path);
 
+    private readonly string _highWaterPath = HighWaterFile.PathIn(options.Value.DataDir);
+    public HighWaterRead ReadHighWater() => HighWaterFile.Read(_highWaterPath);
+
+    /// <summary>
+    /// Moves the high-water mark up to <paramref name="id"/> after a commit. Never throws and never lowers it. An unreadable file is left as
+    /// it is (not replaced). A failed write leaves the mark behind the log, which is allowed: the log's own newest id still counts.
+    /// </summary>
+    public void WriteHighWater(long id)
+    {
+        try
+        {
+            var cur = HighWaterFile.Read(_highWaterPath);
+            if (cur.State == HighWaterState.Unreadable || (cur.State == HighWaterState.Ok && cur.Id >= id)) return;
+            HighWaterFile.Write(_highWaterPath, id, _flush, Fault);
+        }
+        catch (Exception) { }
+    }
+
     /// <summary>Fault-injection point for tests (null in production): called with the stage name; throwing simulates a failure there.</summary>
     public Action<string>? Fault { get; set; }
 

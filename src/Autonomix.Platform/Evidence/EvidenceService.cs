@@ -94,8 +94,17 @@ public sealed class EvidenceService
                 }
             }
 
-            // Ids stay above the log, the checkpoint and everything issued since a failure: an id is never handed out twice.
-            var id = Math.Max(Math.Max(last?.Id ?? 0, data0?.Id ?? 0), data0?.Failure?.HighestIssuedId ?? 0) + 1;
+            // Ids stay above the log, the checkpoint, the high-water file and everything issued since a failure: an id is never handed out twice.
+            // If the checkpoint cannot be used and the high-water file cannot either, the highest id ever issued is not known (the newest rows
+            // may have been deleted): refuse, rather than guess from the rows that are left. Nothing is reset, recreated or deleted.
+            var hw = _checkpoint.ReadHighWater();
+            if (cp.State != CheckpointFileState.Ok && hw.State != HighWaterState.Ok && (cp.State == CheckpointFileState.Unreadable || await SchemaVersionAsync(db, ct) >= 2))
+                throw new EvidenceIdUnavailableException(
+                    $"No evidence record was written: the evidence checkpoint is {(cp.State == CheckpointFileState.Missing ? "missing" : "unreadable")} and the high-water file " +
+                    $"({HighWaterFile.Name}) is {(hw.State == HighWaterState.Missing ? "missing" : "unreadable")}, so the highest evidence id ever issued cannot be established " +
+                    "and an id could be used twice. Nothing was changed. Recovery: stop the app, restore evidence.checkpoint from the last export " +
+                    "(check it first with --verify-checkpoint), then start the app.");
+            var id = Math.Max(Math.Max(Math.Max(last?.Id ?? 0, data0?.Id ?? 0), data0?.Failure?.HighestIssuedId ?? 0), hw.State == HighWaterState.Ok ? hw.Id : 0) + 1;
             var rec = new EvidenceRecord
             {
                 Id = id,
@@ -119,10 +128,17 @@ public sealed class EvidenceService
                     ? data0 with { Id = rec.Id, Hash = rec.Hash, Count = rec.Id, At = DateTime.UtcNow }
                     : data0 with { Failure = data0.Failure with { HighestIssuedId = rec.Id } });
             }
+            _checkpoint.WriteHighWater(rec.Id);
             _ = _events.PublishAsync("evidence", new { rec.Id, rec.TaskId, kind = rec.Kind.ToString(), rec.Type, rec.At });
             return rec;
         }
         finally { _lock.Release(); }
+    }
+
+    private static async Task<long> SchemaVersionAsync(AutonomixDb db, CancellationToken ct)
+    {
+        try { return (await db.Database.SqlQuery<long>($"SELECT user_version AS Value FROM pragma_user_version").ToListAsync(ct)).Single(); }
+        catch (Exception e) when (e is not OperationCanceledException) { return SchemaVersion.Current; }
     }
 
     private static string MismatchReason(string? stored) => stored == null

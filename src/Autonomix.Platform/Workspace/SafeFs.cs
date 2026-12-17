@@ -13,18 +13,20 @@ namespace Autonomix.Platform.Workspaces;
 /// </summary>
 internal static class SafeFs
 {
-    public static bool Supported => OperatingSystem.IsMacOS() || OperatingSystem.IsLinux();
+    /// <summary>True only where <see cref="SafeFsAbi"/> knows the open flags and the stat layout: macOS and Linux on x86-64 and arm64. Elsewhere the callers use the path-based code (documented residual risk), never guessed flags.</summary>
+    public static bool Supported => Abi != null;
 
-    // ---- flags: they differ by system and, on Linux, by architecture ----
-    private static readonly bool Mac = OperatingSystem.IsMacOS();
-    private static readonly bool LinuxArm = OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.Arm;
+    private static readonly SafeFsAbi.Table? Abi = SafeFsAbi.Current();
+
+    private static SafeFsAbi.Table T => Abi ?? throw new PlatformNotSupportedException("SafeFs: no verified flag table for this operating system and architecture");
     private static int O_WRONLY => 1;
-    private static int O_CREAT => Mac ? 0x200 : 0x40;
-    private static int O_EXCL => Mac ? 0x800 : 0x80;
-    private static int O_NOFOLLOW => Mac ? 0x100 : LinuxArm ? 0x8000 : 0x20000;
-    private static int O_DIRECTORY => Mac ? 0x100000 : LinuxArm ? 0x4000 : 0x10000;
-    private static int O_NONBLOCK => Mac ? 0x4 : 0x800;   // the same on Linux x86-64 and arm64
-    private static int O_CLOEXEC => Mac ? 0x1000000 : 0x80000;
+    private static int O_CREAT => T.Creat;
+    private static int O_EXCL => T.Excl;
+    private static int O_NOFOLLOW => T.NoFollow;
+    private static int O_DIRECTORY => T.Directory;
+    private static int O_NONBLOCK => T.NonBlock;
+    private static int O_CLOEXEC => T.CloExec;
+    private static readonly bool Mac = OperatingSystem.IsMacOS();
     private const int EEXIST = 17, ELOOP_MAC = 62, ELOOP_LINUX = 40, ENOENT = 2, ENOTDIR = 20, EMLINK_MAC = 31;
 
     [DllImport("libc", SetLastError = true)] private static extern int openat(int dirfd, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, int mode);
@@ -57,15 +59,9 @@ internal static class SafeFs
         var buf = new byte[256];
         int rc;
         try { rc = fstat_(fd, buf); }
-        catch (EntryPointNotFoundException) { rc = fxstat_(RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 0 : 1, fd, buf); }   // glibc before 2.33
+        catch (EntryPointNotFoundException) { rc = fxstat_(T.StatVer, fd, buf); }   // glibc before 2.33
         if (rc != 0) return false;
-        var arch = RuntimeInformation.ProcessArchitecture;
-        int off; int size;
-        if (Mac) { off = 4; size = 2; }
-        else if (arch == Architecture.X64) { off = 24; size = 4; }
-        else if (arch == Architecture.Arm64) { off = 16; size = 4; }
-        else return false;   // an architecture whose layout is not known: refuse rather than guess
-        var mode = size == 2 ? BitConverter.ToUInt16(buf, off) : BitConverter.ToUInt32(buf, off);
+        var mode = T.ModeSize == 2 ? BitConverter.ToUInt16(buf, T.ModeOffset) : BitConverter.ToUInt32(buf, T.ModeOffset);
         return (mode & 0xF000) == 0x8000;   // S_IFREG
     }
 

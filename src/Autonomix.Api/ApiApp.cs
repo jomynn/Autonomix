@@ -60,6 +60,7 @@ public static class ApiApp
         // The lock comes before anything that writes to the data folder (the Owner token below, the database, recovery). A refused instance
         // changes nothing. The host owns the lock from here on and releases it when it is disposed.
         var instanceLock = InstanceLock.Acquire(opts.DataDir);
+        HighWaterFile.RemoveStaleTemps(opts.DataDir);
         CheckpointFile.RemoveStaleTemps(opts.DataDir);   // under the lock, so no writer can still be using one
         try
         {
