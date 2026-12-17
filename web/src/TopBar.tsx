@@ -5,7 +5,7 @@ export type Hit = { kind: "Work item" | "Agent" | "Team" | "Task"; id: string; t
 const mac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 /** Header bar: search across work items, agents, teams and recent tasks, a "new work item" shortcut and the approvals bell. */
-export function TopBar({ pending, onOpen, onNew, onBell }: { pending: number; onOpen: (h: Hit) => void; onNew: () => void; onBell: () => void }) {
+export function TopBar({ pending, onOpen, onNew, onBell, onTour }: { pending: number; onTour: () => void; onOpen: (h: Hit) => void; onNew: () => void; onBell: () => void }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState<Hit[] | null>(null);
@@ -70,6 +70,7 @@ export function TopBar({ pending, onOpen, onNew, onBell }: { pending: number; on
         <svg className={"ico" + (pending > 0 ? " ring" : "")} key={pending} viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0112 0v6l1.5 2h-15zM10 21h4" /></svg>
         {pending > 0 && <span className="bell-n" key={pending}>{pending}</span>}
       </button>
+      <button className="tour-start" onClick={onTour}>Tour</button>
       <button className="btn" onClick={onNew}>+ New work item</button>
       <span className="me" title="Signed in as the Owner" aria-label="Signed in as the Owner">O</span>
     </div>
