@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { get, post } from "../api";
 import { Err, Pill, useAction, useLoad } from "../ui";
+import { Typing } from "../motion";
 import type { Live } from "../App";
 import { href, navigate, type Route } from "../router";
 
@@ -61,7 +62,8 @@ export function Chat({ live, route }: { live: Live; route: Route }) {
               {m.role === "assistant" && m.content && m.toolCallsJson ? <div className="dim mono">{summariseCalls(m.toolCallsJson)}</div> : null}
             </div>
           ))}
-          {running && taskId && live.deltas[taskId] && <div className="msg assistant">{live.deltas[taskId]}<span className="dim"> ▍</span></div>}
+          {running && taskId && live.deltas[taskId] && <div className="msg assistant">{live.deltas[taskId]}<span className="caret" aria-hidden /></div>}
+          {running && taskId && !live.deltas[taskId] && <div className="msg assistant"><Typing /></div>}
           {task.data && <div className="row dim"><Pill v={task.data.status} /> {task.data.iterations} turns · {task.data.toolCalls} tool calls{task.data.error && <span className="pill bad">{task.data.error}</span>}
             {running && <button className="btn bad" onClick={() => act.run(() => post(`/tasks/${taskId}/cancel`))}>Cancel</button>}</div>}
           {task.data?.status === "WaitingApproval" && <div className="banner">Waiting for your approval. See the Approvals page.</div>}

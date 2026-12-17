@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { get } from "../api";
 import type { Live } from "../App";
 import { Err, Pill, useStateChanges, when } from "../ui";
+import { Skeleton, useNewIds } from "../motion";
 
 const stateClass = (s: string) => (s === "Running" ? "warn" : s === "WaitingApproval" ? "bad" : s === "Queued" ? "info" : "ok");
 
@@ -25,10 +26,12 @@ export function Monitor({ live }: { live: Live }) {
 
   const agents: any[] = snap?.agents ?? [];
   const items: any[] = snap?.workItems ?? [];
+  const fresh = useNewIds([...agents.map((a) => a.id), ...items.map((w) => w.id)], snap != null);
   return (
     <>
       <h2>Team monitor</h2>
       <Err e={err} />
+      {!snap && !err && <Skeleton lines={4} />}
       {snap && (
         <div className="row">
           <span className="pill info">{agents.filter((a) => a.state === "Running").length} running</span>{" "}
@@ -40,7 +43,7 @@ export function Monitor({ live }: { live: Live }) {
       <h3>Agents</h3>
       {agents.length === 0 && snap && <div className="dim">No agents yet.</div>}
       {agents.map((a) => (
-        <div className="card" key={a.id}>
+        <div className={"card" + (fresh.has(a.id) ? " m-new" : "")} key={a.id}>
           <b>{a.name}</b> <span className="dim">{a.role} · {a.provider} · {a.model}</span>{" "}
           <span className={"pill " + stateClass(a.state)}>{a.state}</span>
           {a.waitingApprovals > 0 && <> <span className="pill bad">{a.waitingApprovals} approval</span></>}
@@ -51,7 +54,7 @@ export function Monitor({ live }: { live: Live }) {
       <h3>Work items</h3>
       {items.length === 0 && snap && <div className="dim">No recent work items.</div>}
       {items.map((w) => (
-        <div className="card" key={w.id}>
+        <div className={"card" + (fresh.has(w.id) ? " m-new" : "")} key={w.id}>
           <b>{w.title}</b> <Pill v={w.status} /> <span className="dim">{w.team ? `team ${w.team} · ` : ""}developer {w.developer}</span>
           <div>
             <span className="dim">verify </span><Pill v={w.verification == null ? "—" : w.verification ? "pass" : "Failed"} />

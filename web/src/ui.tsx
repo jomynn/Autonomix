@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
+import { useChanged } from "./motion";
 
 export function Pill({ v }: { v: string | null | undefined }) {
   const s = v ?? "";
   const cls = ["Succeeded", "ReadyForOwner", "Approved", "accepted", "pass", "Verified"].includes(s) ? "ok"
     : ["Failed", "TimedOut", "Rejected", "rejected", "revise", "NeedsWork", "Cancelled", "Interrupted", "Expired", "Drifted"].includes(s) ? "bad"
     : ["Running", "Developing", "Verifying", "Reviewing", "WaitingApproval", "Pending", "Queued"].includes(s) ? "warn" : "info";
-  return <span className={"pill " + cls}>{s || "—"}</span>;
+  const changed = useChanged(s);
+  return <span key={changed} className={"pill " + cls + (changed ? " m-pill" : "") + (s === "Running" ? " m-live" : "")}>{s || "—"}</span>;
 }
 
 export function Err({ e }: { e: unknown }) {

@@ -5,7 +5,7 @@ export type Hit = { kind: "Work item" | "Agent" | "Team" | "Task"; id: string; t
 const mac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 /** Header bar: search across work items, agents, teams and recent tasks, a "new work item" shortcut and the approvals bell. */
-export function TopBar({ pending, onOpen, onNew, onBell }: { pending: number; onOpen: (h: Hit) => void; onNew: () => void; onBell: () => void }) {
+export function TopBar({ pending, onOpen, onNew, onBell, onTour }: { pending: number; onTour: () => void; onOpen: (h: Hit) => void; onNew: () => void; onBell: () => void }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState<Hit[] | null>(null);
@@ -58,7 +58,7 @@ export function TopBar({ pending, onOpen, onNew, onBell }: { pending: number; on
             {all === null && <div className="dim r-empty">Searching…</div>}
             {all !== null && hits.length === 0 && <div className="dim r-empty">No match for "{q}"</div>}
             {hits.map((h, i) => (
-              <div key={h.kind + h.id} role="option" aria-selected={i === cur} className={"r-item" + (i === cur ? " cur" : "")} onMouseDown={(e) => { e.preventDefault(); pick(h); }} onMouseEnter={() => setCur(i)}>
+              <div key={h.kind + h.id} role="option" aria-selected={i === cur} className={"r-item" + (i === cur ? " cur" : "")} onMouseDown={(e) => { e.preventDefault(); pick(h); }} onMouseEnter={() => setCur(i)} style={{ "--i": i } as React.CSSProperties}>
                 <span className="r-kind">{h.kind}</span><span className="r-title">{h.title}</span><span className="dim r-sub">{h.sub}</span>
               </div>
             ))}
@@ -67,9 +67,10 @@ export function TopBar({ pending, onOpen, onNew, onBell }: { pending: number; on
       </div>
       <span className="grow" />
       <button className="bell" onClick={onBell} aria-label={pending > 0 ? `${pending} approvals waiting` : "No approvals waiting"} title={pending > 0 ? `${pending} waiting for you` : "Nothing waiting for you"}>
-        <svg className="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0112 0v6l1.5 2h-15zM10 21h4" /></svg>
-        {pending > 0 && <span className="bell-n">{pending}</span>}
+        <svg className={"ico" + (pending > 0 ? " ring" : "")} key={pending} viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0112 0v6l1.5 2h-15zM10 21h4" /></svg>
+        {pending > 0 && <span className="bell-n" key={pending}>{pending}</span>}
       </button>
+      <button className="tour-start" onClick={onTour}>Tour</button>
       <button className="btn" onClick={onNew}>+ New work item</button>
       <span className="me" title="Signed in as the Owner" aria-label="Signed in as the Owner">O</span>
     </div>

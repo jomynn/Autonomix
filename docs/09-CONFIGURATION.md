@@ -181,3 +181,23 @@ The evidence checkpoint (`evidence.checkpoint`, see [04-SECURITY-MODEL.md](04-SE
 
 **Everything written after the copy was made is lost**, including the evidence records, work items and decisions. A baseline taken this way cannot rule out records removed before it, and the check says so. Builds from before the checkpoint existed ignore the file.
 
+## Owner-managed settings (repository roots and workspace)
+
+Repository access and workspace behaviour can be edited by the Owner at **Settings** (`/settings`), or through the Owner-only API ([08](08-API-REFERENCE.md#owner-configuration-owner-token-only)). Only these keys are editable: `AllowedRepositoryRoots`, `Workspace:DefaultRoot`, `Workspace:Strategy`, `Workspace:ExecutionMode`. Everything else stays in appsettings or the environment.
+
+**Precedence, highest first** (deterministic, per key):
+
+1. Environment variable or command-line argument (`Autonomix__AllowedRepositoryRoots__0=...`). The page shows **Environment Override**, the field is locked, and the server refuses to save a different value.
+2. The Owner's saved file, `<data>/owner-config.json` (mode 600, written atomically, previous copy kept as `owner-config.json.prev`).
+3. `appsettings.json`.
+4. Built-in default (`<data>/repos` for the root; `DisposableClone`; `ControlledDevelopment`).
+
+The web application never changes environment variables and never edits `appsettings.json`.
+
+**Restart.** A saved change is applied when Autonomix starts. Until then the page shows **Pending Restart** and the *in force now* value stays the old one. There is no hot reload: the roots are read by the running services, and a reload that changes access mid-run was judged not safe, so `POST /api/settings/configuration/reload` does not exist.
+
+**Badges:** *Saved* (in the Owner's file), *Pending Restart*, *Validation Failed*, *Environment Override*, *Active* (the running value).
+
+**Safety at startup.** A saved root that fails the path rules (for example it has become a symbolic link) is ignored and reported under *Configuration status*; a damaged file is ignored (the `.prev` copy is tried first). Startup never fails because of this file.
+
+**Workspace values.** `Workspace:DefaultRoot` must be a repository root or inside one. `Strategy` has one value (`DisposableClone`) and `ExecutionMode` one (`ControlledDevelopment`); other values are refused rather than accepted and ignored.

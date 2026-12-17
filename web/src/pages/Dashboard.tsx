@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { get, post } from "../api";
 import { Err, Modal, Pill, useAction, useLoad, useStateChanges, when } from "../ui";
+import { Ticker } from "../motion";
 import type { Live } from "../App";
 import { setQuery, type Route } from "../router";
 
@@ -31,11 +32,11 @@ function useTip() {
 }
 
 function Kpi({ icon, label, value, chip }: { icon: string; label: string; value: string; chip?: { t: string; c: "ok" | "warn" | "plain" } }) {
-  return <div className="kpi"><span className="kpi-ico" aria-hidden>{icon}</span><div><div className="dim">{label}</div><div className="kpi-v">{value}</div></div>{chip && <span className={"kchip " + chip.c}>{chip.t}</span>}</div>;
+  return <div className="kpi"><span className="kpi-ico" aria-hidden>{icon}</span><div><div className="dim">{label}</div><div className="kpi-v"><Ticker value={value} /></div></div>{chip && <span className={"kchip " + chip.c}>{chip.t}</span>}</div>;
 }
 
 function Stat({ label, value, note, hero }: { label: string; value: string; note?: string; hero?: boolean }) {
-  return <div className={"stat" + (hero ? " hero" : "")}><div className="stat-l">{label}</div><div className="stat-v">{value}</div>{note && <div className="stat-n">{note}</div>}</div>;
+  return <div className={"stat" + (hero ? " hero" : "")}><div className="stat-l">{label}</div><div className="stat-v"><Ticker value={value} /></div>{note && <div className="stat-n">{note}</div>}</div>;
 }
 
 const SEV: Record<string, { icon: string; word: string }> = { critical: { icon: "✖", word: "Critical" }, warning: { icon: "▲", word: "Warning" }, info: { icon: "●", word: "Info" } };
@@ -67,10 +68,10 @@ function DailyChart({ daily }: { daily: any[] }) {
   const ticks = [0, max / 2, max];
   const label = (d: string, i: number) => { const dt = new Date(d + "T00:00:00"); return daily.length <= 7 ? dt.toLocaleDateString(undefined, { weekday: "short" }) : i % Math.ceil(daily.length / 8) === 0 ? dt.toLocaleDateString(undefined, { month: "numeric", day: "numeric" }) : ""; };
   // bottom-up stack, 2px surface gap between segments, 4px rounded data-end on the outer segment only
-  const seg = (x: number, v0: number, v1: number, fill: string, round: boolean) => {
+  const seg = (x: number, v0: number, v1: number, fill: string, round: boolean, i = 0) => {
     const top = y(v1), bot = y(v0) - (v0 > 0 ? 2 : 0), h = Math.max(0, bot - top); if (h <= 0) return null;
     const r = round ? Math.min(4, h) : 0;
-    return <path d={`M${x},${bot} V${top + r} ${r ? `a${r},${r} 0 0 1 ${r},-${r} h${bw - 2 * r} a${r},${r} 0 0 1 ${r},${r}` : `H${x + bw}`} V${bot} Z`} fill={fill} />;
+    return <path d={`M${x},${bot} V${top + r} ${r ? `a${r},${r} 0 0 1 ${r},-${r} h${bw - 2 * r} a${r},${r} 0 0 1 ${r},${r}` : `H${x + bw}`} V${bot} Z`} fill={fill} className="m-bar" style={{ "--i": i } as React.CSSProperties} />;
   };
   return (
     <div className="card">
@@ -88,8 +89,8 @@ function DailyChart({ daily }: { daily: any[] }) {
             return (
               <g key={d.day} tabIndex={0} {...on(`${d.succeeded} succeeded · ${d.failed} failed`, `${d.day}${d.other ? ` · ${d.other} cancelled` : ""}`)}>
                 <rect x={L + i * band} y={T} width={band} height={H - T - B} fill="transparent" />
-                {seg(x, 0, d.succeeded, "var(--s1)", d.failed === 0)}
-                {seg(x, d.succeeded, total, "var(--crit)", true)}
+                {seg(x, 0, d.succeeded, "var(--s1)", d.failed === 0, i)}
+                {seg(x, d.succeeded, total, "var(--crit)", true, i)}
                 <text x={x + bw / 2} y={H - 8} textAnchor="middle" className="axis">{label(d.day, i)}</text>
               </g>
             );

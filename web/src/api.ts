@@ -7,7 +7,7 @@ export const setToken = (t: string) => (t ? sessionStorage.setItem(KEY, t.trim()
 
 export class ApiError extends Error {
   /** A machine-readable reason, when the server gives one (for example "provider_keys_damaged"). */
-  constructor(public status: number, message: string, public code?: string) { super(message); }
+  constructor(public status: number, message: string, public code?: string, public data?: any) { super(message); }
 }
 
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
@@ -18,7 +18,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   });
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data?.code ?? undefined);
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data?.code ?? undefined, data);
   return data as T;
 }
 
@@ -30,12 +30,15 @@ export const put = <T = any>(p: string, b: unknown) => api<T>("PUT", p, b);
 export type EventHandler = (name: string, payload: any) => void;
 const names = ["task", "workitem", "approval", "tool", "delta", "evidence", "docreview"];
 
-export function connectEvents(onEvent: EventHandler): () => void {
+export function connectEvents(onEvent: EventHandler, onState?: (s: "live" | "reconnecting" | "offline") => void): () => void {
   const conn = new signalR.HubConnectionBuilder()
     .withUrl("/hub", { accessTokenFactory: () => getToken() })
     .withAutomaticReconnect()
     .build();
   for (const n of names) conn.on(n, (p) => onEvent(n, p));
-  conn.start().catch(() => undefined);
+  conn.onreconnecting(() => onState?.("reconnecting"));
+  conn.onreconnected(() => onState?.("live"));
+  conn.onclose(() => onState?.("offline"));
+  conn.start().then(() => onState?.("live"), () => onState?.("offline"));
   return () => { void conn.stop(); };
 }

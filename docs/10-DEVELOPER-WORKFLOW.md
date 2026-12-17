@@ -136,3 +136,11 @@ Using several reviewers adds more opinions, not more independence: if they run o
 - On a one-line bug, the local 7B model succeeded in 1 of 2 live attempts. Treat results as unproven on real engineering work.
 
 More: [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md), [05-DEFINITION-OF-DONE-REPORT.md](05-DEFINITION-OF-DONE-REPORT.md).
+
+## Registering a repository from a source (disposable clone)
+
+Use **Settings → Register a project from a source repository** (or `POST /api/settings/projects/register`). `POST /api/projects` still registers a repository that already lies inside an allowed root.
+
+Lifecycle: (1) the source repository is validated (real Git top folder, safe configuration, not a symbolic link, outside every allowed root); (2) the workspace root must be inside an allowed root *in force now*; (3) branch and baseline commit are captured (uncommitted source changes are reported and not copied); (4) a clone is made at `<workspace root>/<project name>`: objects copied (no hard links, no alternates), hooks not copied, remote removed, checked out at the baseline; an existing folder is never overwritten (use *existing clone* to verify and reuse an isolated one at the baseline); (5) the clone is verified (inside a root, distinct from the source, at the baseline, no remote, no shared objects) and the source is shown unchanged; (6) the clone is registered through the normal project path. Work items then make worktrees from the clone as before. If a step fails after the clone was made by this call, that clone (and only it) is removed.
+
+**ThaiLabHub.LIMS.** Source `/Volumes/External/Workspace/ThaiLabHub.LIMS`, workspace root `/Volumes/External/Autonomix/data/repos`, strategy Disposable Clone, mode Controlled Development. This was not run against the real repository (not authorised); it was run against a disposable stand-in.

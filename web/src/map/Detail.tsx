@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Skeleton } from "../motion";
 import { get } from "../api";
 import { Err, useLoad, when } from "../ui";
 import { chainNote, type ChainReply } from "../chainNote";
@@ -58,7 +59,7 @@ function Overview({ tree, node, version, to }: TabProps) {
             {w.status === "Done" && " done without verification"}</div>))}</dd></>}
       </dl>
       <h4>Blockers here and above</h4>
-      {!detail.data ? <p className="dim">Loading…</p> : detail.data.blockers.length === 0 ? <p className="dim">None.</p> : (
+      {!detail.data ? <Skeleton lines={3} /> : detail.data.blockers.length === 0 ? <p className="dim">None.</p> : (
         <ul className="map-list">{detail.data.blockers.map((b) => (
           <li key={b.id}>
             <span className={"pill " + (b.status === "Open" ? "bad" : "ok")}>{b.status}</span> <strong>{b.category}</strong> ({b.severity}) on {b.nodeName}
@@ -84,7 +85,7 @@ function ImpactTab({ tree, node, version, to }: TabProps) {
     </>
   );
   if (impact.error) return <Err e={impact.error} />;
-  if (!impact.data) return <p className="dim">Loading…</p>;
+  if (!impact.data) return <Skeleton lines={3} />;
   return (
     <>
       <p className="dim">What would be held up if this node were blocked, and what finishing it would open. Nothing is changed by looking.</p>
@@ -102,7 +103,7 @@ function Work({ node, version }: { node: MapNode; version: string }) {
   const detail = useLoad<NodeDetail>(() => get(`/nodes/${node.id}${before ? "?before=" + encodeURIComponent(before) : ""}`), [node.id, version, before]);
   if (node.type !== "Task") return <p className="dim">Work items belong to tasks. Open a task under this node to see its work and agents.</p>;
   if (detail.error) return <Err e={detail.error} />;
-  if (!detail.data) return <p className="dim">Loading…</p>;
+  if (!detail.data) return <Skeleton lines={3} />;
   return (
     <>
       {detail.data.unreadableWorkItems.map((id) => (
@@ -156,7 +157,7 @@ function Evidence({ tree, node, version, recorded, to }: TabProps & { recorded: 
         <div key={u.reason + u.subjectId} className="err">
           {u.reason === "missing" ? `Record #${u.subjectId} is attached to a blocker but does not exist.` : `Record #${u.subjectId} and the database name different nodes; it is not attributed to either.`}
         </div>))}
-      {!page.data ? <p className="dim">Loading…</p> : page.data.records.length === 0 ? <p className="dim">No records are tied to this node.</p> : (
+      {!page.data ? <Skeleton lines={3} /> : page.data.records.length === 0 ? <p className="dim">No records are tied to this node.</p> : (
         <table><thead><tr><th>Record</th><th>Kind</th><th>Type</th><th>When</th><th>Node</th><th>How it is tied</th></tr></thead>
           <tbody>{page.data.records.map((r) => (
             <tr key={r.id}>

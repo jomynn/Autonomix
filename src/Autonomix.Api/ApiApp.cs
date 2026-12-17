@@ -37,9 +37,18 @@ public static class ApiApp
         builder.Configuration.GetSection(AutonomixOptions.Section).Bind(opts);
         if (string.IsNullOrWhiteSpace(opts.DataDir)) opts.DataDir = Path.Combine(builder.Environment.ContentRootPath, "data");
         opts.DataDir = Path.GetFullPath(opts.DataDir);
+        // Precedence, highest first: environment variable / command line, the Owner's saved file, appsettings, built-in default.
+        var envAndCli = new ConfigurationBuilder().AddEnvironmentVariables().AddCommandLine(args).Build();
+        var ownerState = OwnerConfigStore.Load(opts, envAndCli);
         if (opts.AllowedRepositoryRoots.Count == 0) opts.AllowedRepositoryRoots.Add(Path.Combine(opts.DataDir, "repos"));
         opts.AllowedRepositoryRoots = opts.AllowedRepositoryRoots.Select(Path.GetFullPath).ToList();
+        if (string.IsNullOrWhiteSpace(opts.Workspace.DefaultRoot)) opts.Workspace.DefaultRoot = opts.AllowedRepositoryRoots[0];
+        opts.Workspace.DefaultRoot = Path.GetFullPath(opts.Workspace.DefaultRoot);
         configure?.Invoke(opts);
+        ownerState.MarkStartup(opts);
+        builder.Services.AddSingleton(ownerState);
+        builder.Services.AddSingleton<OwnerConfigService>();
+        builder.Services.AddSingleton<Autonomix.Developer.WorkspaceManager>();
         builder.Services.AddSingleton(Options.Create(opts));
         OllamaGuard.RequireLoopback(opts.Ollama.BaseUrl);
 
@@ -75,6 +84,7 @@ public static class ApiApp
             var app = builder.Build();
             Security.Use(app);
             Endpoints.Map(app);
+            SettingsEndpoints.Map(app);
             McpGatewayEndpoint.Map(app);
             // Resolving it once makes the container the owner, so disposing the host releases the lock.
             app.Services.GetRequiredService<InstanceLock>();
