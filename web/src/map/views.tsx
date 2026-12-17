@@ -107,7 +107,7 @@ export function DependencyView({ view, tree, selected, select }: { view: MapView
       <div className="map-graph">
         <div style={{ position: "relative", width, height }}>
           <svg width={width} height={height} aria-hidden="true">
-            <defs><marker id="map-head" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="currentColor" /></marker></defs>
+            <defs><marker id="map-head" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="currentColor" /></marker></defs>
             {links.map((d) => {
               const a = at.get(d.predecessorId)!, b = at.get(d.successorId)!;
               return <path key={d.id} className={runningText(node(d.successorId)) ? "map-flow" : undefined} d={`M${a.x + W} ${a.y + H / 2} C${a.x + W + GAP_X / 2} ${a.y + H / 2} ${b.x - GAP_X / 2} ${b.y + H / 2} ${b.x} ${b.y + H / 2}`}

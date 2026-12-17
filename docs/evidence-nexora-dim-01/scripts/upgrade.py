@@ -1,7 +1,7 @@
 import sys, glob, hashlib, sqlite3
 sys.path.insert(0, '/private/tmp/claude-501/s/169521256382/scratchpad/e2e')
 from common import *
-data = S + '/up/data'; repo = data + '/repos/demo'
+data = S + '/verify/up/data'; repo = data + '/repos/demo'
 def dump(tables):
     c = sqlite3.connect(data + '/autonomix.db')
     try: return {t: c.execute(f'SELECT * FROM "{t}" ORDER BY 1,2').fetchall() for t in tables}

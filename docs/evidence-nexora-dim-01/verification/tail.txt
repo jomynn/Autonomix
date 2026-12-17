@@ -1,0 +1,2 @@
+before: True 24
+after removing the newest 3 records: True 21

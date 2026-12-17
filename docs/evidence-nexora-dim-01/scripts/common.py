@@ -1,6 +1,6 @@
 import json, os, sqlite3, subprocess, time, urllib.request, urllib.error
 S = '/private/tmp/claude-501/s/169521256382/scratchpad'
-NEW = '/Volumes/External/Autonomix-map/src/Autonomix.Api'
+NEW = '/Volumes/External/Autonomix-verify/src/Autonomix.Api'
 OLD = S + '/base/src/Autonomix.Api'
 
 class Server:

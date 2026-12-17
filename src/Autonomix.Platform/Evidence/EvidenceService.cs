@@ -20,9 +20,10 @@ public sealed class NullEventPublisher : IEventPublisher
 public sealed record ChainCheck(bool Ok, long Records, long? FirstBadId, string? Reason);
 
 /// <summary>
-/// Append-only evidence with a hash chain. Tampering with, removing or reordering stored records is detected by
-/// <see cref="VerifyChainAsync"/>. It does not prevent tampering by a process that can write the database file
-/// and also recompute every later hash, so it is tamper-evident, not tamper-proof.
+/// Append-only evidence with a hash chain. Changing, removing from the middle, or reordering stored records is detected by
+/// <see cref="VerifyChainAsync"/>. Removing the newest records is not: nothing stored says where the log should end, and a new
+/// record then takes the next free id, so it can reuse a removed one. Nor does the chain prevent tampering by a process that can
+/// write the database file and also recompute every later hash. It is tamper-evident, not tamper-proof.
 /// </summary>
 public sealed class EvidenceService
 {
