@@ -181,4 +181,27 @@ public class BlobInOtherColumnsTests : IClassFixture<ApiFixture>
         await using var read = await factory.CreateDbContextAsync();
         Assert.Equal(ApprovalStatus.Unrecognized, read.Approvals.AsNoTracking().Single(x => x.Id == id).Status);
     }
+
+    [Fact]
+    public async Task Reader_paths_the_guard_covers_and_the_one_it_does_not()
+    {
+        var factory = _f.App.Services.GetRequiredService<IDbContextFactory<AutonomixDb>>();
+        await using var db = await factory.CreateDbContextAsync();
+
+        // Through EF, raw SQL included: read as text, a BLOB is the guard's value (GetString and GetFieldValue<string>).
+        Assert.Equal(BlobGuardInterceptor.Value, (await db.Database.SqlQuery<string>($"SELECT CAST('VerifiedMerge' AS BLOB) AS \"Value\"").ToListAsync()).Single());
+        Assert.Equal(BlobGuardInterceptor.Value, db.Database.SqlQuery<string>($"SELECT CAST('VerifiedMerge' AS BLOB) AS \"Value\"").AsEnumerable().Single());
+
+        // GetValue is not changed: the driver answers a BLOB with byte[], never with a string, so nothing can mistake it for text.
+        var conn = db.Database.GetDbConnection();
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT CAST('VerifiedMerge' AS BLOB)";
+        await using var r = await cmd.ExecuteReaderAsync();
+        Assert.True(await r.ReadAsync());
+        Assert.IsType<byte[]>(r.GetValue(0));
+        // Known limit: a command made straight on the connection, not through EF, is not guarded. The code that does this
+        // (AutonomixDb's schema upgrade and TaskGraphStore's transaction) reads table names and pragmas, never stored enum values.
+        Assert.Equal("VerifiedMerge", r.GetString(0));
+    }
 }
