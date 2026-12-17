@@ -62,6 +62,7 @@ public class TaskGraphStoreTests
             // Turn it into a database from before the task graph.
             foreach (var t in Tables) await db.Database.ExecuteSqlRawAsync($"DROP TABLE \"{t}\"");
             foreach (var c in Columns) await db.Database.ExecuteSqlRawAsync($"ALTER TABLE \"WorkItem\" DROP COLUMN \"{c}\"");
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 0");   // from before there was a version
         }
 
         await DbBootstrap.EnsureCreatedAsync(h.Get<IDbContextFactory<AutonomixDb>>());
@@ -76,15 +77,15 @@ public class TaskGraphStoreTests
         }
         Assert.True((await h.Get<EvidenceService>().VerifyChainAsync()).Ok);
 
-        // Two copies are made (before the tables, then before the columns). Rollback by restore must use the first.
+        // One copy is made, before the step that adds both. Rollback by restore uses it.
         var backups = Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(2, backups.Count);
+        Assert.Single(backups);
         Assert.Empty((await TablesAsync(backups[0])).Intersect(Tables));
         Assert.Empty((await WorkItemColumnsAsync(backups[0])).Intersect(Columns));
         Assert.Equal(["keep me"], await NamesAsync(backups[0], "SELECT Title FROM WorkItem"));
 
         await DbBootstrap.EnsureCreatedAsync(h.Get<IDbContextFactory<AutonomixDb>>());
-        Assert.Equal(2, Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Length);   // nothing more to do
+        Assert.Single(Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*"));   // nothing more to do
     }
 
     [Fact]
@@ -98,6 +99,7 @@ public class TaskGraphStoreTests
             foreach (var t in Tables) await db.Database.ExecuteSqlRawAsync($"DROP TABLE \"{t}\"");
             // An index of the same name elsewhere makes a late CREATE INDEX fail, after its table was created.
             await db.Database.ExecuteSqlRawAsync("CREATE INDEX \"IX_NodeDependency_ProjectId\" ON \"Project\" (\"Name\")");
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 0");
         }
 
         await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => DbBootstrap.EnsureCreatedAsync(factory));

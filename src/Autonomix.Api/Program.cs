@@ -15,7 +15,13 @@ if (args.Contains("--healthcheck"))
 WebApplication app;
 try { app = ApiApp.Build(args); }
 catch (InstanceLockException e) { Console.Error.WriteLine(e.Message); return InstanceLock.ExitCode; }
-await ApiApp.InitialiseAsync(app);
+try { await ApiApp.InitialiseAsync(app); }
+catch (Autonomix.Platform.Persistence.SchemaTooNewException e)
+{
+    Console.Error.WriteLine(e.Message);
+    await app.DisposeAsync();   // releases the instance lock
+    return Autonomix.Platform.Persistence.SchemaTooNewException.ExitCode;
+}
 await app.RunAsync();
 return 0;
 
