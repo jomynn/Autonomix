@@ -23,7 +23,7 @@ test("the levels carry the product's names", () => {
 
 test("a tree of five levels keeps every node, and a node with a missing parent shows at the top", () => {
   const tree = buildTree([...five, node("lost", "gone")]);
-  assert.deepEqual(tree.roots.map((n) => n.id), ["module", "lost"]);
+  assert.deepEqual(tree.roots.map((n) => n.id), ["module", "lost", "deliberately-wrong"]);
   assert.deepEqual(ancestors(tree, "task").map((n) => n.id), ["sub", "feature", "capability", "module"]);
   assert.deepEqual(visibleRows(tree, new Set()).map((r) => [r.node.id, r.depth]), [["module", 0], ["capability", 1], ["feature", 2], ["sub", 3], ["task", 4], ["lost", 0]]);
 });
