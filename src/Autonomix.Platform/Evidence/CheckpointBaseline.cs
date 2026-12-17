@@ -46,7 +46,12 @@ public static class CheckpointBaseline
         using var cmd = c.CreateCommand(); cmd.Transaction = t;
         cmd.CommandText = "SELECT \"Id\", \"Hash\" FROM \"Evidence\" ORDER BY \"Id\" DESC LIMIT 1";
         using var r = cmd.ExecuteReader();
-        return r.Read() ? (r.GetInt64(0), r.GetString(1)) : (0, "");
+        if (!r.Read()) return (0, "");
+        // This read goes straight to the driver, around the BLOB guard, which would read a BLOB as its bytes spelled out. The newest
+        // record holding one cannot be the end of the log: refuse, so the step fails and changes nothing (the database is not upgraded).
+        if (r.GetFieldType(0) == typeof(byte[]) || r.GetFieldType(1) == typeof(byte[]))
+            throw new InvalidCastException("the newest evidence record holds a BLOB where its id or hash belongs, so no checkpoint can be taken of the log");
+        return (r.GetInt64(0), r.GetString(1));
     }
 
     private static long HeadId(DbConnection c, DbTransaction t) => Head(c, t).Id;

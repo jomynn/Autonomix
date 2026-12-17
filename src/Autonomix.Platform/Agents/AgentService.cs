@@ -176,7 +176,9 @@ public sealed class AgentService
 
         foreach (var s in seeds)
         {
-            if (await GetByNameAsync(s.Name, ct) != null) continue;
+            // Only whether the name exists: a damaged value in some other column of that row must not stop startup.
+            await using (var db = await _factory.CreateDbContextAsync(ct))
+                if (await db.Agents.AnyAsync(a => a.Name == s.Name, ct)) continue;
             await CreateAsync(s, ct);
         }
     }
