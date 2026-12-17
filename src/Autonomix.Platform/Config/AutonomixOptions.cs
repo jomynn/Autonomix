@@ -43,6 +43,9 @@ public sealed class AutonomixOptions
     /// <summary>Repositories may only be registered below one of these folders (disposable areas).</summary>
     public List<string> AllowedRepositoryRoots { get; set; } = new();
 
+    /// <summary>Where disposable clones of source repositories are made, and how. Owner-managed (see <see cref="OwnerConfigService"/>).</summary>
+    public WorkspaceOptions Workspace { get; set; } = new();
+
     public List<RunProfile> RunProfiles { get; set; } = new();
 
     public EngineOptions Engine { get; set; } = new();
@@ -58,6 +61,21 @@ public sealed class AutonomixOptions
 
     /// <summary>The local audit a work item must pass, on its current diff, before the Owner can accept it.</summary>
     public AuditOptions Audit { get; set; } = new();
+}
+
+public sealed class WorkspaceOptions
+{
+    public const string DisposableClone = "DisposableClone";
+    public const string ControlledDevelopment = "ControlledDevelopment";
+    public static readonly string[] Strategies = [DisposableClone];
+    public static readonly string[] ExecutionModes = [ControlledDevelopment];
+
+    /// <summary>Folder in which disposable clones are made. Must be inside (or be) one of <see cref="AutonomixOptions.AllowedRepositoryRoots"/>. Empty: the first allowed root.</summary>
+    public string DefaultRoot { get; set; } = "";
+    /// <summary>The only strategy built is "DisposableClone": a separate clone, never the source repository itself.</summary>
+    public string Strategy { get; set; } = DisposableClone;
+    /// <summary>The only mode built is "ControlledDevelopment": worktree-confined writes, platform-run verification, Owner approval.</summary>
+    public string ExecutionMode { get; set; } = ControlledDevelopment;
 }
 
 public sealed class McpGatewayOptions
