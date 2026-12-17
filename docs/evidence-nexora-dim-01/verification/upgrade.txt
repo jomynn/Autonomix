@@ -1,0 +1,12 @@
+PASS old build: a task depending on attested work is Available (old rule)
+PASS new build: chain written by the old build verifies (22 records)
+PASS verified completion still reads VerifiedMerge
+PASS attested completion still reads OwnerAttested
+PASS the dependent of attested work is now Locked (intended change)
+PASS blocked and parent statuses are unchanged
+PASS schema is unchanged by the new build
+PASS no upgrade backup was needed
+PASS every stored row is unchanged after start and reads
+PASS the fifth level can be added to old data
+PASS rollback: the old build cannot read a graph holding SubFeatureItem (HTTP 500)
+11/11 passed

@@ -3,7 +3,7 @@ sys.path.insert(0, '/private/tmp/claude-501/s/169521256382/scratchpad/e2e')
 from common import *
 data = S + '/ui/data'; repo = data + '/repos/demo'
 shutil.rmtree(S + '/ui', ignore_errors=True); os.makedirs(data + '/repos')
-subprocess.run(['/Volumes/External/Autonomix-map/scripts/make-disposable-repo.sh', data + '/repos', 'demo'], check=True, capture_output=True)
+subprocess.run(['/Volumes/External/Autonomix-verify/scripts/make-disposable-repo.sh', data + '/repos', 'demo'], check=True, capture_output=True)
 srv = Server(NEW, data, 5312)
 ids = {}
 profile = srv.ok('GET', '/status')['runProfiles'][0]

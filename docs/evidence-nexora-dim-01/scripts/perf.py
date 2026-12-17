@@ -8,7 +8,7 @@ srv = Server(NEW, data, 5313)
 random.seed(1)
 p = srv.ok('POST', '/projects', {'name': 'perf', 'repoPath': None or (data + '/repo'), 'baseRef': 'main', 'verifyProfile': srv.ok('GET', '/status')['runProfiles'][0]})['id'] if False else None
 os.makedirs(data + '/repos', exist_ok=True)
-subprocess.run(['/Volumes/External/Autonomix-map/scripts/make-disposable-repo.sh', data + '/repos', 'demo'], check=True, capture_output=True)
+subprocess.run(['/Volumes/External/Autonomix-verify/scripts/make-disposable-repo.sh', data + '/repos', 'demo'], check=True, capture_output=True)
 p = srv.ok('POST', '/projects', {'name': 'perf', 'repoPath': data + '/repos/demo', 'baseRef': 'main', 'verifyProfile': srv.ok('GET', '/status')['runProfiles'][0]})['id']
 
 c = sqlite3.connect(data + '/autonomix.db', timeout=60)

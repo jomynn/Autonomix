@@ -135,7 +135,7 @@ test("the map's code can only read: it imports no request function but get and c
   for (const file of files) {
     const text = readFileSync(new URL(file, src), "utf8");
     for (const [, names] of text.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"\.\.\/api"/g)) assert.equal(names.trim(), "get", file);
-    assert.doesNotMatch(text, /\b(fetch|post|put|del|api)\s*(<[^>]*>)?\(|XMLHttpRequest|sendBeacon|import \* as \w+ from "\.\.\/api"/, file);
+    assert.doesNotMatch(text, /\b(fetch|post|put|del|api)\s*(<[^>]*>)?\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|<form\b|import \* as \w+ from "\.\.\/api"/, file);
   }
 });
 

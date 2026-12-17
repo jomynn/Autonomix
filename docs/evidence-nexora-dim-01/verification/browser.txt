@@ -1,0 +1,73 @@
+== ui.mjs
+PASS the menu has NEXORA Map and keeps the Autonomix brand
+PASS the page says it makes no changes
+PASS the tree shows all eleven nodes
+PASS five levels are shown, with the product's level names
+PASS failed descendants show on every ancestor, blocked parent included
+PASS the tree is visible without scrolling the page
+PASS a failed task under a blocked parent still says its run failed
+PASS selecting a node opens its details
+PASS the address holds the selection
+PASS an attested completion is labelled as not compared
+PASS done-but-unverified is said to unlock nothing
+PASS a verified completion says it was not rechecked
+PASS a dependent of attested work shows what it waits for
+PASS impact lists what is held up
+PASS Back returns to the previous node
+PASS evidence shows the chain result and how records are tied
+PASS the link leads to the Developer page
+PASS Back returns to the same map view
+PASS the explorer lists modules with progress
+PASS the explorer switches level
+PASS the dependency drawing shows every linked node
+PASS unsatisfied links are dashed
+PASS the filter keeps matches with their parents
+PASS arrow keys move through the tree
+PASS Enter selects the focused node
+PASS narrow screens stack without sideways page scrolling
+PASS an unknown product shows an error with a way to retry
+PASS the dashboard is unchanged in name
+PASS all 37 API requests made while using the map were GET
+PASS no script errors []
+31 passed, 0 failed
+== anim.mjs
+PASS tree: only the running task and its parents move
+PASS tree: the dot is animated
+PASS tree: a quiet row has no animation
+PASS tree: hovering brings the movement forward
+PASS reduced motion: nothing moves, the dot stays
+PASS no script errors []
+6 passed, 0 failed
+== flow.mjs
+note: work on a task under a blocked parent -> 400 {"error":"the task graph does not allow this: the task or a parent of it has an open blocker","code":null}
+note: explorer rows: -Module Equipment,+Module Reports
+PASS explorer: only the running module's row moves
+PASS explorer: the running cells sweep, the quiet cells do not
+PASS explorer: the sweep position changes over time (98.2179% -> 89.2893%)
+PASS dependencies: the drawing is there
+PASS dependencies: exactly one line flows, into the running task
+PASS dependencies: quiet lines do not move
+PASS dependencies: the arrowhead keeps one size whatever the line width
+PASS dependencies: the dash offset changes over time (-1.03756px -> -5.18467px)
+PASS reduced motion: the line and the box stop
+PASS reduced motion: the explorer row stops
+PASS sweep: tree loaded
+PASS the map page has no form, text area or editable element
+PASS 68 clicks made 130 API requests, 0 not GET
+PASS no script errors 
+14 passed, 0 failed
+== ui2.mjs
+PASS panel reload: the work item is shown
+PASS panel reload: a change with no new record reaches the open panel without a click
+PASS damaged data: the map still loads and says so
+PASS overview count: says the failed count is unknown
+PASS overview count: never prints zero for an incomplete count
+PASS damaged blocker: it is still there and still blocks
+PASS deep link: the linked task is shown and selected in the tree
+PASS deep link: branches not on the way stay closed
+PASS unreadable item: the Work tab names it
+PASS unreadable item: it does not claim none was linked
+PASS unreadable item: its records stay on the Evidence tab
+PASS only GET requests
+PASS no script errors []
+13 passed, 0 failed

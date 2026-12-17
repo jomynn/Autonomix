@@ -4,21 +4,84 @@ Date: 2026-12-16. For the Project Owner and the independent auditor.
 
 ## Executive summary
 
-The five-level hierarchy, the strict completion rules and the read-only NEXORA Map are implemented and tested. The branch is pushed as draft pull request #25. Nothing has been merged or deployed, and no operational data was read or changed.
+The five-level hierarchy, the strict completion rules and the read-only NEXORA Map are merged into `main` (pull requests #25 and #26). A verification round on 2026-12-17, run on isolated copies of `main` and throwaway databases, found two gaps that remain open and one cosmetic defect that is fixed on the verification branch, not yet merged. See the next section; the sections after it describe the work as first delivered.
+
+## Verification round, 2026-12-17
+
+Base: `main` at `7dc08ff`. Worktree `/Volumes/External/Autonomix-verify`, branch `verify/nexora-map`. Its changes are committed locally and **not pushed, merged or deployed**. No production or operational database was read or changed.
+
+A screenshot from the running app shows that the Map renders. That is visual confirmation only. The results below come from tests and scripts that were executed.
+
+### The seven items
+
+| # | Item | Result | How it was checked |
+|---|---|---|---|
+| 1 | Five-level hierarchy, including SubFeatureItem | PASS | Core tests, new API test, browser check (`aria-level` 5) |
+| 2 | Strict completion parsing | PASS for 17 stored values; **FAIL for one** | `A_stored_completion_value_is_read_strictly_...` (NULL, empty, spaces, numbers, wrong case, trailing space, JSON text, other blobs). See finding A |
+| 3 | Only verified completions unlock | PASS | Same test (dependent stays Locked), core and workflow tests |
+| 4 | Confirmation re-checks prerequisites, also under concurrent change | PASS, within one process | New race tests (blocker, deferral, new task; both orders observed) and a double-confirmation test |
+| 5 | Failed counts, blocked ancestors, deferred failures | PASS | New five-level API test, core tests, browser check |
+| 6 | Evidence provenance and chain integrity | PASS for edited and removed records inside the log; **FAIL for removal of the newest records** | New edit and delete tests, existing evidence tests, `verification/tail.txt`. See finding B |
+| 7 | Map is read-only, in the frontend and the API | PASS | Map routes are GET only; with the Owner sign-in, reading them changed no table; write methods with a read token are refused. Source check, and a browser sweep of 68 clicks: 130 API requests, all GET |
+
+`PUT /api/nodes/{id}` exists. It is the task graph's Owner write route, not part of the Map, and the Map's code cannot call it.
+
+### Open findings
+
+**A. A binary database value can read as verified.** A BLOB holding the bytes of `VerifiedMerge` is read as `VerifiedMerge` and unlocks dependents. Only direct editing of the database can write it, and that access can write the plain text just as well. Rejecting it means changing how strict columns are read, which was not done. Other strictly read columns probably behave the same (not tested).
+
+**B. Removing the newest evidence records is not detected.** After deleting the last 3 of 24 records, `/api/evidence/verify` answered OK with 21. The check reads from record 1 and keeps no record of where the log should end. This is older than the Map. Closing it needs a decision on where to keep that anchor, ideally outside the database.
+
+### Fixed in this round
+
+The arrowhead on a moving dependency line was drawn at twice the size and ran into its box. One attribute in `web/src/map/views.tsx`; a browser check covers it. The app running from `main` still has the defect until this is merged and rebuilt.
+
+### Runs
+
+| Check | Result | Evidence in `evidence-nexora-dim-01/verification/` |
+|---|---|---|
+| Full backend suite | PASS, 646 of 646, in 5 runs and in 1 more after the last test edit | `test-runs.txt` |
+| Compiler warnings | 12, as before | clean `--no-incremental` build |
+| Web type check, build, unit tests | PASS, 16 of 16 | |
+| Production publish (`-c Release`) and smoke test | PASS: health and pages 200, API without sign-in 401 | |
+| Browser checks in headless Chrome | PASS: 31, 6, 14 and 13 | `browser.txt` |
+| Upgrade and rollback from the build before the Map | PASS, 11 of 11 | `upgrade.txt` |
+| Performance at target size | PASS | `perf.txt`, `perf_ui.txt` |
+| Real local model, as part of this round | NOT RUN | |
+| Browsers other than Chrome, screen reader | NOT RUN | |
+| Sustained load, pilot, CI | NOT RUN | |
+| Independent review of this round and of the animation | NOT RUN | |
+| BLOCKED | none | |
+
+Performance on the same seeded size as before: Map route p95 23 ms (354 KB), evidence with almost no records p95 128 ms, page to tree about 110 ms, expanding 500 rows 0.7 s.
+
+### What the new tests do and do not catch
+
+Protections were removed one at a time from copies of the code (52 confirmation and completion tests): without the re-check 9 failed, with lenient parsing 16 failed, without the lock 1 failed. **The race tests do not notice a missing lock**; only the existing deterministic lock test does. The added patterns in the frontend read-only test were not proved by a deliberate failure.
+
+### To reproduce
+
+```bash
+dotnet build --no-incremental && dotnet test
+(cd web && npm ci && npm run build && npm test)
+```
+
+The new tests are in `tests/Autonomix.Tests/NexoraVerificationApiTests.cs` and `DeveloperWorkflowTests.ConfirmationRaces.cs`. The browser scripts in `evidence-nexora-dim-01/scripts/` contain absolute paths from the session that ran them and need them changed elsewhere; they also need Node 24 and Chrome.
+
+## The work as first delivered
 
 | Item | Value |
 |---|---|
-| Worktree | `/Volumes/External/Autonomix-map` |
-| Branch | `feature/nexora-map` |
+| Worktree (since removed) | `/Volumes/External/Autonomix-map` |
+| Branch (merged, since deleted) | `feature/nexora-map` |
 | Starting commit | `4a4668220f3848e1679b6e0bf9cfa5a1950ab195` (`main`) |
 | Final code commit | `5e1a22c00c0e5b19d3aee5381be17879002c9b43` |
 | Code and test files changed | 38 (2,625 lines added, 93 removed) |
 
-Three things the Owner should know before merging:
+Things the Owner should know:
 
 1. **Squash and rebase merges now stop dependent work.** They are recorded as Owner-attested, and only verified completions unlock. A task that depends on attested work stays locked, and its own work cannot be confirmed. The way on is for the Owner to remove the dependency, which is recorded as evidence. There is no way to turn an attested completion into a verified one.
 2. **Rolling back is not safe after the first SubFeature node exists.** The previous build answers HTTP 500 for that project's graph (tested). No schema changes, so no automatic backup is made: copy the data folder before first use.
-3. **The app running on port 5199 is still the old build.** It changes only when the branch is merged and the app is rebuilt and restarted.
 
 ## Architecture decisions
 
@@ -83,7 +146,7 @@ Changed:
 
 One new page, `NEXORA Map`, at `/nexora-map`, with one new menu item. The Dashboard and the app's name are unchanged. The page's code imports no request function but `get`, which a test enforces.
 
-## Test results
+## Test results at first delivery (2026-12-16)
 
 | Check | Result | Evidence |
 |---|---|---|
@@ -159,14 +222,14 @@ On seeded data (500 nodes, 600 dependencies, 50 blockers, 300 work items, 100,00
 
 - The confirmation lock works within one process. Two instances on one data folder are not protected.
 - Creating, linking and starting work are still not serialized against graph changes (unchanged behaviour). Confirmation checks again.
-- The hash chain makes edits detectable, not impossible, and it does not cover ordinary database columns.
+- The hash chain makes edits detectable, not impossible, and it does not cover ordinary database columns. It does not detect removal of the newest records (finding B).
 
 ## Recommended next steps
 
-1. Send the branch for independent audit.
-2. Decide whether squash merges should have a verified path, since attested work now blocks what depends on it.
-3. Copy the data folder, then merge and rebuild. Afterwards check `/api/evidence/verify`.
-4. Before a pilot, run one real agent task through to a confirmed merge.
+1. Push `verify/nexora-map` and open a pull request.
+2. Decide on finding B (where to anchor the end of the evidence log), and whether finding A is worth closing.
+3. Send `main` and that pull request for independent audit.
+4. Decide whether squash merges should have a verified path, since attested work blocks what depends on it.
 
 ## Evidence files
 

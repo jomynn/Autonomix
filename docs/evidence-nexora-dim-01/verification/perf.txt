@@ -1,0 +1,8 @@
+seeded: 500 nodes, 600 dependencies, 50 blockers, 300 work items, 100000 evidence records, chain ok=True
+/projects/06d1aed24c614725b4c296ae62d65f24/map               p50      19 ms  p95      23 ms      354 KB  (worst of 3 runs of 100)
+/nodes/40041e001c823d9e74b31bfbf8449560                      p50       6 ms  p95       7 ms        2 KB  (worst of 3 runs of 100)
+/nodes/3f10c021b4cd8e8e4534d94e4649dea5/evidence             p50     122 ms  p95     128 ms        0 KB  (worst of 3 runs of 20)
+/nodes/cd613e30d8f16adf91b7584a2265b1f5/evidence?includeChil p50       9 ms  p95      10 ms       14 KB  (worst of 3 runs of 20)
+/nodes/40041e001c823d9e74b31bfbf8449560/impact               p50      13 ms  p95      15 ms        0 KB  (worst of 3 runs of 30)
+/evidence/verify                                             p50     164 ms  p95     165 ms        0 KB  (worst of 1 runs of 10)
+ready

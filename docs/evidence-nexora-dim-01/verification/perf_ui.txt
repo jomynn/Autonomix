@@ -1,0 +1,4 @@
+page to tree, ms: 112, 111, 110, 111, 110 | rows shown at first: 25
+expanding everything: {"clicks":140,"ms":675,"rows":500}
+dependency view of 600 links, ms: 11 boxes: 346
+script errors: 0
