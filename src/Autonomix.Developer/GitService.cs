@@ -125,6 +125,13 @@ public sealed partial class GitService
         return sha;
     }
 
+    /// <summary>A local branch, not a tag or a remote-tracking name.</summary>
+    public async Task<bool> BranchExistsAsync(string repo, string branch, CancellationToken ct = default)
+    {
+        if (!RefName().IsMatch(branch) || branch.Contains("..")) return false;
+        return (await RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/" + branch], ct: ct)).ExitCode == 0;
+    }
+
     public async Task<string> CurrentBranchAsync(string repo, CancellationToken ct = default) =>
         (await OkAsync(repo, ["rev-parse", "--abbrev-ref", "HEAD"], ct: ct)).Trim();
 

@@ -14,7 +14,7 @@ Settings was read-only (`GET /api/settings`). `AllowedRepositoryRoots` came from
 
 ## Results
 Commands (dotnet needs the sandbox off on /Volumes/External):
-`dotnet test tests/Autonomix.Tests --artifacts-path <scratch>` → **Passed 699, Failed 0** (690 before the code-review fixes) (includes the whole earlier suite, Docker tests too).
+`dotnet test tests/Autonomix.Tests --artifacts-path <scratch>` → **Passed 702, Failed 0** (690 before the code-review fixes) (includes the whole earlier suite, Docker tests too).
 New tests: `OwnerSettingsTests.cs` (authorization, persistence/restart, invalid, failed save, concurrency, override, evidence, damaged file, path security) and `WorkspaceManagerTests.cs` (isolation, baseline, source unchanged, no overwrite, worktree confinement, cleanup).
 `cd web && npm run build` (tsc + vite) passes. `npm test` (web) cannot run here: Node 20 cannot load `.ts` test files; it fails identically on `map.test.ts`, which this change does not touch. NOT VERIFIED.
 End-to-end: the real app was started on a temporary data folder and driven through the UI in Chrome (save roots, confirm, restart banner, check and register a disposable stand-in source). Source HEAD and status unchanged, clone at the same commit with no remote, evidence holds `owner_config.changed` and `project_registered_from_source`.
@@ -59,3 +59,6 @@ Nine findings. Eight fixed: no phantom changes under an environment override (th
 
 ## Third code review of PR #31
 Seven findings; two (cleanup catch, override diff) and the revision-bump cause of a third were already fixed in the pushed code. Fixed now: a damaged config file is set aside as `.damaged` instead of replacing the last good `.prev`; a rolled-back save removes the folders it created; a full or read-only root already in force is a warning and no longer blocks an unrelated edit; a saved default workspace root outside the roots now in force is ignored at startup and reported; the page reloads on a revision conflict. Not tested on its own: the warning for a root already in force.
+
+## Fourth code review of PR #31
+Eight findings; three (cleanup catch, revision bump, backup restore) and the `git status` claim were already fixed or disproved (the source's `.git/index` is byte-identical in a test). Fixed: changing the roots without a workspace is refused when the default workspace root would fall outside them; the override check compares real locations, so an equivalent spelling is not a change; the base branch must be a local branch (not a tag or remote-tracking name); a malformed or failing registration request returns a step report and unexpected errors are logged.

@@ -40,12 +40,28 @@ public static class SettingsEndpoints
         });
 
         // Project registration from a source repository: a disposable clone is made and registered, never the source.
-        g.MapPost("/projects/prepare", async (ProjectRegistrationRequest r, WorkspaceManager m, CancellationToken ct) => Results.Ok(await m.PrepareAsync(r, ct)));
-        g.MapPost("/projects/register", async (ProjectRegistrationRequest r, WorkspaceManager m, CancellationToken ct) =>
+        g.MapPost("/projects/prepare", async (ProjectRegistrationRequest? r, WorkspaceManager m, ILoggerFactory logs, CancellationToken ct) =>
+            await Guarded(r, logs, async () => Results.Ok(await m.PrepareAsync(r!, ct))));
+        g.MapPost("/projects/register", async (ProjectRegistrationRequest? r, WorkspaceManager m, ILoggerFactory logs, CancellationToken ct) =>
+            await Guarded(r, logs, async () =>
+            {
+                var rep = await m.RegisterAsync(r!, ct);
+                return Results.Json(rep, statusCode: rep.Outcome switch { "registered" => 200, "confirmation-required" => 409, "registered-incomplete" => 500, _ => 422 });
+            }));
+    }
+
+    /// <summary>An unexpected failure still comes back as a step report the page can show, and is logged in full.</summary>
+    private static async Task<IResult> Guarded(ProjectRegistrationRequest? r, ILoggerFactory logs, Func<Task<IResult>> run)
+    {
+        RegistrationReport Failed(string why) => new(false, "failed", [new RegistrationStep("Request", "fail", why)], null, null, null, null, false, null);
+        if (r is null || r.Name is null || r.SourcePath is null || r.VerifyProfile is null) return Results.Json(Failed("name, sourcePath and verifyProfile are required"), statusCode: 422);
+        try { return await run(); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e)
         {
-            var rep = await m.RegisterAsync(r, ct);
-            return Results.Json(rep, statusCode: rep.Outcome switch { "registered" => 200, "confirmation-required" => 409, "registered-incomplete" => 500, _ => 422 });
-        });
+            logs.CreateLogger("Autonomix.Settings").LogError(e, "Project registration failed unexpectedly");
+            return Results.Json(Failed("unexpected error (" + e.GetType().Name + "); see the server log"), statusCode: 500);
+        }
     }
 
     private static ConfigProposal ToProposal(ConfigDto d) => new(d.AllowedRepositoryRoots?.Select(r => r ?? "").ToList(),

@@ -95,6 +95,7 @@ public sealed partial class WorkspaceManager
             var current = await _git.CurrentBranchAsync(source, ct);
             branch = string.IsNullOrWhiteSpace(r.BaseBranch) ? current : r.BaseBranch.Trim();
             if (branch == "HEAD") { Fail("Base branch", "the source is on a detached HEAD; name the base branch"); return Stop(); }
+            if (!await _git.BranchExistsAsync(source, branch, ct)) { Fail("Base branch", $"'{branch}' is not a local branch of the source (a tag or remote-tracking name is not accepted)"); return Stop(); }
             tip = await _git.ResolveCommitAsync(source, branch, ct);
             baseline = string.IsNullOrWhiteSpace(r.BaselineCommit) ? tip : r.BaselineCommit.Trim().ToLowerInvariant();
             if (!Sha().IsMatch(baseline)) { Fail("Baseline commit", "give the full commit id (40 hexadecimal characters) or leave it empty for the branch tip"); return Stop(); }

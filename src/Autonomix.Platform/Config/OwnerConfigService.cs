@@ -174,7 +174,7 @@ public sealed class OwnerConfigService
         var roots = new List<PathReport>();
         var rootInputs = p.AllowedRepositoryRoots ?? RootsBase();
 
-        if (p.AllowedRepositoryRoots != null && _state.Overrides.Contains(OwnerConfigState.KeyRoots) && !SameList(p.AllowedRepositoryRoots, _opts.AllowedRepositoryRoots))
+        if (p.AllowedRepositoryRoots != null && _state.Overrides.Contains(OwnerConfigState.KeyRoots) && !SameList(Canon(p.AllowedRepositoryRoots), Canon(_opts.AllowedRepositoryRoots)))
             errors.Add("AllowedRepositoryRoots is set by an environment variable or command-line argument; it cannot be changed here");
         if (rootInputs.Count == 0) errors.Add("at least one repository root is required");
         if (rootInputs.Count > 20) errors.Add("at most 20 repository roots");
@@ -212,6 +212,13 @@ public sealed class OwnerConfigService
             else errors.Add("the default workspace root is required");
         }
 
+        if (w == null && p.AllowedRepositoryRoots != null)
+        {
+            var cur = Snapshot().Workspace?.DefaultRoot;
+            var keep = Canon(string.IsNullOrEmpty(cur) || _state.Overrides.Contains(OwnerConfigState.KeyDefaultRoot) ? _opts.Workspace.DefaultRoot : cur);
+            if (keep.Length > 0 && !canon.Any(r => PathRules.Inside(r, keep)))
+                errors.Add($"the default workspace root {keep} would no longer be inside a repository root; send a workspace root with the new roots");
+        }
         var changes = Diff(p, roots, ws);
         var valid = errors.Count == 0 && roots.All(r => r.Valid) && (ws?.Valid ?? true);
         _lastValidatedAt = DateTime.UtcNow; _lastValidationOk = valid;
@@ -220,7 +227,7 @@ public sealed class OwnerConfigService
 
     private void ValidateOverride(string key, string proposed, string effective, List<string> errors)
     {
-        if (_state.Overrides.Contains(key) && !string.Equals(proposed, effective, StringComparison.Ordinal))
+        if (_state.Overrides.Contains(key) && !string.Equals(Canon(proposed), Canon(effective), StringComparison.Ordinal))
             errors.Add($"{key} is set by an environment variable or command-line argument; it cannot be changed here");
     }
 

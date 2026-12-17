@@ -359,4 +359,15 @@ public sealed class WorkspaceManagerTests : IDisposable
         await Assert.ThrowsAsync<GitException>(() => _h.Get<GitService>().CloneAsync(src, dest, "main", new string('a', 40)));   // checkout of an unknown commit fails
         Assert.False(Directory.Exists(dest));
     }
+
+    [Fact]
+    public async Task A_tag_or_remote_tracking_name_is_not_accepted_as_the_base_branch()
+    {
+        var src = await SourceRepoAsync();
+        await RepoFixture.GitAsync(src, "tag", "v1.0");
+        var rep = await Manager.RegisterAsync(Req(src) with { BaseBranch = "v1.0" });
+        Assert.False(rep.Ok);
+        Assert.Contains("not a local branch", rep.Steps.Last().Detail);
+        Assert.Empty(Directory.GetFileSystemEntries(Repos));
+    }
 }

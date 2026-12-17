@@ -460,6 +460,40 @@ public class OwnerSettingsReviewFix3Tests
     }
 }
 
+public class OwnerSettingsReviewFix4Tests
+{
+    [Fact]
+    public async Task Changing_the_roots_without_the_workspace_must_keep_the_default_root_inside_a_root_and_an_equivalent_override_spelling_is_accepted()
+    {
+        await using var a = await new OwnerApp().StartAsync();
+        using var c = a.Client();
+        var other = a.Dir("other-root");
+        var res = await c.PutAsJsonAsync("/api/settings/configuration", new { revision = 0, confirm = true, allowedRepositoryRoots = new[] { other } });
+        Assert.Equal((HttpStatusCode)422, res.StatusCode);
+        Assert.Contains("would no longer be inside", await res.Content.ReadAsStringAsync());
+        Assert.False(File.Exists(Path.Combine(a.DataDir, OwnerConfigStore.FileName)));
+
+        var baseDir = Path.Combine(Path.GetTempPath(), "autonomix-owner-" + Guid.NewGuid().ToString("N"));
+        await using var b = new OwnerApp(baseDir);
+        var forced = b.Dir("forced");
+        await b.StartAsync("--Autonomix:AllowedRepositoryRoots:0", forced + "/", "--Autonomix:Workspace:DefaultRoot", forced);
+        using var c2 = b.Client();
+        var (st, body) = await OwnerApp.PutAsync(c2, new { revision = 0, confirm = true, allowedRepositoryRoots = new[] { forced }, workspace = new { defaultRoot = forced, strategy = "DisposableClone", executionMode = "ControlledDevelopment" } });
+        Assert.Equal(HttpStatusCode.OK, st);                                           // not rejected as a change to an overridden value
+        Assert.Equal("unchanged", body.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task A_malformed_registration_request_returns_a_step_report()
+    {
+        await using var a = await new OwnerApp().StartAsync();
+        using var c = a.Client();
+        var r = await c.PostAsJsonAsync("/api/settings/projects/register", new { name = "x" });
+        Assert.Equal((HttpStatusCode)422, r.StatusCode);
+        Assert.Contains("steps", await r.Content.ReadAsStringAsync());
+    }
+}
+
 public class OwnerSettingsPathSecurityTests
 {
     private static OwnerApp NewApp() => new();
