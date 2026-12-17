@@ -1,0 +1,110 @@
+[
+ {
+  "file": "compose.yaml",
+  "kind": "home path (Linux)",
+  "text": "/home/autonomix",
+  "reason": "Home folder of the unprivileged user inside the container image, not a person's folder."
+ },
+ {
+  "file": "docs/01-AUDIT.md",
+  "kind": "volume path",
+  "text": "/Volumes/External",
+  "reason": "Older document or script that names the Owner's local volume. Reviewed, not changed: the Owner decides whether to rewrite it (listed in docs/20, proof 5)."
+ },
+ {
+  "file": "docs/02-OWNER-DECISION-PACKAGE.md",
+  "kind": "volume path",
+  "text": "/Volumes/External",
+  "reason": "Older document or script that names the Owner's local volume. Reviewed, not changed: the Owner decides whether to rewrite it (listed in docs/20, proof 5)."
+ },
+ {
+  "file": "docs/03-WP0-SPIKE-AND-DECISIONS.md",
+  "kind": "volume path",
+  "text": "/Volumes/External",
+  "reason": "Older document or script that names the Owner's local volume. Reviewed, not changed: the Owner decides whether to rewrite it (listed in docs/20, proof 5)."
+ },
+ {
+  "file": "docs/05-DEFINITION-OF-DONE-REPORT.md",
+  "kind": "volume path",
+  "text": "/Volumes/External",
+  "reason": "Older document or script that names the Owner's local volume. Reviewed, not changed: the Owner decides whether to rewrite it (listed in docs/20, proof 5)."
+ },
+ {
+  "file": "docs/18-NEXORA-MAP-REPORT.md",
+  "kind": "volume path",
+  "text": "/Volumes/External",
+  "reason": "Older document or script that names the Owner's local volume. Reviewed, not changed: the Owner decides whether to rewrite it (listed in docs/20, proof 5)."
+ },
+ {
+  "file": "docs/evidence-nexora-dim-01/scripts/*.py",
+  "kind": "volume path",
+  "text": "/Volumes/External",
+  "reason": "Older document or script that names the Owner's local volume. Reviewed, not changed: the Owner decides whether to rewrite it (listed in docs/20, proof 5)."
+ },
+ {
+  "file": "scripts/make-disposable-repo.sh",
+  "kind": "e-mail address",
+  "text": "disposable@example\\.invalid",
+  "reason": "Placeholder address on the reserved .invalid domain, for commits in a disposable repository."
+ },
+ {
+  "file": "tests/Autonomix.Tests/Support/RepoFixture.cs",
+  "kind": "e-mail address",
+  "text": "t@example\\.invalid",
+  "reason": "Placeholder address on the reserved .invalid domain, for commits in a test repository."
+ },
+ {
+  "file": "tests/Autonomix.Tests/CloudGateAdversarialTests.cs",
+  "kind": "e-mail address",
+  "text": "127\\.0\\.0\\.1@this-does-not-resolve\\.invalid",
+  "reason": "Hostile URL the test sends to the cloud gate; the .invalid domain never resolves."
+ },
+ {
+  "file": "tests/Autonomix.Tests/AccessAndKeysTests.cs",
+  "kind": "OpenAI-style key",
+  "text": "sk-[A-Za-z0-9_-]+",
+  "reason": "fake value written by the test to prove the redactor or scrubber removes it."
+ },
+ {
+  "file": "tests/Autonomix.Tests/EvidenceTests.cs",
+  "kind": "OpenAI-style key",
+  "text": "sk-[A-Za-z0-9_-]+",
+  "reason": "fake value written by the test to prove the redactor or scrubber removes it."
+ },
+ {
+  "file": "tests/Autonomix.Tests/McpTests.cs",
+  "kind": "OpenAI-style key",
+  "text": "sk-[A-Za-z0-9_-]+",
+  "reason": "fake value written by the test to prove the redactor or scrubber removes it."
+ },
+ {
+  "file": "tests/Autonomix.Tests/WikiTests.cs",
+  "kind": "OpenAI-style key",
+  "text": "sk-[A-Za-z0-9_-]+",
+  "reason": "fake value written by the test to prove the redactor or scrubber removes it."
+ },
+ {
+  "file": "tests/Autonomix.Tests/EvidenceTests.cs",
+  "kind": "AWS access key",
+  "text": "AKIA[0-9A-Z]{16}",
+  "reason": "fake value written by the test to prove the redactor or scrubber removes it (the documentation example key and look-alikes)."
+ },
+ {
+  "file": "tests/Autonomix.Tests/GatewayAndAuditTests.cs",
+  "kind": "AWS access key",
+  "text": "AKIA[0-9A-Z]{16}",
+  "reason": "fake value written by the test to prove the redactor or scrubber removes it (the documentation example key and look-alikes)."
+ },
+ {
+  "file": "tests/Autonomix.Tests/EvidenceTests.cs",
+  "kind": "private key",
+  "text": "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY",
+  "reason": "fake value written by the test to prove the redactor or scrubber removes it (a header with a short fake body)."
+ },
+ {
+  "file": "docs/evidence-nexora-dim-01/scripts/*",
+  "kind": "session scratch path",
+  "text": "/(?:private/)?tmp/claude-[A-Za-z0-9._/-]*",
+  "reason": "Evidence scripts from an earlier verification, kept as they ran. Reviewed, not changed: the Owner decides whether to rewrite them (listed in docs/20, proof 5)."
+ }
+]

@@ -1,0 +1,2046 @@
+{
+ "version": 1,
+ "source": "database written by build 1ad066d",
+ "tables": [
+  {
+   "name": "AccessToken",
+   "createSql": "CREATE TABLE \"AccessToken\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_AccessToken\" PRIMARY KEY,\n    \"Name\" TEXT NOT NULL,\n    \"Prefix\" TEXT NOT NULL,\n    \"Hash\" TEXT NOT NULL,\n    \"ScopesJson\" TEXT NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    \"ExpiresAt\" TEXT NOT NULL,\n    \"LastUsedAt\" TEXT NULL,\n    \"RevokedAt\" TEXT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "Name",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Prefix",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Hash",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ScopesJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ExpiresAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "LastUsedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "RevokedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX \"IX_AccessToken_Hash\" ON \"AccessToken\" (\"Hash\")"
+   ]
+  },
+  {
+   "name": "Agents",
+   "createSql": "CREATE TABLE \"Agents\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_Agents\" PRIMARY KEY,\n    \"Name\" TEXT NOT NULL,\n    \"Role\" TEXT NOT NULL,\n    \"Model\" TEXT NOT NULL,\n    \"Instructions\" TEXT NOT NULL,\n    \"GrantsJson\" TEXT NOT NULL,\n    \"MaxIterations\" INTEGER NOT NULL,\n    \"MaxToolCalls\" INTEGER NOT NULL,\n    \"MaxDurationSeconds\" INTEGER NOT NULL,\n    \"ToolTimeoutSeconds\" INTEGER NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "Name",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Role",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Model",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Instructions",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "GrantsJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "MaxIterations",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "MaxToolCalls",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "MaxDurationSeconds",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ToolTimeoutSeconds",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX \"IX_Agents_Name\" ON \"Agents\" (\"Name\")"
+   ]
+  },
+  {
+   "name": "Approvals",
+   "createSql": "CREATE TABLE \"Approvals\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_Approvals\" PRIMARY KEY,\n    \"TaskId\" TEXT NOT NULL,\n    \"Tool\" TEXT NOT NULL,\n    \"ArgsJson\" TEXT NOT NULL,\n    \"ArgsHash\" TEXT NOT NULL,\n    \"Status\" TEXT NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    \"ExpiresAt\" TEXT NOT NULL,\n    \"DecidedAt\" TEXT NULL,\n    \"DecidedBy\" TEXT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "TaskId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Tool",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ArgsJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ArgsHash",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Status",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ExpiresAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "DecidedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "DecidedBy",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_Approvals_Status\" ON \"Approvals\" (\"Status\")"
+   ]
+  },
+  {
+   "name": "Blocker",
+   "createSql": "CREATE TABLE \"Blocker\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_Blocker\" PRIMARY KEY,\n    \"ProjectId\" TEXT NOT NULL,\n    \"NodeId\" TEXT NOT NULL,\n    \"Category\" TEXT NOT NULL,\n    \"Severity\" TEXT NOT NULL,\n    \"Description\" TEXT NOT NULL,\n    \"Status\" TEXT NOT NULL,\n    \"ResolutionCriteria\" TEXT NOT NULL,\n    \"ResolutionNote\" TEXT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    \"ResolvedAt\" TEXT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "ProjectId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "NodeId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Category",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Severity",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Description",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Status",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ResolutionCriteria",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ResolutionNote",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ResolvedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_Blocker_NodeId\" ON \"Blocker\" (\"NodeId\")",
+    "CREATE INDEX \"IX_Blocker_ProjectId\" ON \"Blocker\" (\"ProjectId\")"
+   ]
+  },
+  {
+   "name": "BlockerEvidence",
+   "createSql": "CREATE TABLE \"BlockerEvidence\" (\n    \"BlockerId\" TEXT NOT NULL,\n    \"EvidenceId\" INTEGER NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    CONSTRAINT \"PK_BlockerEvidence\" PRIMARY KEY (\"BlockerId\", \"EvidenceId\")\n)",
+   "columns": [
+    {
+     "name": "BlockerId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "EvidenceId",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 2
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": []
+  },
+  {
+   "name": "DevelopmentNode",
+   "createSql": "CREATE TABLE \"DevelopmentNode\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_DevelopmentNode\" PRIMARY KEY,\n    \"ProjectId\" TEXT NOT NULL,\n    \"ParentNodeId\" TEXT NULL,\n    \"NodeType\" TEXT NOT NULL,\n    \"Name\" TEXT NOT NULL,\n    \"Description\" TEXT NOT NULL,\n    \"Priority\" INTEGER NOT NULL,\n    \"Deferred\" INTEGER NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    \"UpdatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "ProjectId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ParentNodeId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "NodeType",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Name",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Description",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Priority",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Deferred",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "UpdatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_DevelopmentNode_ProjectId_ParentNodeId\" ON \"DevelopmentNode\" (\"ProjectId\", \"ParentNodeId\")"
+   ]
+  },
+  {
+   "name": "DocReview",
+   "createSql": "CREATE TABLE \"DocReview\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_DocReview\" PRIMARY KEY,\n    \"Title\" TEXT NOT NULL,\n    \"Brief\" TEXT NOT NULL,\n    \"DrafterModel\" TEXT NOT NULL,\n    \"ReviewerModel\" TEXT NOT NULL,\n    \"Status\" TEXT NOT NULL,\n    \"Phase\" TEXT NOT NULL,\n    \"Round\" INTEGER NOT NULL,\n    \"MaxRounds\" INTEGER NOT NULL,\n    \"Summary\" TEXT NOT NULL,\n    \"Error\" TEXT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    \"UpdatedAt\" TEXT NOT NULL,\n    \"ApprovedAt\" TEXT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "Title",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Brief",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "DrafterModel",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewerModel",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Status",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Phase",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Round",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "MaxRounds",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Summary",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Error",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "UpdatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ApprovedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": []
+  },
+  {
+   "name": "DocReviewDocument",
+   "createSql": "CREATE TABLE \"DocReviewDocument\" (\n    \"Id\" INTEGER NOT NULL CONSTRAINT \"PK_DocReviewDocument\" PRIMARY KEY AUTOINCREMENT,\n    \"ReviewId\" TEXT NOT NULL,\n    \"Name\" TEXT NOT NULL,\n    \"Version\" INTEGER NOT NULL,\n    \"Content\" TEXT NOT NULL,\n    \"Source\" TEXT NOT NULL,\n    \"Round\" INTEGER NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "ReviewId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Name",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Version",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Content",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Source",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Round",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX \"IX_DocReviewDocument_ReviewId_Name_Version\" ON \"DocReviewDocument\" (\"ReviewId\", \"Name\", \"Version\")"
+   ]
+  },
+  {
+   "name": "DocReviewQuestion",
+   "createSql": "CREATE TABLE \"DocReviewQuestion\" (\n    \"Id\" INTEGER NOT NULL CONSTRAINT \"PK_DocReviewQuestion\" PRIMARY KEY AUTOINCREMENT,\n    \"ReviewId\" TEXT NOT NULL,\n    \"Round\" INTEGER NOT NULL,\n    \"Number\" INTEGER NOT NULL,\n    \"Text\" TEXT NOT NULL,\n    \"Status\" TEXT NOT NULL,\n    \"Document\" TEXT NULL,\n    \"Quote\" TEXT NULL,\n    \"Answer\" TEXT NULL,\n    \"Gap\" TEXT NULL,\n    \"QuoteRejected\" INTEGER NOT NULL,\n    \"OwnerAnswer\" TEXT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "ReviewId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Round",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Number",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Text",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Status",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Document",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Quote",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Answer",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Gap",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "QuoteRejected",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "OwnerAnswer",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_DocReviewQuestion_ReviewId_Round\" ON \"DocReviewQuestion\" (\"ReviewId\", \"Round\")"
+   ]
+  },
+  {
+   "name": "DocReviewStep",
+   "createSql": "CREATE TABLE \"DocReviewStep\" (\n    \"Id\" INTEGER NOT NULL CONSTRAINT \"PK_DocReviewStep\" PRIMARY KEY AUTOINCREMENT,\n    \"ReviewId\" TEXT NOT NULL,\n    \"Round\" INTEGER NOT NULL,\n    \"Phase\" TEXT NOT NULL,\n    \"Model\" TEXT NOT NULL,\n    \"StartedAt\" TEXT NOT NULL,\n    \"FinishedAt\" TEXT NULL,\n    \"Ok\" INTEGER NULL,\n    \"Outcome\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "ReviewId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Round",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Phase",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Model",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "StartedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "FinishedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Ok",
+     "type": "INTEGER",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Outcome",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_DocReviewStep_ReviewId\" ON \"DocReviewStep\" (\"ReviewId\")"
+   ]
+  },
+  {
+   "name": "Evidence",
+   "createSql": "CREATE TABLE \"Evidence\" (\n    \"Id\" INTEGER NOT NULL CONSTRAINT \"PK_Evidence\" PRIMARY KEY,\n    \"TaskId\" TEXT NULL,\n    \"Kind\" TEXT NOT NULL,\n    \"Type\" TEXT NOT NULL,\n    \"DataJson\" TEXT NOT NULL,\n    \"At\" TEXT NOT NULL,\n    \"PrevHash\" TEXT NOT NULL,\n    \"Hash\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "TaskId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Kind",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Type",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "DataJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "At",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "PrevHash",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Hash",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_Evidence_TaskId\" ON \"Evidence\" (\"TaskId\")"
+   ]
+  },
+  {
+   "name": "McpServer",
+   "createSql": "CREATE TABLE \"McpServer\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_McpServer\" PRIMARY KEY,\n    \"Name\" TEXT NOT NULL,\n    \"Description\" TEXT NOT NULL,\n    \"Transport\" TEXT NOT NULL,\n    \"Image\" TEXT NOT NULL,\n    \"CommandJson\" TEXT NOT NULL,\n    \"EnvJson\" TEXT NOT NULL,\n    \"MemoryMb\" INTEGER NOT NULL,\n    \"Cpus\" REAL NOT NULL,\n    \"CallTimeoutSeconds\" INTEGER NOT NULL,\n    \"MaxResultChars\" INTEGER NOT NULL,\n    \"Status\" TEXT NOT NULL,\n    \"ImageId\" TEXT NULL,\n    \"ManifestSha\" TEXT NULL,\n    \"ApprovedAt\" TEXT NULL,\n    \"StatusReason\" TEXT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "Name",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Description",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Transport",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Image",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CommandJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "EnvJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "MemoryMb",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Cpus",
+     "type": "REAL",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CallTimeoutSeconds",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "MaxResultChars",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Status",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ImageId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ManifestSha",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ApprovedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "StatusReason",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX \"IX_McpServer_Name\" ON \"McpServer\" (\"Name\")"
+   ]
+  },
+  {
+   "name": "McpToolPin",
+   "createSql": "CREATE TABLE \"McpToolPin\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_McpToolPin\" PRIMARY KEY,\n    \"ServerId\" TEXT NOT NULL,\n    \"RemoteName\" TEXT NOT NULL,\n    \"ToolName\" TEXT NOT NULL,\n    \"Description\" TEXT NOT NULL,\n    \"SchemaJson\" TEXT NOT NULL,\n    \"Risk\" TEXT NOT NULL,\n    \"AutoAllow\" INTEGER NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "ServerId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "RemoteName",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ToolName",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Description",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "SchemaJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Risk",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "AutoAllow",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_McpToolPin_ServerId\" ON \"McpToolPin\" (\"ServerId\")",
+    "CREATE UNIQUE INDEX \"IX_McpToolPin_ToolName\" ON \"McpToolPin\" (\"ToolName\")"
+   ]
+  },
+  {
+   "name": "Messages",
+   "createSql": "CREATE TABLE \"Messages\" (\n    \"Id\" INTEGER NOT NULL CONSTRAINT \"PK_Messages\" PRIMARY KEY AUTOINCREMENT,\n    \"SessionId\" TEXT NOT NULL,\n    \"TaskId\" TEXT NULL,\n    \"Role\" TEXT NOT NULL,\n    \"Content\" TEXT NOT NULL,\n    \"ToolCallsJson\" TEXT NULL,\n    \"ToolName\" TEXT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "SessionId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "TaskId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Role",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Content",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ToolCallsJson",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ToolName",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_Messages_SessionId_Id\" ON \"Messages\" (\"SessionId\", \"Id\")"
+   ]
+  },
+  {
+   "name": "NodeDependency",
+   "createSql": "CREATE TABLE \"NodeDependency\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_NodeDependency\" PRIMARY KEY,\n    \"ProjectId\" TEXT NOT NULL,\n    \"PredecessorNodeId\" TEXT NOT NULL,\n    \"SuccessorNodeId\" TEXT NOT NULL,\n    \"DependencyType\" TEXT NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "ProjectId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "PredecessorNodeId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "SuccessorNodeId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "DependencyType",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX \"IX_NodeDependency_PredecessorNodeId_SuccessorNodeId\" ON \"NodeDependency\" (\"PredecessorNodeId\", \"SuccessorNodeId\")",
+    "CREATE INDEX \"IX_NodeDependency_ProjectId\" ON \"NodeDependency\" (\"ProjectId\")"
+   ]
+  },
+  {
+   "name": "Project",
+   "createSql": "CREATE TABLE \"Project\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_Project\" PRIMARY KEY,\n    \"Name\" TEXT NOT NULL,\n    \"RepoPath\" TEXT NOT NULL,\n    \"BaseRef\" TEXT NOT NULL,\n    \"VerifyProfile\" TEXT NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "Name",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "RepoPath",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "BaseRef",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "VerifyProfile",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": []
+  },
+  {
+   "name": "PublishedAgent",
+   "createSql": "CREATE TABLE \"PublishedAgent\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_PublishedAgent\" PRIMARY KEY,\n    \"ToolName\" TEXT NOT NULL,\n    \"Description\" TEXT NOT NULL,\n    \"AgentId\" TEXT NOT NULL,\n    \"Enabled\" INTEGER NOT NULL,\n    \"MaxInputChars\" INTEGER NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    \"UpdatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "ToolName",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Description",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "AgentId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Enabled",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "MaxInputChars",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "UpdatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX \"IX_PublishedAgent_ToolName\" ON \"PublishedAgent\" (\"ToolName\")"
+   ]
+  },
+  {
+   "name": "Schedule",
+   "createSql": "CREATE TABLE \"Schedule\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_Schedule\" PRIMARY KEY,\n    \"Name\" TEXT NOT NULL,\n    \"AgentId\" TEXT NOT NULL,\n    \"WorkspaceId\" TEXT NOT NULL,\n    \"Prompt\" TEXT NOT NULL,\n    \"IntervalMinutes\" INTEGER NOT NULL,\n    \"Enabled\" INTEGER NOT NULL,\n    \"NextRunAt\" TEXT NOT NULL,\n    \"LastRunAt\" TEXT NULL,\n    \"LastTaskId\" TEXT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "Name",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "AgentId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "WorkspaceId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Prompt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "IntervalMinutes",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Enabled",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "NextRunAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "LastRunAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "LastTaskId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": []
+  },
+  {
+   "name": "Sessions",
+   "createSql": "CREATE TABLE \"Sessions\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_Sessions\" PRIMARY KEY,\n    \"AgentId\" TEXT NOT NULL,\n    \"Title\" TEXT NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "AgentId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Title",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": []
+  },
+  {
+   "name": "Tasks",
+   "createSql": "CREATE TABLE \"Tasks\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_Tasks\" PRIMARY KEY,\n    \"SessionId\" TEXT NOT NULL,\n    \"AgentId\" TEXT NOT NULL,\n    \"WorkspaceId\" TEXT NOT NULL,\n    \"Kind\" TEXT NOT NULL,\n    \"Prompt\" TEXT NOT NULL,\n    \"WriteRootsJson\" TEXT NOT NULL,\n    \"WorkItemId\" TEXT NULL,\n    \"Status\" TEXT NOT NULL,\n    \"Result\" TEXT NULL,\n    \"Error\" TEXT NULL,\n    \"Iterations\" INTEGER NOT NULL,\n    \"ToolCalls\" INTEGER NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    \"StartedAt\" TEXT NULL,\n    \"FinishedAt\" TEXT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "SessionId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "AgentId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "WorkspaceId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Kind",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Prompt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "WriteRootsJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "WorkItemId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Status",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Result",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Error",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Iterations",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ToolCalls",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "StartedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "FinishedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_Tasks_SessionId\" ON \"Tasks\" (\"SessionId\")",
+    "CREATE INDEX \"IX_Tasks_Status\" ON \"Tasks\" (\"Status\")"
+   ]
+  },
+  {
+   "name": "Team",
+   "createSql": "CREATE TABLE \"Team\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_Team\" PRIMARY KEY,\n    \"Name\" TEXT NOT NULL,\n    \"Description\" TEXT NOT NULL,\n    \"DeveloperAgentId\" TEXT NOT NULL,\n    \"ReviewerAgentIdsJson\" TEXT NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "Name",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Description",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "DeveloperAgentId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewerAgentIdsJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": []
+  },
+  {
+   "name": "WikiPage",
+   "createSql": "CREATE TABLE \"WikiPage\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_WikiPage\" PRIMARY KEY,\n    \"AgentId\" TEXT NOT NULL,\n    \"Path\" TEXT NOT NULL,\n    \"Title\" TEXT NOT NULL,\n    \"Summary\" TEXT NOT NULL,\n    \"Content\" TEXT NOT NULL,\n    \"Sha\" TEXT NOT NULL,\n    \"Chars\" INTEGER NOT NULL,\n    \"Version\" INTEGER NOT NULL,\n    \"UpdatedBy\" TEXT NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    \"UpdatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "AgentId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Path",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Title",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Summary",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Content",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Sha",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Chars",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Version",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "UpdatedBy",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "UpdatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX \"IX_WikiPage_AgentId_Path\" ON \"WikiPage\" (\"AgentId\", \"Path\")"
+   ]
+  },
+  {
+   "name": "WikiRevision",
+   "createSql": "CREATE TABLE \"WikiRevision\" (\n    \"Id\" INTEGER NOT NULL CONSTRAINT \"PK_WikiRevision\" PRIMARY KEY AUTOINCREMENT,\n    \"PageId\" TEXT NOT NULL,\n    \"Version\" INTEGER NOT NULL,\n    \"Title\" TEXT NOT NULL,\n    \"Summary\" TEXT NOT NULL,\n    \"Content\" TEXT NOT NULL,\n    \"Sha\" TEXT NOT NULL,\n    \"UpdatedBy\" TEXT NOT NULL,\n    \"UpdatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "PageId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Version",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Title",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Summary",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Content",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Sha",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "UpdatedBy",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "UpdatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX \"IX_WikiRevision_PageId_Version\" ON \"WikiRevision\" (\"PageId\", \"Version\")"
+   ]
+  },
+  {
+   "name": "WorkItem",
+   "createSql": "CREATE TABLE \"WorkItem\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_WorkItem\" PRIMARY KEY,\n    \"ProjectId\" TEXT NOT NULL,\n    \"Title\" TEXT NOT NULL,\n    \"Prompt\" TEXT NOT NULL,\n    \"WriteRootsJson\" TEXT NOT NULL,\n    \"Branch\" TEXT NOT NULL,\n    \"WorktreePath\" TEXT NOT NULL,\n    \"BaseCommit\" TEXT NOT NULL,\n    \"DeveloperWorkspaceId\" TEXT NOT NULL,\n    \"ReviewerWorkspaceId\" TEXT NOT NULL,\n    \"DeveloperAgentId\" TEXT NULL,\n    \"ReviewerAgentId\" TEXT NULL,\n    \"TeamId\" TEXT NULL,\n    \"ReviewerChainJson\" TEXT NULL,\n    \"ReviewsJson\" TEXT NULL,\n    \"DeveloperTaskId\" TEXT NULL,\n    \"ReviewerTaskId\" TEXT NULL,\n    \"Status\" TEXT NOT NULL,\n    \"Note\" TEXT NULL,\n    \"VerificationJson\" TEXT NULL,\n    \"VerificationPassed\" INTEGER NULL,\n    \"VerifiedDiffSha\" TEXT NULL,\n    \"ReviewVerdict\" TEXT NULL,\n    \"ReviewSummary\" TEXT NULL,\n    \"ReviewFindings\" TEXT NULL,\n    \"ReviewedDiffSha\" TEXT NULL,\n    \"AuditJson\" TEXT NULL,\n    \"AuditPassed\" INTEGER NULL,\n    \"AuditedDiffSha\" TEXT NULL,\n    \"OwnerDecision\" TEXT NULL,\n    \"OwnerNote\" TEXT NULL,\n    \"AcceptedDiffSha\" TEXT NULL,\n    \"NodeId\" TEXT NULL,\n    \"CompletedCommit\" TEXT NULL,\n    \"CompletedAt\" TEXT NULL,\n    \"CompletionMethod\" TEXT NULL,\n    \"CreatedAt\" TEXT NOT NULL,\n    \"UpdatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "ProjectId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Title",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Prompt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "WriteRootsJson",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Branch",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "WorktreePath",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "BaseCommit",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "DeveloperWorkspaceId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewerWorkspaceId",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "DeveloperAgentId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewerAgentId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "TeamId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewerChainJson",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewsJson",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "DeveloperTaskId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewerTaskId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Status",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Note",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "VerificationJson",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "VerificationPassed",
+     "type": "INTEGER",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "VerifiedDiffSha",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewVerdict",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewSummary",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewFindings",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReviewedDiffSha",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "AuditJson",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "AuditPassed",
+     "type": "INTEGER",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "AuditedDiffSha",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "OwnerDecision",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "OwnerNote",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "AcceptedDiffSha",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "NodeId",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CompletedCommit",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CompletedAt",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CompletionMethod",
+     "type": "TEXT",
+     "notnull": false,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "UpdatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": []
+  },
+  {
+   "name": "Workspaces",
+   "createSql": "CREATE TABLE \"Workspaces\" (\n    \"Id\" TEXT NOT NULL CONSTRAINT \"PK_Workspaces\" PRIMARY KEY,\n    \"Name\" TEXT NOT NULL,\n    \"RootPath\" TEXT NOT NULL,\n    \"Kind\" TEXT NOT NULL,\n    \"ReadOnly\" INTEGER NOT NULL,\n    \"CreatedAt\" TEXT NOT NULL\n)",
+   "columns": [
+    {
+     "name": "Id",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "Name",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "RootPath",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "Kind",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "ReadOnly",
+     "type": "INTEGER",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "CreatedAt",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    }
+   ],
+   "indexes": []
+  }
+ ]
+}

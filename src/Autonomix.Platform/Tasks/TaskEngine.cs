@@ -47,18 +47,28 @@ public sealed class TaskEngine : BackgroundService
     public async Task RecoverAsync(CancellationToken ct)
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
-        var stuck = await db.Tasks.Where(t => t.Status == AgentTaskStatus.Running || t.Status == AgentTaskStatus.WaitingApproval)
-            .Select(t => t.Id).ToListAsync(ct);
+        List<string> stuck;
+        await using (var q = await _factory.CreateDbContextAsync(ct))
+            stuck = await q.Tasks.Where(t => t.Status == AgentTaskStatus.Running || t.Status == AgentTaskStatus.WaitingApproval)
+                .Select(t => t.Id).ToListAsync(ct);
         foreach (var id in stuck)
         {
-            await db.Tasks.Where(t => t.Id == id).ExecuteUpdateAsync(s => s
-                .SetProperty(t => t.Status, AgentTaskStatus.Interrupted)
-                .SetProperty(t => t.Error, "the platform stopped while this task was running")
-                .SetProperty(t => t.FinishedAt, DateTime.UtcNow), ct);
-            await _evidence.AppendAsync(EvidenceKind.Observed, "task_interrupted_by_restart", id, new { }, ct);
+            // Each task and its record are one save; one that fails is logged by id and the others still go on.
+            try
+            {
+                await using var one = await _factory.CreateDbContextAsync(ct);
+                var t = await one.Tasks.FirstOrDefaultAsync(x => x.Id == id && (x.Status == AgentTaskStatus.Running || x.Status == AgentTaskStatus.WaitingApproval), ct);
+                if (t == null) continue;
+                t.Status = AgentTaskStatus.Interrupted;
+                t.Error = "the platform stopped while this task was running";
+                t.FinishedAt = DateTime.UtcNow;
+                await _evidence.SaveWithEvidenceAsync(one, EvidenceKind.Observed, "task_interrupted_by_restart", id, new { }, ct);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { _log.LogError(ex, "task {TaskId} could not be marked interrupted at startup; it stays as it is and is retried at the next start", id); }
         }
-        await db.Approvals.Where(a => a.Status == ApprovalStatus.Pending || a.Status == ApprovalStatus.Approved)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, ApprovalStatus.Expired), ct);
+        await _sp.GetRequiredService<Autonomix.Platform.Approvals.ApprovalService>()
+            .ExpireOpenAfterRestartAsync(ct, (id, ex) => _log.LogError(ex, "approval {ApprovalId} could not be expired at startup; it is retried at the next start", id));
 
         foreach (var id in await db.Tasks.Where(t => t.Status == AgentTaskStatus.Queued).OrderBy(t => t.CreatedAt).Select(t => t.Id).ToListAsync(ct))
             _queue.Enqueue(id);

@@ -62,6 +62,7 @@ public class TaskGraphStoreTests
             // Turn it into a database from before the task graph.
             foreach (var t in Tables) await db.Database.ExecuteSqlRawAsync($"DROP TABLE \"{t}\"");
             foreach (var c in Columns) await db.Database.ExecuteSqlRawAsync($"ALTER TABLE \"WorkItem\" DROP COLUMN \"{c}\"");
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 0");   // from before there was a version
         }
 
         await DbBootstrap.EnsureCreatedAsync(h.Get<IDbContextFactory<AutonomixDb>>());
@@ -76,7 +77,7 @@ public class TaskGraphStoreTests
         }
         Assert.True((await h.Get<EvidenceService>().VerifyChainAsync()).Ok);
 
-        // Two copies are made (before the tables, then before the columns). Rollback by restore must use the first.
+        // One copy before each step (to version 1, then to version 2). Rollback by restore uses the first, the old database.
         var backups = Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Order(StringComparer.Ordinal).ToList();
         Assert.Equal(2, backups.Count);
         Assert.Empty((await TablesAsync(backups[0])).Intersect(Tables));
@@ -98,9 +99,11 @@ public class TaskGraphStoreTests
             foreach (var t in Tables) await db.Database.ExecuteSqlRawAsync($"DROP TABLE \"{t}\"");
             // An index of the same name elsewhere makes a late CREATE INDEX fail, after its table was created.
             await db.Database.ExecuteSqlRawAsync("CREATE INDEX \"IX_NodeDependency_ProjectId\" ON \"Project\" (\"Name\")");
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 0");
         }
 
-        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => DbBootstrap.EnsureCreatedAsync(factory));
+        var failure = await Assert.ThrowsAsync<SchemaUpgradeException>(() => DbBootstrap.EnsureCreatedAsync(factory));
+        Assert.IsType<Microsoft.Data.Sqlite.SqliteException>(failure.InnerException);
         Assert.Empty((await TablesAsync(file)).Intersect(Tables));
 
         await using (var db = await Db(h)) await db.Database.ExecuteSqlRawAsync("DROP INDEX \"IX_NodeDependency_ProjectId\"");

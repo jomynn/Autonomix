@@ -1,4 +1,5 @@
 using Autonomix.Api;
+using Microsoft.AspNetCore.Builder;
 
 // Used by the container HEALTHCHECK: ask this machine's own API whether it is up, then exit.
 if (args.Contains("--healthcheck"))
@@ -11,8 +12,25 @@ if (args.Contains("--healthcheck"))
     catch (Exception) { return 1; }
 }
 
-var app = ApiApp.Build(args);
-await ApiApp.InitialiseAsync(app);
+// Export and verify of the evidence checkpoint: read-only, no instance lock, so they work while the app runs.
+if (EvidenceCli.Handles(args)) return await EvidenceCli.RunAsync(args, Console.Out, Console.Error);
+
+WebApplication app;
+try { app = ApiApp.Build(args); }
+catch (InstanceLockException e) { Console.Error.WriteLine(e.Message); return InstanceLock.ExitCode; }
+try { await ApiApp.InitialiseAsync(app); }
+catch (Autonomix.Platform.Persistence.SchemaTooNewException e)
+{
+    Console.Error.WriteLine(e.Message);
+    await app.DisposeAsync();   // releases the instance lock
+    return Autonomix.Platform.Persistence.SchemaTooNewException.ExitCode;
+}
+catch (Autonomix.Platform.Persistence.SchemaUpgradeException e)
+{
+    Console.Error.WriteLine(e.Message);
+    await app.DisposeAsync();
+    return Autonomix.Platform.Persistence.SchemaUpgradeException.ExitCode;
+}
 await app.RunAsync();
 return 0;
 

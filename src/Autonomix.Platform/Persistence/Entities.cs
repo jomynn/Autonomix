@@ -126,6 +126,7 @@ public sealed class Approval : IEntity
     /// <summary>SHA-256 over task, workspace, tool and canonical arguments. The approval is valid for this hash only.</summary>
     public string ArgsHash { get; set; } = "";
     [StrictText(ApprovalStatus.Unrecognized)]
+    [System.ComponentModel.DataAnnotations.ConcurrencyCheck]
     public ApprovalStatus Status { get; set; } = ApprovalStatus.Pending;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime ExpiresAt { get; set; }

@@ -100,104 +100,145 @@ public sealed class AutonomixDb : DbContext
     }
 }
 
+/// <summary>An upgrade step failed. The database was left at the version before it.</summary>
+public sealed class SchemaUpgradeException(string message, Exception inner) : Exception(message, inner)
+{
+    public const int ExitCode = 5;
+}
+
+/// <summary>Points where a test can stop the work, as a kill would. Never set in production.</summary>
+public sealed record UpgradeOptions
+{
+    /// <summary>Called with the finished temporary copy, before it is renamed to its real name.</summary>
+    public Action<string>? BeforeBackupRename { get; init; }
+    /// <summary>Called inside the transaction that creates a new database, after the tables exist and before the version is set and committed.</summary>
+    public Action? BeforeCreateCommit { get; init; }
+}
+
 public static class DbBootstrap
 {
     /// <summary>
-    /// Creates the schema if missing and switches SQLite to WAL. There are no migrations in the MVP, but a database made by an earlier
-    /// version is upgraded in one narrow way: columns the model has and the table lacks are ADDED (nullable columns only).
-    /// Nothing is dropped, renamed, rewritten or deleted. A consistent copy of the database is made first.
+    /// Opens the database for use. Order matters. First the stored version is read, through SQLite, read-only, before anything is
+    /// created or changed and before the journal mode is touched: a database from a newer build is refused and left byte for byte as it
+    /// was. A new database is created from the model and stamped with the current version in ONE transaction, so a kill cannot leave
+    /// tables without a version. A database at an older version (a database with no version is the legacy version, 0) goes through the
+    /// numbered steps, oldest first. A copy is made before each step, and the step and the new version are written in one transaction,
+    /// so a step that fails changes nothing and is reported as <see cref="SchemaUpgradeException"/>. A database already at the
+    /// current version is not "repaired": an unexpected shape there is a defect to look at, not something to fix by guessing.
     /// </summary>
-    public static async Task EnsureCreatedAsync(IDbContextFactory<AutonomixDb> factory, CancellationToken ct = default)
+    public static Task EnsureCreatedAsync(IDbContextFactory<AutonomixDb> factory, CancellationToken ct = default) =>
+        EnsureCreatedAsync(factory, SchemaSteps.All, null, ct);
+
+    public static Task EnsureCreatedAsync(IDbContextFactory<AutonomixDb> factory, IReadOnlyList<SchemaStep> steps, CancellationToken ct = default) =>
+        EnsureCreatedAsync(factory, steps, null, ct);
+
+    public static async Task EnsureCreatedAsync(IDbContextFactory<AutonomixDb> factory, IReadOnlyList<SchemaStep> steps, UpgradeOptions? options, CancellationToken ct = default)
     {
+        var current = steps.Count == 0 ? 0 : steps.Max(s => s.To);
         await using var db = await factory.CreateDbContextAsync(ct);
-        await db.Database.EnsureCreatedAsync(ct);
-        await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
-        await AddMissingTablesAsync(db, ct);
-        await AddMissingColumnsAsync(db, ct);
-    }
-
-    /// <summary>Creates tables (and their indexes) that the model has and an older database lacks. Existing tables are never touched.</summary>
-    public static async Task<List<string>> AddMissingTablesAsync(AutonomixDb db, CancellationToken ct = default)
-    {
         var conn = db.Database.GetDbConnection();
-        if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync(ct);
-        var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table'";
-            await using var r = await cmd.ExecuteReaderAsync(ct);
-            while (await r.ReadAsync(ct)) have.Add(r.GetString(0));
-        }
-        var missing = db.Model.GetEntityTypes().Select(e => e.GetTableName()).Where(t => t != null && !have.Contains(t!)).Select(t => t!).Distinct().ToList();
-        if (missing.Count == 0) return [];
+        var file = conn.DataSource;
 
-        await BackupAsync(conn, ct);
-        var script = db.Database.GenerateCreateScript();
-        // All or nothing: a table left without its indexes would be taken as present at the next start and never get them.
-        await using var tx = await conn.BeginTransactionAsync(ct);
-        foreach (var raw in System.Text.RegularExpressions.Regex.Split(script, ";\\s*\\r?\\n"))
+        var (found, tables) = SchemaVersion.Inspect(file);
+        if (found > current) throw new SchemaTooNewException(file, found, current);
+        DeleteStalePartialCopies(file);
+
+        if (tables == 0)
         {
-            var stmt = raw.Trim();
-            if (!stmt.StartsWith("CREATE ", StringComparison.OrdinalIgnoreCase)) continue;
-            var isTable = stmt.StartsWith("CREATE TABLE", StringComparison.OrdinalIgnoreCase);
-            var m = isTable
-                ? System.Text.RegularExpressions.Regex.Match(stmt, "^CREATE TABLE (?:IF NOT EXISTS )?\"([^\"]+)\"")
-                : System.Text.RegularExpressions.Regex.Match(stmt, "^CREATE (?:UNIQUE )?INDEX (?:IF NOT EXISTS )?\"[^\"]+\" ON \"([^\"]+)\"");
-            if (!m.Success || !missing.Contains(m.Groups[1].Value, StringComparer.OrdinalIgnoreCase)) continue;
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = stmt;
-            cmd.Transaction = tx;
-            await cmd.ExecuteNonQueryAsync(ct);
+            await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);   // on an empty file: a kill after this leaves it empty, which is still "new"
+            if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync(ct);
+            await using var tx = await conn.BeginTransactionAsync(ct);
+            try
+            {
+                foreach (var raw in System.Text.RegularExpressions.Regex.Split(db.Database.GenerateCreateScript(), ";\\s*\\r?\\n"))
+                {
+                    var stmt = raw.Trim().TrimEnd(';');
+                    if (stmt.Length == 0) continue;
+                    await using var cmd = conn.CreateCommand();
+                    cmd.Transaction = tx;
+                    cmd.CommandText = stmt;
+                    await cmd.ExecuteNonQueryAsync(ct);
+                }
+                Autonomix.Platform.Evidence.CheckpointBaseline.ForNewDatabase(Path.GetDirectoryName(Path.GetFullPath(file))!);   // the file first, then the version
+                options?.BeforeCreateCommit?.Invoke();
+                await using var stamp = conn.CreateCommand();
+                stamp.Transaction = tx;
+                stamp.CommandText = $"PRAGMA user_version = {current}";
+                await stamp.ExecuteNonQueryAsync(ct);
+                await tx.CommitAsync(ct);
+            }
+            catch
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+            return;
         }
-        await tx.CommitAsync(ct);
-        return missing;
+
+        await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        foreach (var step in steps.Where(s => s.To > found).OrderBy(s => s.To))
+        {
+            var from = (int)SchemaVersion.Inspect(file).Version;
+            string? attempt = null;
+            try
+            {
+                if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync(ct);
+                attempt = await BackupAsync(conn, from, options, ct);   // VACUUM cannot run inside a transaction
+                await using var tx = await conn.BeginTransactionAsync(ct);
+                try
+                {
+                    step.Apply(conn, tx);
+                    await using var stamp = conn.CreateCommand();
+                    stamp.Transaction = tx;
+                    stamp.CommandText = $"PRAGMA user_version = {step.To}";
+                    await stamp.ExecuteNonQueryAsync(ct);
+                    await tx.CommitAsync(ct);
+                }
+                catch
+                {
+                    await tx.RollbackAsync(CancellationToken.None);
+                    throw;
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                throw new SchemaUpgradeException(
+                    $"The upgrade from schema version {from} to {step.To} failed: {e.Message} The database was left at version {from} and nothing was changed" +
+                    (attempt == null ? "." : $"; the copy made before the step is {attempt}."), e);
+            }
+            // The step is done: its copy becomes a permanent one. A copy from a step that failed keeps the ".attempt" name and is replaced, never added to.
+            File.Move(attempt, $"{file}.before-upgrade-v{from}-{DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture)}");
+        }
     }
 
-    private static async Task BackupAsync(System.Data.Common.DbConnection conn, CancellationToken ct)
+    private static void DeleteStalePartialCopies(string file)
+    {
+        var dir = Path.GetDirectoryName(file);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+        foreach (var f in Directory.GetFiles(dir, Path.GetFileName(file) + ".partial-*")) { try { File.Delete(f); } catch (IOException) { } }
+    }
+
+    /// <summary>
+    /// A copy of the database before a step. It is written under a temporary name and renamed only when complete, so a partial file is never
+    /// presented as a copy. While an upgrade keeps failing there is one copy per source version ("...before-upgrade-v0.attempt"), replaced
+    /// by a fresh one each time, so repeated starts cannot fill the disk. When the step succeeds the copy is renamed and kept for good.
+    /// </summary>
+    private static async Task<string> BackupAsync(System.Data.Common.DbConnection conn, int from, UpgradeOptions? options, CancellationToken ct)
     {
         var file = conn.DataSource;
-        if (string.IsNullOrEmpty(file) || !File.Exists(file)) return;
-        var bak = $"{file}.before-upgrade-{DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture)}";
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = $"VACUUM INTO '{bak.Replace("'", "''")}'";
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
-
-    public static async Task<List<string>> AddMissingColumnsAsync(AutonomixDb db, CancellationToken ct = default)
-    {
-        var conn = db.Database.GetDbConnection();
-        if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync(ct);
-
-        var missing = new List<(string Table, string Column, string Type)>();
-        foreach (var et in db.Model.GetEntityTypes())
+        var attempt = $"{file}.before-upgrade-v{from}.attempt";
+        var temp = $"{file}.partial-{Guid.NewGuid():N}";
+        try
         {
-            var table = et.GetTableName();
-            if (table == null) continue;
-            var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             await using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = $"PRAGMA table_info(\"{table}\")";
-                await using var r = await cmd.ExecuteReaderAsync(ct);
-                while (await r.ReadAsync(ct)) have.Add(r.GetString(1));
+                cmd.CommandText = $"VACUUM INTO '{temp.Replace("'", "''")}'";
+                await cmd.ExecuteNonQueryAsync(ct);
             }
-            foreach (var prop in et.GetProperties())
-            {
-                var col = prop.GetColumnName();
-                if (have.Contains(col)) continue;
-                if (!prop.IsNullable)
-                    throw new InvalidOperationException($"The database is from an older version and lacks the required column {table}.{col}. Automatic upgrade only adds optional columns; keep a copy of data/autonomix.db and start with a new data folder.");
-                missing.Add((table, col, prop.GetColumnType()));
-            }
+            options?.BeforeBackupRename?.Invoke(temp);
+            File.Move(temp, attempt, overwrite: true);
         }
-        if (missing.Count == 0) return [];
-
-        await BackupAsync(conn, ct);
-        foreach (var (table, col, type) in missing)
-        {
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"ALTER TABLE \"{table}\" ADD COLUMN \"{col}\" {type} NULL";
-            await cmd.ExecuteNonQueryAsync(ct);
-        }
-        return missing.Select(m => $"{m.Table}.{m.Column}").ToList();
+        catch { try { File.Delete(temp); } catch (IOException) { } throw; }
+        return attempt;
     }
 }

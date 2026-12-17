@@ -36,6 +36,7 @@ scripts/run.sh
 |---|---|---|
 | `Urls` | `http://127.0.0.1:5199` | Listen address. A non-loopback address is refused at startup. |
 | `DataDir` | empty, `run.sh` uses `./data` | Database, Owner token, workspaces, worktrees, run snapshots. Never mounted into a container. |
+| `EvidenceCheckpointFlush` | `true` | Flush `evidence.checkpoint` to disk on every append (about 5 ms on a Mac, against 0.3 ms without). Off, a power loss can leave the file behind the database, which is allowed, or ahead of it, which looks like deleted records. |
 | `Ollama.BaseUrl` | `http://127.0.0.1:11434` | Must be loopback, or startup fails. |
 | `AllowCloud` | `false` | Master switch. Cloud providers are refused while it is off. |
 | `ContainerListen` | `false` | Lets the API listen on all interfaces, but only inside a container. Used by the Docker image; publish the port on the host's loopback address only. |
@@ -159,7 +160,7 @@ The folder is git-ignored. Back it up if you want to keep history; it can contai
 
 ### Upgrading and rolling back
 
-At start, a database from an older version gets the tables and optional columns it lacks. Nothing existing is dropped or rewritten. Before each of those two steps the database is copied to `autonomix.db.before-upgrade-<time>`, so one upgrade can leave two copies. **The earlier one is the database as it was before the upgrade.** Go by the file's modification time: the oldest copies may carry a different year format in their names.
+At start, a database from an older version goes through numbered upgrade steps (see [07-ARCHITECTURE.md](07-ARCHITECTURE.md)). Before each step the database is copied to `autonomix.db.before-upgrade-v<from>-<time>`, where `<from>` is the schema version the copy has. A copy named `...before-upgrade-v<from>.attempt` is a step that has not succeeded yet. Go by the version in the name and the file's time. A database from a newer build is refused (exit code 4) and a failed step exits with code 5 and changes nothing.
 
 This version also identifies a change by a hash of a patch with full object ids. A work item verified, reviewed or audited by an earlier version, and not yet decided, has a hash that no longer matches: verify it again (then review and audit) before accepting it.
 
@@ -167,6 +168,18 @@ There are two ways back to the previous version:
 
 1. **Keep the data.** Stop Autonomix and start the previous version on the same database. It ignores the added tables and columns.
 2. **Restore.** Stop Autonomix, delete `autonomix.db-wal` and `autonomix.db-shm` if present, copy the earlier `before-upgrade` file over `autonomix.db`, and start the previous version. Everything recorded after the upgrade is lost.
+
+### Restoring a before-upgrade copy (and the evidence checkpoint)
+
+The evidence checkpoint (`evidence.checkpoint`, see [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md)) remembers the end of the evidence log. A restored copy has an older, shorter log, so with the newer checkpoint still in place the next start would latch a permanent evidence failure. Restore in this order:
+
+1. Stop Autonomix.
+2. Put the copy in place as `autonomix.db`.
+3. Delete the old `autonomix.db-wal` and `autonomix.db-shm`.
+4. Move `evidence.checkpoint` aside. Keep it; do not delete it. It is the record of what the log held before the restore.
+5. Start the version that matches the copy. If it is this build (or a newer one), the next start takes a new baseline from the restored log.
+
+**Everything written after the copy was made is lost**, including the evidence records, work items and decisions. A baseline taken this way cannot rule out records removed before it, and the check says so. Builds from before the checkpoint existed ignore the file.
 
 ## Owner-managed settings (repository roots and workspace)
 

@@ -408,16 +408,15 @@ public partial class DeveloperWorkflowTests
 
         var factory = h.Get<IDbContextFactory<AutonomixDb>>();
         await using (var db = await factory.CreateDbContextAsync())
-        {   // simulate a database from before the columns existed
+        {   // simulate a database from before the columns existed: no stored version, and the columns gone
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"WorkItem\" DROP COLUMN \"DeveloperAgentId\"");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"WorkItem\" DROP COLUMN \"ReviewerAgentId\"");
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 0");
         }
-        await using (var db = await factory.CreateDbContextAsync())
-        {
-            var added = await DbBootstrap.AddMissingColumnsAsync(db);
-            Assert.Equal(new[] { "WorkItem.DeveloperAgentId", "WorkItem.ReviewerAgentId" }, added.OrderBy(x => x));
-            Assert.Empty(await DbBootstrap.AddMissingColumnsAsync(db));          // idempotent
-        }
+        await DbBootstrap.EnsureCreatedAsync(factory);
+        var backups = Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Length;
+        await DbBootstrap.EnsureCreatedAsync(factory);                                         // idempotent: nothing more to do
+        Assert.Equal(backups, Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Length);
         var back = await svc.GetAsync(wi.Id);
         Assert.Equal("keep me", back!.Title);
         Assert.Null(back.DeveloperAgentId);
@@ -532,12 +531,13 @@ public partial class DeveloperWorkflowTests
     {
         using var h = Host(new FakeProvider());
         var factory = h.Get<IDbContextFactory<AutonomixDb>>();
-        await using (var db = await factory.CreateDbContextAsync()) await db.Database.ExecuteSqlRawAsync("DROP TABLE \"Team\"");
         await using (var db = await factory.CreateDbContextAsync())
         {
-            Assert.Equal(new[] { "Team" }, await DbBootstrap.AddMissingTablesAsync(db));
-            Assert.Empty(await DbBootstrap.AddMissingTablesAsync(db));
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE \"Team\"");
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 0");   // a database from before there was a version
         }
+        await DbBootstrap.EnsureCreatedAsync(factory);
+        await DbBootstrap.EnsureCreatedAsync(factory);
         await using (var db = await factory.CreateDbContextAsync()) Assert.Empty(await db.Set<Team>().ToListAsync());   // usable again
         Assert.NotEmpty(Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*"));
     }

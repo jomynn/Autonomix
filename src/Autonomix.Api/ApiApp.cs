@@ -55,30 +55,42 @@ public static class ApiApp
         RequireLoopbackUrls(builder.Configuration["Urls"] ?? builder.Configuration["urls"] ?? "http://127.0.0.1:5199",
             opts.ContainerListen && Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true");
 
-        builder.Services.AddSingleton<MonitorService>();
-
-        builder.Services.ConfigureHttpJsonOptions(o =>
+        // The lock comes before anything that writes to the data folder (the Owner token below, the database, recovery). A refused instance
+        // changes nothing. The host owns the lock from here on and releases it when it is disposed.
+        var instanceLock = InstanceLock.Acquire(opts.DataDir);
+        CheckpointFile.RemoveStaleTemps(opts.DataDir);   // under the lock, so no writer can still be using one
+        try
         {
-            o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
-            o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
-        });
-        builder.Services.AddSignalR().AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
-        builder.Services.AddSingleton<IEventPublisher, HubEventPublisher>();
+            builder.Services.AddSingleton(_ => instanceLock);
 
-        var registry = new ModelRegistry();
-        registry.AddAssembly(DeveloperServices.Assembly);
-        builder.Services.AddAutonomixCore(registry);
-        builder.Services.AddAutonomixDeveloper();
-        builder.Services.AddSingleton(new OwnerToken(opts.DataDir));
-        builder.Services.AddSingleton<ApiProbe>();
-        builder.Services.AddSingleton<InsightsService>();
+            builder.Services.AddSingleton<MonitorService>();
 
-        var app = builder.Build();
-        Security.Use(app);
-        Endpoints.Map(app);
-        SettingsEndpoints.Map(app);
-        McpGatewayEndpoint.Map(app);
-        return app;
+            builder.Services.ConfigureHttpJsonOptions(o =>
+            {
+                o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+                o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+            });
+            builder.Services.AddSignalR().AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+            builder.Services.AddSingleton<IEventPublisher, HubEventPublisher>();
+
+            var registry = new ModelRegistry();
+            registry.AddAssembly(DeveloperServices.Assembly);
+            builder.Services.AddAutonomixCore(registry);
+            builder.Services.AddAutonomixDeveloper();
+            builder.Services.AddSingleton(new OwnerToken(opts.DataDir));
+            builder.Services.AddSingleton<ApiProbe>();
+            builder.Services.AddSingleton<InsightsService>();
+
+            var app = builder.Build();
+            Security.Use(app);
+            Endpoints.Map(app);
+            SettingsEndpoints.Map(app);
+            McpGatewayEndpoint.Map(app);
+            // Resolving it once makes the container the owner, so disposing the host releases the lock.
+            app.Services.GetRequiredService<InstanceLock>();
+            return app;
+        }
+        catch { instanceLock.Dispose(); throw; }
     }
 
     public static async Task InitialiseAsync(WebApplication app)
@@ -88,6 +100,14 @@ public static class ApiApp
         foreach (var r in opts.AllowedRepositoryRoots) Directory.CreateDirectory(r);
         await DbBootstrap.EnsureCreatedAsync(app.Services.GetRequiredService<IDbContextFactory<AutonomixDb>>());
         await app.Services.GetRequiredService<AgentService>().SeedDefaultsAsync();
+        // Under the instance lock, after the schema upgrade and before the task engine starts: a work item with no run behind it is
+        // given back to the Owner. A failure here is logged and retried at the next start; it must not stop the platform.
+        try
+        {
+            var moved = await app.Services.GetRequiredService<Autonomix.Developer.WorkItemService>().RecoverAfterRestartAsync();
+            if (moved > 0) app.Logger.LogWarning("{Count} work item(s) were left running by a stop of the platform and were marked Failed", moved);
+        }
+        catch (Exception e) { app.Logger.LogError(e, "work items could not be recovered after the restart; they will be checked again at the next start"); }
         app.Logger.LogInformation("Autonomix data folder: {Dir}", opts.DataDir);
         app.Logger.LogInformation("Owner token file: {File} (paste its contents into the UI; it is never shown in a page)",
             Path.Combine(opts.DataDir, TokenFileName));

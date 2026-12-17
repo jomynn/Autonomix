@@ -10,6 +10,7 @@ using Autonomix.Platform.Persistence;
 using Autonomix.Platform.Providers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Autonomix.Platform.Kickoff;
@@ -240,14 +241,36 @@ public sealed class DocReviewService
     private Task PublishAsync(DocReview r) =>
         _events.PublishAsync("docreview", new { r.Id, status = r.Status.ToString(), phase = r.Phase.ToString(), r.Round });
 
-    /// <summary>Marks reviews that were mid-step when the platform stopped. Nothing restarts on its own: the Owner presses Retry.</summary>
-    internal async Task MarkInterruptedAsync(CancellationToken ct)
+    /// <summary>
+    /// Marks reviews that were mid-step when the platform stopped. Nothing restarts on its own: the Owner presses Retry.
+    /// Each review and step is handled on its own: one that cannot be read or saved is reported to <paramref name="skipped"/> and left alone.
+    /// </summary>
+    internal async Task MarkInterruptedAsync(CancellationToken ct, Action<string, Exception>? skipped = null)
     {
-        await using var db = await _db.CreateDbContextAsync(ct);
-        var stuck = await db.Set<DocReview>().Where(r => r.Status == DocReviewStatus.Running).ToListAsync(ct);
-        foreach (var r in stuck) { r.Status = DocReviewStatus.Failed; r.Error = "interrupted when Autonomix stopped; press Retry to continue"; }
-        foreach (var s in await db.Set<DocReviewStep>().Where(s => s.FinishedAt == null).ToListAsync(ct)) { s.FinishedAt = DateTime.UtcNow; s.Ok = false; s.Outcome = "interrupted"; }
-        await db.SaveChangesAsync(ct);
+        List<string> reviews; List<long> steps;
+        await using (var db = await _db.CreateDbContextAsync(ct))
+        {
+            reviews = await db.Set<DocReview>().Where(r => r.Status == DocReviewStatus.Running).Select(r => r.Id).ToListAsync(ct);
+            steps = await db.Set<DocReviewStep>().Where(s => s.FinishedAt == null).Select(s => s.Id).ToListAsync(ct);
+        }
+        foreach (var id in reviews)
+            try
+            {
+                await using var db = await _db.CreateDbContextAsync(ct);
+                var r = await db.Set<DocReview>().FirstAsync(x => x.Id == id, ct);
+                r.Status = DocReviewStatus.Failed; r.Error = "interrupted when Autonomix stopped; press Retry to continue";
+                await db.SaveChangesAsync(ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException) { skipped?.Invoke("kickoff review " + id, e); }
+        foreach (var id in steps)
+            try
+            {
+                await using var db = await _db.CreateDbContextAsync(ct);
+                var s = await db.Set<DocReviewStep>().FirstAsync(x => x.Id == id, ct);
+                s.FinishedAt = DateTime.UtcNow; s.Ok = false; s.Outcome = "interrupted";
+                await db.SaveChangesAsync(ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException) { skipped?.Invoke("kickoff review step " + id, e); }
     }
 
     /// <summary>Runs a review until it needs the Owner, is ready, fails or is cancelled.</summary>
@@ -713,12 +736,12 @@ public sealed class DocReviewService
 }
 
 /// <summary>Runs queued reviews one at a time.</summary>
-public sealed class DocReviewRunner(DocReviewService svc) : BackgroundService
+public sealed class DocReviewRunner(DocReviewService svc, ILogger<DocReviewRunner> log) : BackgroundService
 {
     /// <summary>Marks interrupted reviews before the host starts serving requests, so a new review is never mistaken for one.</summary>
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        await svc.MarkInterruptedAsync(cancellationToken);
+        await svc.MarkInterruptedAsync(cancellationToken, (what, e) => log.LogError(e, "{What} could not be marked interrupted and was left as it is", what));
         await base.StartAsync(cancellationToken);
     }
 

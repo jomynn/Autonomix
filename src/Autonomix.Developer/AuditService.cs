@@ -21,7 +21,7 @@ public sealed record AuditReport(string DiffSha, bool Passed, AuditCheck[] Check
 /// changed dependency manifests (a warning for the Owner to read), and a security review by a LOCAL model.
 /// The model's review can only block: a "pass" from it is a claim, never proof, because the diff it reads may try to talk it round.
 /// </summary>
-public sealed class AuditService(WorkItemService workItems, IModelProvider models, EvidenceService evidence, IOptions<AutonomixOptions> opts)
+public sealed class AuditService(WorkItemService workItems, IModelProvider models, IOptions<AutonomixOptions> opts)
 {
     private readonly AutonomixOptions _opts = opts.Value;
 
@@ -47,11 +47,10 @@ public sealed class AuditService(WorkItemService workItems, IModelProvider model
         var passed = checks.All(c => c.Status != "fail");
         var report = new AuditReport(diff.Sha, passed, checks.ToArray(), ReviewModel, sw.ElapsedMilliseconds, DateTime.UtcNow);
 
-        await evidence.AppendAsync(EvidenceKind.Observed, passed ? "audit_passed" : "audit_failed", wi.DeveloperTaskId, new
+        await workItems.SaveAuditAsync(wi.Id, report, passed ? "audit_passed" : "audit_failed", wi.DeveloperTaskId, new
         {
             wi.Id, report.DiffSha, report.Model, checks = checks.Select(c => new { c.Name, c.Status, c.Summary, findings = c.Details.Length }),
         }, ct);
-        await workItems.SaveAuditAsync(wi.Id, report, ct);
         return report;
     }
 

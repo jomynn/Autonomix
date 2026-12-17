@@ -179,7 +179,9 @@ An approval is bound to a SHA-256 over task, workspace, tool and canonical argum
 | Method and path | Purpose |
 |---|---|
 | `GET /evidence?taskId=&take=&before=` | records, newest first, paged with `before` |
-| `GET /evidence/verify` | re-walks the hash chain and reports whether it is intact |
+| `GET /evidence/verify` | re-walks the hash chain and compares its end with the checkpoint. Read-only. Returns `ok`, `records`, `firstBadId`, `reason`, `problems` (every gap or bad link, the walk does not stop at the first), `laterRecordsConsistent`, and `checkpoint` (`status`: `ok`, `baseline`, `writeFailed`, `none`, `failed`, `missing`, `unreadable`; plus a message). `ok` is false for `failed`, `missing` and `unreadable`. `/status` carries the same result under `evidenceChain`. There is no route that returns or changes the checkpoint; use the command line below. |
+
+Command line, run against the data folder while the app runs or stopped (read-only, no lock, schema version 2 or newer, creates nothing but the export): `Autonomix.Api --export-checkpoint <file>` writes the checkpoint after verifying, and refuses while a failure is latched or if the file exists. `Autonomix.Api --verify-checkpoint <file>` checks the log against an export (exit 0 matches, 1 does not, 2 bad input or any database error, reported as one short line).
 
 Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
 

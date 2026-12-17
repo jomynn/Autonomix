@@ -4,11 +4,11 @@ Date: 2026-12-16. For the Project Owner and the independent auditor.
 
 ## Executive summary
 
-The five-level hierarchy, the strict completion rules and the read-only NEXORA Map are merged into `main` (pull requests #25 and #26). A verification round on 2026-12-17, run on isolated copies of `main` and throwaway databases, found two gaps that remain open and one cosmetic defect that is fixed on the verification branch, not yet merged. See the next section; the sections after it describe the work as first delivered.
+The five-level hierarchy, the strict completion rules and the read-only NEXORA Map are merged into `main` (pull requests #25 and #26). A verification round on 2026-12-17, run on isolated copies of `main` and throwaway databases, found two gaps and one cosmetic defect. **Update:** pull request #27 is merged into `main` (the arrowhead fix is in). Findings A and B are closed on the branch `feature/m1-integrity-foundation` (draft pull request #28), not yet in `main`; see [20-M1-INTEGRITY-REPORT.md](20-M1-INTEGRITY-REPORT.md). See the next section; the sections after it describe the work as first delivered.
 
 ## Verification round, 2026-12-17
 
-Base: `main` at `7dc08ff`. Worktree `/Volumes/External/Autonomix-verify`, branch `verify/nexora-map`. Its changes are in draft pull request #27, **not merged or deployed**. No production or operational database was read or changed.
+Base: `main` at `7dc08ff`. Worktree `/Volumes/External/Autonomix-verify`, branch `verify/nexora-map`. Its changes were in draft pull request #27, which has since been **merged into `main`** (not deployed by this report). No production or operational database was read or changed.
 
 A screenshot from the running app shows that the Map renders. That is visual confirmation only. The results below come from tests and scripts that were executed.
 
@@ -26,7 +26,9 @@ A screenshot from the running app shows that the Map renders. That is visual con
 
 `PUT /api/nodes/{id}` exists. It is the task graph's Owner write route, not part of the Map, and the Map's code cannot call it.
 
-### Open findings
+### Findings A and B (closed on the M1 branch, see docs/20)
+
+The text below is the finding as it stood on 2026-12-17. A: closed by ENH-002 (a BLOB is never read as a stored name; a completion must name a commit id). B: closed by ENH-001 (evidence checkpoint). Both fixes live on `feature/m1-integrity-foundation` and reach `main` only when pull request #28 is merged after an independent review.
 
 **A. A binary database value can read as verified.** A BLOB holding the bytes of `VerifiedMerge` is read as `VerifiedMerge` and unlocks dependents. Only direct editing of the database can write it, and that access can write the plain text just as well. Rejecting it means changing how strict columns are read, which was not done. Other strictly read columns probably behave the same (not tested).
 
@@ -234,13 +236,13 @@ On seeded data (500 nodes, 600 dependencies, 50 blockers, 300 work items, 100,00
 
 ## Remaining risks
 
-- The confirmation lock works within one process. Two instances on one data folder are not protected.
+- The confirmation lock works within one process. Two instances on one data folder were not protected when this was written; ENH-010 on the M1 branch refuses a second instance.
 - Creating, linking and starting work are still not serialized against graph changes (unchanged behaviour). Confirmation checks again.
-- The hash chain makes edits detectable, not impossible, and it does not cover ordinary database columns. It does not detect removal of the newest records (finding B).
+- The hash chain makes edits detectable, not impossible, and it does not cover ordinary database columns. It did not detect removal of the newest records when this was written (finding B, closed on the M1 branch).
 
 ## Recommended next steps
 
-1. Review and merge draft pull request #27.
+1. ~~Review and merge draft pull request #27.~~ Done: merged.
 
 Not rerun after the review fixes: the browser scripts, the upgrade, performance and tail scripts (they touch nothing the fixes changed).
 2. Decide on finding B (where to anchor the end of the evidence log), and whether finding A is worth closing.
