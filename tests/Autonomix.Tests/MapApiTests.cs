@@ -11,9 +11,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Autonomix.Tests;
 
 /// <summary>NEXORA-DIM-01: the NEXORA Map's read routes.</summary>
+[TestCaseOrderer("Autonomix.Tests.Support.DamagingTestsFirst", "Autonomix.Tests")]
 public class MapApiTests : IClassFixture<ApiFixture>
 {
-    private readonly ApiFixture _f;
+    private ApiFixture _f;
     public MapApiTests(ApiFixture f) => _f = f;
 
     private static async Task<JsonElement> OkAsync(Task<HttpResponseMessage> call)
@@ -116,6 +117,16 @@ public class MapApiTests : IClassFixture<ApiFixture>
 
     [Fact]
     public async Task Damaged_rows_leave_the_map_readable_and_name_the_work_item_that_cannot_be_read()
+    {
+        // Its own host and database: it writes unreadable values, which must not reach the tests that share the class fixture.
+        var shared = _f;
+        _f = new ApiFixture();
+        await _f.InitializeAsync();
+        try { await DamagedRowsAsync(); }
+        finally { await _f.DisposeAsync(); _f = shared; }
+    }
+
+    private async Task DamagedRowsAsync()
     {
         using var owner = _f.Client();
         var b = await BuildAsync(owner);

@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Node 22 matches the Dockerfile. The web tests are .ts files run by node --test, which Node 20 cannot load.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install
+        run: npm ci
+        working-directory: web
+      - name: Build (includes the type check)
+        run: npm run build
+        working-directory: web
+      - name: Test
+        run: npm test
+        working-directory: web
+
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # With this set, a missing Docker or image makes the container tests fail instead of being skipped.
+      AUTONOMIX_REQUIRE_DOCKER: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # The API serves the built UI, so build it first, as the Dockerfile does.
+      - name: Build the web UI
+        run: npm ci && npm run build
+        working-directory: web
+      - name: Pull the image the container tests use
+        run: docker pull python:3.13-alpine
+      - name: Restore
+        run: dotnet restore
+      - name: Build
+        run: dotnet build --no-restore -c Debug
+      - name: Test
+        run: >
+          dotnet test tests/Autonomix.Tests --no-build
+          --logger "trx;LogFileName=backend.trx"
+          --logger "console;verbosity=normal"
+          --results-directory test-results
+      # A skipped case is not a pass. Docker cases fail (not skip) in this job, so any skip here is something else: show it.
+      - name: Report skipped tests
+        if: always()
+        run: |
+          if [ -f test-results/backend.trx ]; then
+            echo "skipped: $(grep -c 'outcome="NotExecuted"' test-results/backend.trx || true)"
+          fi
+      - name: Keep the test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-results
+          path: test-results
+          retention-days: 14
+          if-no-files-found: ignore
