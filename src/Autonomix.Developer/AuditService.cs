@@ -21,7 +21,7 @@ public sealed record AuditReport(string DiffSha, bool Passed, AuditCheck[] Check
 /// changed dependency manifests (a warning for the Owner to read), and a security review by a LOCAL model.
 /// The model's review can only block: a "pass" from it is a claim, never proof, because the diff it reads may try to talk it round.
 /// </summary>
-public sealed class AuditService(WorkItemService workItems, IModelProvider models, EvidenceService evidence, IOptions<AutonomixOptions> opts)
+public sealed class AuditService(WorkItemService workItems, IModelProvider models, IOptions<AutonomixOptions> opts)
 {
     private readonly AutonomixOptions _opts = opts.Value;
 
