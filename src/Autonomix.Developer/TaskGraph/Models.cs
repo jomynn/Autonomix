@@ -54,13 +54,17 @@ public enum CompletionMethod { VerifiedMerge, OwnerAttested, Unresolved }
 
 public static class CompletionRecords
 {
+    /// <summary>A commit id: 7 to 64 hexadecimal characters and nothing else. Nothing is trimmed. A BLOB reads as the guard's value, which is not hex.</summary>
+    public static bool IsCommitId(string? commit) =>
+        commit is { Length: >= 7 and <= 64 } && commit.All(char.IsAsciiHexDigit);
+
     /// <summary>
     /// The one reading of a stored completion method. Only the two exact names count; nothing is trimmed, case-folded or read as a
     /// number. Without the commit a completion does not say what was merged, so it is unresolved whatever it claims.
     /// </summary>
     public static CompletionMethod? Read(string? stored, bool completed, string? commit) =>
         !completed && stored == null ? null
-        : completed && string.IsNullOrWhiteSpace(commit) ? CompletionMethod.Unresolved
+        : completed && !IsCommitId(commit) ? CompletionMethod.Unresolved
         : stored switch
         {
             "VerifiedMerge" => CompletionMethod.VerifiedMerge,

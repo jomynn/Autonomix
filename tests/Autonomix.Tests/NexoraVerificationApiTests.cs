@@ -105,6 +105,53 @@ public class NexoraVerificationApiTests : IClassFixture<ApiFixture>
         Assert.Equal(before, await StoredAsync());
     }
 
+    // A completion says what was merged only if it names a commit: 7 to 64 hexadecimal characters. Anything else, a BLOB included, is
+    // Unresolved whatever the method says. The values are SQL literals from this file.
+    [Theory]
+    [InlineData("'abc1234'", "VerifiedMerge")]
+    [InlineData("'ABCDEF1'", "VerifiedMerge")]
+    [InlineData("'0123456789abcdef0123456789abcdef01234567'", "VerifiedMerge")]
+    [InlineData("'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'", "VerifiedMerge")]
+    [InlineData("CAST('abc1234' AS BLOB)", "Unresolved")]
+    [InlineData("'not-a-commit'", "Unresolved")]
+    [InlineData("'abc123'", "Unresolved")]
+    [InlineData("'abc123g'", "Unresolved")]
+    [InlineData("'abc1234 '", "Unresolved")]
+    [InlineData("'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0'", "Unresolved")]
+    [InlineData("'HEAD'", "Unresolved")]
+    public async Task A_completion_names_a_commit_id_or_it_is_unresolved(string commitLiteral, string expected)
+    {
+        using var owner = _f.Client();
+        var project = await ProjectAsync(owner);
+        var module = await NodeAsync(owner, project, "Module", "m");
+        var first = await NodeAsync(owner, project, "Task", "first", module);
+        var next = await NodeAsync(owner, project, "Task", "next");
+        await OkAsync(owner.PostAsJsonAsync("/api/dependencies", new { predecessorNodeId = module, successorNodeId = next }));
+        var item = await ItemAsync(owner, project, first);
+        async Task<string> StoredAsync()
+        {
+            await using var db = await Db();
+            return (await db.Database.SqlQuery<string>($"SELECT typeof(\"CompletedCommit\") || ':' || ifnull(hex(\"CompletedCommit\"), '') AS \"Value\" FROM \"WorkItem\" WHERE \"Id\" = {item}").ToListAsync()).Single();
+        }
+        await using (var db = await Db())
+        {
+            await db.Database.ExecuteSqlAsync($"UPDATE \"WorkItem\" SET \"CompletedAt\" = {DateTime.UtcNow}, \"CompletionMethod\" = 'VerifiedMerge' WHERE \"Id\" = {item}");
+#pragma warning disable EF1002 // the literal is one of this test's own constants
+            await db.Database.ExecuteSqlRawAsync($"UPDATE \"WorkItem\" SET \"CompletedCommit\" = {commitLiteral} WHERE \"Id\" = '{item}'");
+#pragma warning restore EF1002
+        }
+        var before = await StoredAsync();
+
+        var nodes = await MapAsync(owner, project);
+
+        var verified = expected == "VerifiedMerge";
+        Assert.Equal(expected, nodes[first].GetProperty("completionState").GetString());
+        Assert.Equal(verified, nodes[first].GetProperty("unlockEligible").GetBoolean());
+        Assert.Equal(verified ? "Available" : "Locked", nodes[next].GetProperty("status").GetString());
+        Assert.Equal(verified, nodes[next].GetProperty("canStart").GetBoolean());
+        Assert.Equal(before, await StoredAsync());   // nothing was rewritten
+    }
+
     [Fact]
     public async Task Failed_descendants_reach_every_ancestor_through_blockers_and_deferred_ones_do_not_count()
     {
