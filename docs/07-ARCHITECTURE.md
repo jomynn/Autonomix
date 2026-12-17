@@ -86,6 +86,8 @@ SignalR hub at `/hub` pushes: `task`, `tool`, `delta`, `approval`, `evidence`, `
 
 Everything lives under the data folder (default `./data`, git-ignored): the SQLite database, the Owner token file, workspaces, worktrees, run snapshots, and `api.log`. It is never mounted into a container.
 
+**One instance per data folder.** At start, before it writes anything to the folder, the app takes an operating-system lock on `.autonomix.lock` there, and holds it until the process ends; the system releases it however the process ends, so a crash cannot leave it taken. A second instance on the same folder prints a message, exits with code 3 and changes nothing. It also refuses to start if the folder is on a file system that ignores locks (checked by opening the lock file a second time). This protects one machine and one local folder. It is not distributed locking and is not reliable on a network file system. `--healthcheck` does not use the lock. A build from before this one takes no lock: stop the old instance before starting a new one.
+
 ## Tests
 
 `tests/Autonomix.Tests` covers the policy engine, path guard (42 adversarial cases), approvals, task engine, Ollama provider, evidence chain and redaction, container execution (real Docker), the developer workflow (real git), and the HTTP API. The author of the code also wrote the tests; see the limits in [05-DEFINITION-OF-DONE-REPORT.md](05-DEFINITION-OF-DONE-REPORT.md).

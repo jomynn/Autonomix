@@ -1,4 +1,5 @@
 using Autonomix.Api;
+using Microsoft.AspNetCore.Builder;
 
 // Used by the container HEALTHCHECK: ask this machine's own API whether it is up, then exit.
 if (args.Contains("--healthcheck"))
@@ -11,7 +12,9 @@ if (args.Contains("--healthcheck"))
     catch (Exception) { return 1; }
 }
 
-var app = ApiApp.Build(args);
+WebApplication app;
+try { app = ApiApp.Build(args); }
+catch (InstanceLockException e) { Console.Error.WriteLine(e.Message); return InstanceLock.ExitCode; }
 await ApiApp.InitialiseAsync(app);
 await app.RunAsync();
 return 0;

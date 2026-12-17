@@ -46,29 +46,40 @@ public static class ApiApp
         RequireLoopbackUrls(builder.Configuration["Urls"] ?? builder.Configuration["urls"] ?? "http://127.0.0.1:5199",
             opts.ContainerListen && Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true");
 
-        builder.Services.AddSingleton<MonitorService>();
-
-        builder.Services.ConfigureHttpJsonOptions(o =>
+        // The lock comes before anything that writes to the data folder (the Owner token below, the database, recovery). A refused instance
+        // changes nothing. The host owns the lock from here on and releases it when it is disposed.
+        var instanceLock = InstanceLock.Acquire(opts.DataDir);
+        try
         {
-            o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
-            o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
-        });
-        builder.Services.AddSignalR().AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
-        builder.Services.AddSingleton<IEventPublisher, HubEventPublisher>();
+            builder.Services.AddSingleton(_ => instanceLock);
 
-        var registry = new ModelRegistry();
-        registry.AddAssembly(DeveloperServices.Assembly);
-        builder.Services.AddAutonomixCore(registry);
-        builder.Services.AddAutonomixDeveloper();
-        builder.Services.AddSingleton(new OwnerToken(opts.DataDir));
-        builder.Services.AddSingleton<ApiProbe>();
-        builder.Services.AddSingleton<InsightsService>();
+            builder.Services.AddSingleton<MonitorService>();
 
-        var app = builder.Build();
-        Security.Use(app);
-        Endpoints.Map(app);
-        McpGatewayEndpoint.Map(app);
-        return app;
+            builder.Services.ConfigureHttpJsonOptions(o =>
+            {
+                o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+                o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+            });
+            builder.Services.AddSignalR().AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+            builder.Services.AddSingleton<IEventPublisher, HubEventPublisher>();
+
+            var registry = new ModelRegistry();
+            registry.AddAssembly(DeveloperServices.Assembly);
+            builder.Services.AddAutonomixCore(registry);
+            builder.Services.AddAutonomixDeveloper();
+            builder.Services.AddSingleton(new OwnerToken(opts.DataDir));
+            builder.Services.AddSingleton<ApiProbe>();
+            builder.Services.AddSingleton<InsightsService>();
+
+            var app = builder.Build();
+            Security.Use(app);
+            Endpoints.Map(app);
+            McpGatewayEndpoint.Map(app);
+            // Resolving it once makes the container the owner, so disposing the host releases the lock.
+            app.Services.GetRequiredService<InstanceLock>();
+            return app;
+        }
+        catch { instanceLock.Dispose(); throw; }
     }
 
     public static async Task InitialiseAsync(WebApplication app)
