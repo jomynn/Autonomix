@@ -11,6 +11,7 @@ using Autonomix.Platform.Persistence;
 using Autonomix.Platform.Providers;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Autonomix.Api;
@@ -27,7 +28,8 @@ public static class ApiApp
 {
     public const string TokenFileName = "owner-token";
 
-    public static WebApplication Build(string[] args, Action<AutonomixOptions>? configure = null)
+    /// <summary><paramref name="services"/> runs after every registration, so a test can replace the model provider; the program passes nothing.</summary>
+    public static WebApplication Build(string[] args, Action<AutonomixOptions>? configure = null, Action<IServiceCollection>? services = null)
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.Services.Configure<AutonomixOptions>(builder.Configuration.GetSection(AutonomixOptions.Section));
@@ -80,6 +82,7 @@ public static class ApiApp
             builder.Services.AddSingleton(new OwnerToken(opts.DataDir));
             builder.Services.AddSingleton<ApiProbe>();
             builder.Services.AddSingleton<InsightsService>();
+            services?.Invoke(builder.Services);
 
             var app = builder.Build();
             Security.Use(app);
@@ -108,6 +111,13 @@ public static class ApiApp
             if (moved > 0) app.Logger.LogWarning("{Count} work item(s) were left running by a stop of the platform and were marked Failed", moved);
         }
         catch (Exception e) { app.Logger.LogError(e, "work items could not be recovered after the restart; they will be checked again at the next start"); }
+        // Under the same lock: containers this folder started and left behind by a kill or a crash. Only ones that carry this folder's label.
+        try
+        {
+            var gone = await app.Services.GetRequiredService<Autonomix.Platform.Execution.ContainerRunner>().RemoveLeftoversAsync(default);
+            if (gone.Count > 0) app.Logger.LogWarning("{Count} container(s) left by an earlier stop of this data folder were removed", gone.Count);
+        }
+        catch (Exception e) { app.Logger.LogError(e, "leftover containers could not be checked; they will be checked again at the next start"); }
         app.Logger.LogInformation("Autonomix data folder: {Dir}", opts.DataDir);
         app.Logger.LogInformation("Owner token file: {File} (paste its contents into the UI; it is never shown in a page)",
             Path.Combine(opts.DataDir, TokenFileName));

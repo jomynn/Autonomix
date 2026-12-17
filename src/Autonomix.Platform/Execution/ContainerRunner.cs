@@ -45,6 +45,49 @@ public sealed partial class ContainerRunner
 
     public string RunsRoot => Path.Combine(_opts.DataDir, "runs");
 
+    public const string LabelKey = "autonomix.data";
+
+    /// <summary>Names one data folder: a hash of its canonical path, so a container can be tied to the folder that started it and to no other.</summary>
+    public static string LabelValue(string dataDir) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(PathGuard.Canonicalize(Path.GetFullPath(dataDir))))).ToLowerInvariant()[..24];
+
+    public string Label => LabelKey + "=" + LabelValue(_opts.DataDir);
+
+    /// <summary>
+    /// Called once at start-up, under the instance lock, so no run of this folder is live: removes the containers this data folder
+    /// started and left behind (a stop with SIGKILL or a crash during a verification), and the run folders of those runs. A container
+    /// is removed only when its label names this folder, read again from the container itself; never by its name alone, and never one
+    /// that another data folder or another program started. Returns the ids removed. Docker being absent is not an error.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> RemoveLeftoversAsync(CancellationToken ct)
+    {
+        var removed = new List<string>();
+        var env = SafeProcess.MinimalEnv("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG");
+        try
+        {
+            var list = await SafeProcess.RunAsync("docker", ["ps", "-a", "-q", "--no-trunc", "--filter", "label=" + Label], Path.GetTempPath(), env, TimeSpan.FromSeconds(20), ct);
+            if (list.ExitCode == 0)
+                foreach (var id in list.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-f]{64}$")) continue;
+                    var has = await SafeProcess.RunAsync("docker", ["inspect", "--format", "{{index .Config.Labels \"" + LabelKey + "\"}}", id], Path.GetTempPath(), env, TimeSpan.FromSeconds(20), ct);
+                    if (has.ExitCode != 0 || has.Stdout.Trim() != LabelValue(_opts.DataDir)) continue;
+                    var rm = await SafeProcess.RunAsync("docker", ["rm", "-f", id], Path.GetTempPath(), env, TimeSpan.FromSeconds(30), ct);
+                    if (rm.ExitCode == 0) removed.Add(id);
+                }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { /* no Docker: nothing of ours can be running */ }
+        try
+        {
+            if (Directory.Exists(RunsRoot))
+                foreach (var d in new DirectoryInfo(RunsRoot).EnumerateDirectories())
+                    if (!d.Attributes.HasFlag(FileAttributes.ReparsePoint)) try { d.Delete(true); } catch { }
+        }
+        catch { /* best effort */ }
+        return removed;
+    }
+
     public RunProfile? Find(string id) => _opts.RunProfiles.FirstOrDefault(p => p.Id == id);
 
     public static void ValidateProfile(RunProfile p)
@@ -83,7 +126,7 @@ public sealed partial class ContainerRunner
         try
         {
             var (sha, files) = Snapshot(workspaceRoot, snap, ct);
-            var args = BuildArgs(profile, name, snap);
+            var args = BuildArgs(profile, name, snap, Label);
             var cmdLine = "docker " + string.Join(' ', args.Where(a => a != name));
 
             var r = await SafeProcess.RunAsync("docker", args, runDir, env, TimeSpan.FromSeconds(profile.TimeoutSeconds + 5), ct,
@@ -110,7 +153,7 @@ public sealed partial class ContainerRunner
         }
     }
 
-    public static List<string> BuildArgs(RunProfile p, string containerName, string snapshotDir)
+    public static List<string> BuildArgs(RunProfile p, string containerName, string snapshotDir, string? label = null)
     {
         var a = new List<string>
         {
@@ -131,6 +174,7 @@ public sealed partial class ContainerRunner
             "--workdir", "/workspace",
             "-e", "HOME=/tmp",
         };
+        if (label != null) { a.Insert(2, "--label"); a.Insert(3, label); }
         foreach (var (k, v) in p.Env.OrderBy(x => x.Key, StringComparer.Ordinal)) { a.Add("-e"); a.Add($"{k}={v}"); }
         a.Add(p.Image);
         a.AddRange(p.Command);
