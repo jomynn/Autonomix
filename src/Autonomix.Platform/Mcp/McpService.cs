@@ -41,6 +41,13 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
     private volatile IReadOnlyDictionary<string, McpCatalogEntry>? _catalog;
     private readonly object _catalogLock = new();
 
+    /// <summary>
+    /// Servers blocked in memory before the change that blocks them is stored: disabled, deleted or drifted. The catalog shows them with the
+    /// forced status until the change is stored (then the entry is removed) or the program restarts. A permission is never left open
+    /// because its record could not be written.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, (McpServerStatus Status, string Reason)> _forced = new();
+
     private sealed class Slot
     {
         public readonly SemaphoreSlim Lock = new(1, 1);
@@ -87,6 +94,8 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
     {
         using var db = _factory.CreateDbContext();
         var servers = db.Set<McpServer>().AsNoTracking().ToDictionary(s => s.Id);
+        foreach (var (fid, f) in _forced)
+            if (servers.TryGetValue(fid, out var fs)) { fs.Status = f.Status; fs.StatusReason = f.Reason; }
         return db.Set<McpToolPin>().AsNoTracking().ToList()
             .Where(p => servers.ContainsKey(p.ServerId))
             .ToDictionary(p => p.ToolName, p => new McpCatalogEntry(servers[p.ServerId], p), StringComparer.Ordinal);
@@ -123,8 +132,7 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
             MemoryMb = i.MemoryMb, Cpus = i.Cpus, CallTimeoutSeconds = i.CallTimeoutSeconds, MaxResultChars = i.MaxResultChars,
         };
         db.Add(s);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "mcp_server_registered", null,
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "mcp_server_registered", null,
             new { s.Id, s.Name, s.Image, command = i.Command ?? [], envNames = (i.Env ?? new()).Keys.Order(), s.MemoryMb, s.Cpus }, ct);
         Reload();
         return s;
@@ -178,9 +186,10 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
         s.Status = McpServerStatus.Approved;
         s.StatusReason = null;
         s.ApprovedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "mcp_server_approved", null,
+        // The pins, the server's new state and the record are one save: an approval never exists without its record.
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "mcp_server_approved", null,
             new { s.Id, s.Name, s.ImageId, s.ManifestSha, tools = pins.Select(p => p.ToolName) }, ct);
+        _forced.TryRemove(id, out _);
         Reload();
         return new McpServerView(s, pins);
     }
@@ -188,9 +197,7 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
     public async Task<McpServer?> DisableAsync(string id, CancellationToken ct = default)
     {
         RequireEnabled();
-        var s = await SetStatusAsync(id, McpServerStatus.Disabled, "disabled by the Owner", ct);
-        if (s != null) await _evidence.AppendAsync(EvidenceKind.Observed, "mcp_server_disabled", null, new { s.Id, s.Name }, ct);
-        return s;
+        return await SetStatusAsync(id, McpServerStatus.Disabled, "disabled by the Owner", "mcp_server_disabled", ct);
     }
 
     public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
@@ -199,13 +206,15 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
         await using var db = await _factory.CreateDbContextAsync(ct);
         var s = await db.Set<McpServer>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (s == null) return false;
+        // Blocked in memory first (as disabled), then the removal and its record are one save, then the container is stopped.
+        Force(id, McpServerStatus.Disabled, "being deleted by the Owner");
+        await ResetSessionAsync(id);
         db.RemoveRange(await db.Set<McpToolPin>().Where(p => p.ServerId == id).ToListAsync(ct));
         db.Remove(s);
-        await db.SaveChangesAsync(ct);
-        // Catalog first, then the container: a call waiting for the server re-checks the catalog once it gets its turn.
+        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "mcp_server_deleted", null, new { s.Id, s.Name }, ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { throw NotStored($"MCP server '{s.Name}' was NOT deleted", e); }
+        _forced.TryRemove(id, out _);
         Reload();
-        await ResetSessionAsync(id);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "mcp_server_deleted", null, new { s.Id, s.Name }, ct);
         return true;
     }
 
@@ -218,8 +227,7 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
         if (p == null) return null;
         p.Risk = risk;
         p.AutoAllow = autoAllow;
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "mcp_tool_updated", null, new { p.Id, p.ToolName, risk = risk.ToString(), autoAllow }, ct);
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "mcp_tool_updated", null, new { p.Id, p.ToolName, risk = risk.ToString(), autoAllow }, ct);
         Reload();
         return p;
     }
@@ -230,17 +238,34 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
         return await db.Set<McpServer>().AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct);
     }
 
-    private async Task<McpServer?> SetStatusAsync(string id, McpServerStatus status, string reason, CancellationToken ct)
+    private void Force(string id, McpServerStatus status, string reason)
+    {
+        _forced[id] = (status, reason);
+        Reload();
+    }
+
+    private static ChangeNotStoredException NotStored(string what, Exception inner) => new(
+        $"{what}: its record could not be written, so nothing was stored. The server is blocked in this program until it restarts; after a restart " +
+        "it is as it was before. Fix the cause and do it again.", inner);
+
+    /// <summary>
+    /// Blocked in memory first, then the new state and its record are one save. If the save fails nothing is stored, the server stays blocked
+    /// until restart, and the Owner is told so (<see cref="ChangeNotStoredException"/>); it is never shown as done.
+    /// </summary>
+    private async Task<McpServer?> SetStatusAsync(string id, McpServerStatus status, string reason, string recordType, CancellationToken ct)
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
         var s = await db.Set<McpServer>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (s == null) return null;
+        Force(id, status, reason);
+        // Catalog first, then the container: a call waiting for the server re-checks the catalog once it gets its turn.
+        await ResetSessionAsync(id);
         s.Status = status;
         s.StatusReason = reason;
-        await db.SaveChangesAsync(ct);
-        // Catalog first, then the container: a call waiting for the server re-checks the catalog once it gets its turn.
+        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, recordType, null, new { s.Id, s.Name }, ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { throw NotStored($"MCP server '{s.Name}' was NOT {(status == McpServerStatus.Disabled ? "disabled" : "changed")}", e); }
+        _forced.TryRemove(id, out _);
         Reload();
-        await ResetSessionAsync(id);
         return s;
     }
 
@@ -321,14 +346,25 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
         if (drift == null) return session;
 
         await session.DisposeAsync();
-        await using (var db = await _factory.CreateDbContextAsync(CancellationToken.None))
+        // Blocked in memory first. The state and the record of the drift are one save; if it fails the server is still blocked here and the
+        // drift is found again at the next start of its container, so the failure to store is not a way to keep a drifted server running.
+        Force(server.Id, McpServerStatus.Drifted, drift);
+        var stored = true;
+        try
         {
+            await using var db = await _factory.CreateDbContextAsync(CancellationToken.None);
             var s = await db.Set<McpServer>().FirstOrDefaultAsync(x => x.Id == server.Id, CancellationToken.None);
-            if (s != null) { s.Status = McpServerStatus.Drifted; s.StatusReason = drift; await db.SaveChangesAsync(CancellationToken.None); }
+            if (s != null)
+            {
+                s.Status = McpServerStatus.Drifted; s.StatusReason = drift;
+                await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "mcp_drift", null, new { server.Id, server.Name, reason = drift, pinnedImage = server.ImageId, imageId }, CancellationToken.None);
+            }
+            _forced.TryRemove(server.Id, out _);
         }
-        await _evidence.AppendAsync(EvidenceKind.Observed, "mcp_drift", null, new { server.Id, server.Name, reason = drift, pinnedImage = server.ImageId, imageId }, CancellationToken.None);
+        catch (Exception e) when (e is not OperationCanceledException) { stored = false; }
         Reload();
-        throw new McpException($"MCP server '{server.Name}' is off: {drift}. The Owner must approve it again.");
+        throw new McpException($"MCP server '{server.Name}' is off: {drift}. The Owner must approve it again." +
+            (stored ? "" : " (The change could not be recorded; the server stays blocked until this program restarts.)"));
     }
 
     public async Task ResetSessionAsync(string serverId)

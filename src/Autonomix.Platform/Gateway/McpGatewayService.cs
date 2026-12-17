@@ -110,8 +110,7 @@ public sealed partial class McpGatewayService
             throw new McpGatewayException($"at most {_opts.McpGateway.MaxPublished} tools can be published");
         var p = new PublishedAgent { ToolName = i.ToolName, Description = i.Description.Trim(), AgentId = i.AgentId, Enabled = i.Enabled, MaxInputChars = i.MaxInputChars };
         db.Add(p);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Executed, "mcp_gateway.published", null, new { p.Id, p.ToolName, p.AgentId, p.Enabled, p.MaxInputChars }, ct);
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Executed, "mcp_gateway.published", null, new { p.Id, p.ToolName, p.AgentId, p.Enabled, p.MaxInputChars }, ct);
         return p;
     }
 
@@ -123,8 +122,7 @@ public sealed partial class McpGatewayService
         var p = await db.Set<PublishedAgent>().FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FileNotFoundException();
         p.ToolName = i.ToolName; p.Description = i.Description.Trim(); p.AgentId = i.AgentId; p.Enabled = i.Enabled; p.MaxInputChars = i.MaxInputChars;
         p.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Executed, "mcp_gateway.updated", null, new { p.Id, p.ToolName, p.AgentId, p.Enabled, p.MaxInputChars }, ct);
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Executed, "mcp_gateway.updated", null, new { p.Id, p.ToolName, p.AgentId, p.Enabled, p.MaxInputChars }, ct);
         return p;
     }
 
@@ -133,10 +131,21 @@ public sealed partial class McpGatewayService
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
         var p = await db.Set<PublishedAgent>().FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FileNotFoundException();
+        // Taking a tool away is the safe direction, so it is blocked in memory first; then the removal and its record are one save.
+        _unpublishing[p.Id] = 0;
         db.Remove(p);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Executed, "mcp_gateway.unpublished", null, new { p.Id, p.ToolName }, ct);
+        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Executed, "mcp_gateway.unpublished", null, new { p.Id, p.ToolName }, ct); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            throw new ChangeNotStoredException(
+                $"Tool '{p.ToolName}' was NOT unpublished: its record could not be written, so nothing was stored. It is hidden and refused by this program until it restarts; " +
+                "after a restart it is published again. Fix the cause and unpublish it again.", e);
+        }
+        _unpublishing.TryRemove(p.Id, out _);
     }
+
+    /// <summary>Tools being unpublished whose removal is not (yet) stored: hidden and refused at once.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _unpublishing = new();
 
     // ---------------------------------------------------------------- clients
 
@@ -160,7 +169,7 @@ public sealed partial class McpGatewayService
         RequireEnabled();
         var all = await ListAsync(ct);
         var agents = (await _agents.ListAsync(ct)).ToDictionary(a => a.Id);
-        return all.Where(p => p.Enabled && agents.TryGetValue(p.AgentId, out var a) && ProviderPolicy.WhyNotLocal(_opts, a.Model) == null).ToList();
+        return all.Where(p => p.Enabled && !_unpublishing.ContainsKey(p.Id) && agents.TryGetValue(p.AgentId, out var a) && ProviderPolicy.WhyNotLocal(_opts, a.Model) == null).ToList();
     }
 
     /// <summary>
@@ -173,6 +182,7 @@ public sealed partial class McpGatewayService
         await using (var db = await _factory.CreateDbContextAsync(ct))
         {
             var p = await db.Set<PublishedAgent>().AsNoTracking().FirstOrDefaultAsync(x => x.ToolName == toolName && x.Enabled, ct);
+            if (p != null && _unpublishing.ContainsKey(p.Id)) p = null;
             if (p == null)
             {
                 await RecordRefusalAsync(toolName, message, caller, "no published tool with this name");

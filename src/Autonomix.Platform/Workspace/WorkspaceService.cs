@@ -37,8 +37,9 @@ public sealed class WorkspaceService
         var ws = new Persistence.Workspace { Id = id, Name = name.Trim(), RootPath = dir, Kind = WorkspaceKind.Sandbox };
         await using var db = await _factory.CreateDbContextAsync(ct);
         db.Workspaces.Add(ws);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "workspace_created", null, new { ws.Id, ws.Name, ws.Kind }, ct);
+        // A workspace is the folder an agent may work in: stored with its record or not at all (the empty folder made for it is removed).
+        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "workspace_created", null, new { ws.Id, ws.Name, ws.Kind }, ct); }
+        catch { try { Directory.Delete(dir); } catch (IOException) { } catch (UnauthorizedAccessException) { } throw; }
         return ws;
     }
 
@@ -50,8 +51,7 @@ public sealed class WorkspaceService
         var ws = new Persistence.Workspace { Name = name, RootPath = canonical, Kind = WorkspaceKind.Worktree, ReadOnly = readOnly };
         await using var db = await _factory.CreateDbContextAsync(ct);
         db.Workspaces.Add(ws);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "workspace_created", null, new { ws.Id, ws.Name, ws.Kind, ws.ReadOnly }, ct);
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "workspace_created", null, new { ws.Id, ws.Name, ws.Kind, ws.ReadOnly }, ct);
         return ws;
     }
 

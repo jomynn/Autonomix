@@ -76,6 +76,7 @@ public static class Endpoints
             var (status, msg) = e switch
             {
                 Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or Autonomix.Developer.TaskGraph.TaskGraphException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Kickoff.DocReviewException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                Autonomix.Platform.Evidence.ChangeNotStoredException => (500, e.Message),   // the message tells the Owner it is NOT stored
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),

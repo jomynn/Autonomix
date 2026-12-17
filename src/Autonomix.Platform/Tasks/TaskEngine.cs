@@ -105,10 +105,12 @@ public sealed class TaskEngine : BackgroundService
             }
             t.Status = AgentTaskStatus.Running;
             t.StartedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync(stopping);
+            // Running and its record are one save: nothing runs that has no start record. If the save fails the task stays Queued (it is
+            // queued again at the next start) and the failure reaches the worker, which logs it.
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "task_started", taskId,
+                new { agent = a.Name, a.Model, limits = new { a.MaxIterations, a.MaxToolCalls, a.MaxDurationSeconds } }, stopping);
             task = t; agent = a; ws = w;
         }
-        await _evidence.AppendAsync(EvidenceKind.Observed, "task_started", taskId, new { agent = agent.Name, agent.Model, limits = new { agent.MaxIterations, agent.MaxToolCalls, agent.MaxDurationSeconds } }, stopping);
         await _events.PublishAsync("task", new { task.Id, task.SessionId, status = nameof(AgentTaskStatus.Running) });
 
         using var userCts = new CancellationTokenSource();
@@ -144,13 +146,13 @@ public sealed class TaskEngine : BackgroundService
         AgentTask final;
         await using (var db = await _factory.CreateDbContextAsync(ct))
         {
-            await db.Tasks.Where(t => t.Id == taskId).ExecuteUpdateAsync(s => s
-                .SetProperty(t => t.Status, status).SetProperty(t => t.Result, result)
-                .SetProperty(t => t.Error, error).SetProperty(t => t.FinishedAt, DateTime.UtcNow), ct);
-            final = await db.Tasks.AsNoTracking().FirstAsync(t => t.Id == taskId, ct);
+            // The result and its record are one save: no task is Succeeded (or anything final) without a matching "task_finished". If the
+            // save fails the task stays as it was (Running) and is marked Interrupted at the next start; nothing is reported as a success.
+            final = await db.Tasks.FirstAsync(t => t.Id == taskId, ct);
+            final.Status = status; final.Result = result; final.Error = error; final.FinishedAt = DateTime.UtcNow;
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "task_finished", taskId,
+                new { status = status.ToString(), error, final.Iterations, final.ToolCalls }, ct);
         }
-        await _evidence.AppendAsync(EvidenceKind.Observed, "task_finished", taskId,
-            new { status = status.ToString(), error, final.Iterations, final.ToolCalls }, ct);
         await _events.PublishAsync("task", new { final.Id, final.SessionId, status = status.ToString() });
 
         foreach (var l in _sp.GetServices<ITaskListener>())

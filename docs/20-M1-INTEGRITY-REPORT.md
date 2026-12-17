@@ -259,3 +259,30 @@ Older documents that name local paths, other projects or the Keychain, for the O
 - `docs/evidence-nexora-dim-01/scripts/*` (`common.py`, `perf.py`, `ui_server.py`, `ui_server2.py`, `tail.py`, `upgrade.py`, `cdp.mjs`): paths on the local volume and in the session scratch folder.
 Also: README.md names the public repository owner in the clone URL (public by design).
 
+## Work order 4, item 1: permission changes are stored with their record
+
+Reproduced at `37ab089` through the API with evidence writes failing: token creation, token revocation and an agent update (removing `write_file` from the tools that need approval) each answered 500 and the change stayed stored.
+
+Changed to `SaveWithEvidenceAsync` (record types and contents kept): `AccessTokenService.CreateAsync` and `RevokeAsync`; `AgentService.CreateAsync` and `UpdateAsync`; `McpService` register, approve, update tool, disable, delete and drift (`StartCheckedAsync`); `McpGatewayService` publish, update and unpublish.
+
+Order, chosen for safety, and why:
+- Giving a permission (create a token or agent, approve a server, publish a tool, loosen a tool): one save with its record; if it fails nothing is stored and nothing is returned (no token secret). The call fails with 500.
+- Taking a permission away (revoke a token, disable or delete an MCP server, unpublish a tool, a drifted server): **blocked in memory first**, then one save with the record. If the save fails, nothing is stored, the block stays in this program until it restarts, and the Owner gets a 500 whose message says "NOT stored", what is blocked meanwhile, that after a restart the permission is back, and to do it again (`ChangeNotStoredException`). It is never shown as done. Reason for choosing this and not "store first": a permission must not stay open because a record could not be written; and not "store without the record if the record fails": that is exactly the state this item removes. The cost, stated: if the program is restarted before the Owner repeats it, the permission comes back (a revoked token works again). The error message says so. A drifted server is also found again at the next start of its container, so a drift that could not be recorded cannot keep a drifted server running.
+- A tightening edit that is not a removal (tool risk or auto-allow changed to a stricter value) is only atomic; if it fails the call fails and the old, looser setting is still stored. This is reported as an error, never as done.
+
+Tests, `PermissionAtomicityTests` (12): 11 failed on the old services, 1 passed and is a guard (a drift that can be recorded is stored with its record). They include the three API cases above, `A_drifted_server_stays_blocked_in_memory_even_when_the_drift_cannot_be_recorded` (the Owner's required test), and the revocation test (the token is refused at once, the API answers 500 with "NOT stored", the row is unchanged, no record, the repeat succeeds with exactly one record).
+
+Triage of the other services (each: can the gap cause an unauthorized or misleading state?). Fixed, `TriageAtomicityTests` (9 tests, all 9 failed on the old code):
+- `TaskEngine.FinishAsync` (carries the execution result): the result and `task_finished` are one save; a task whose result cannot be recorded stays `Running`, is never `Succeeded`, and is `Interrupted` at the next start.
+- `TaskEngine.ProcessAsync` start: `Running` and `task_started` are one save; if it fails the task stays `Queued` and does not run.
+- `TaskService.CreateAsync`: a task stored without `task_created` would be queued again at the next start and run unrecorded. Now one save. `CancelAsync` (before start): one save.
+- `TeamService` create, update, delete (decides who develops and who reviews), `ScheduleService` create, update, delete (a standing permission to run an agent), `WorkspaceService` (the folder an agent may work in; the empty folder made for it is removed if the save fails), `DocReviewService` create and approve (the Owner's approval), `WikiService` page write and delete (the page is memory an agent reads later).
+Accepted as they are, with the reason:
+- `ScheduleService.RunAsync` (`schedule_fired`, `schedule_skipped`, `schedule_failed`): the task it creates has its own atomic `task_created` record; the next run time is advanced first, so making the link record atomic would let a failing record fire the schedule again at every tick. A missing `schedule_fired` only loses the link between schedule and task.
+- `DocReviewService` answers, cancel, delete, round and failed records, `DocReviewService.MarkInterrupted`: Owner text input or removal on documents that grant nothing, and internal runner progress; a missing record cannot enable an action.
+- `WikiService.RestoreAsync` (`wiki_page_restored`): the restore goes through `WriteAsync`, whose record `wiki_page_written` is atomic; the extra record only names the version restored from.
+- `WorkItemService` `verification_unavailable`, `graph.start_refused`, `graph.confirm_refused`: records of a refusal or an observation, no state changes with them.
+- Records of observations without state (`tool_*`, `policy_decision`, `model_turn`, `mcp_probe`, `container_run`, `provider.*`, `access_token.used`, `mcp_gateway.call`): nothing is stored with them; a failed record fails the call that wrote it. Not changed.
+- `provider_key.set/reset/removed` in `Endpoints.cs`: the key is a file in the data folder, not a row, so one save cannot cover both; a key stored without its record is an Owner-only action on the Owner's own machine and shows in the key list. Accepted, limit stated.
+Full backend suite after this item: 873 passed.
+
