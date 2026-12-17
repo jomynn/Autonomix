@@ -217,7 +217,7 @@ public class BlobInventoryTests
     /// <summary>Every source file that reads the database by hand. A new one must be added to the table in docs/20 and here.</summary>
     private static readonly string[] DirectReaders =
     [
-        "Autonomix.Platform/Evidence/CheckpointBaseline.cs", "Autonomix.Platform/Evidence/EvidenceService.cs",
+        "Autonomix.Platform/Evidence/CheckpointBaseline.cs", "Autonomix.Platform/Evidence/EvidenceService.cs", "Autonomix.Platform/Evidence/EvidenceTailBaseline.cs",
         "Autonomix.Platform/Persistence/SchemaVersion.cs",
     ];
 

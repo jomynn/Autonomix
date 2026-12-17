@@ -159,4 +159,71 @@ public class RestoreHighWaterTests
         }
         finally { Cleanup(dir); }
     }
+
+    [Fact]
+    public async Task The_before_upgrade_v2_copy_made_by_the_new_step_restores_by_the_documented_procedure_and_a_stray_high_water_file_is_refused()
+    {
+        var dir = SchemaProbe.NewDataDirWithLegacy();
+        var file = Path.Combine(dir, "autonomix.db");
+        try
+        {
+            using (var first = await ChildHost.StartAsync(dir)) { Assert.False(first.Process.HasExited, first.Output); first.Kill(); }
+            SqliteConnection.ClearAllPools();
+            using (var c = new SqliteConnection($"Data Source={file};Pooling=False"))   // opening it recovers what the kill left in the -wal file
+            {
+                c.Open(); using var cmd = c.CreateCommand();
+                cmd.CommandText = "DROP TABLE EvidenceTail; PRAGMA user_version = 2; PRAGMA wal_checkpoint(TRUNCATE)";   // a version 2 database
+                cmd.ExecuteNonQuery();
+            }
+            foreach (var f in Directory.GetFiles(dir, "autonomix.db.before-upgrade-*")) File.Delete(f);
+
+            using (var up = await ChildHost.StartAsync(dir))        // the 2 -> 3 step makes its copy and adds records after it
+            {
+                Assert.False(up.Process.HasExited, up.Output);
+                using var http = Client(up, dir);
+                await AppendViaApiAsync(http, 3);
+                Assert.True((await VerifyAsync(http)).GetProperty("ok").GetBoolean());
+                up.Kill();
+            }
+            var copy = Directory.GetFiles(dir, "autonomix.db.before-upgrade-v2-*").Single();
+            Assert.Equal(2, SchemaProbe.UserVersion(copy));
+            var copyNewest = Newest(copy);
+            Assert.True(Newest(file) > copyNewest);
+
+            foreach (var s in new[] { "-wal", "-shm" }) if (File.Exists(file + s)) File.Delete(file + s);
+            File.Copy(copy, file, overwrite: true);
+            var kept = copy + ".evidence";
+            Assert.True(Directory.Exists(kept), "the step must keep the evidence files that match its copy");
+            Assert.True(File.Exists(Path.Combine(kept, "evidence.checkpoint")));
+            // the procedure of docs/09: the checkpoint that matched the copy goes back; the newer high-water file is left in place first -> refused
+            File.Move(Path.Combine(dir, "evidence.checkpoint"), Path.Combine(dir, "evidence.checkpoint.before-restore"));
+            File.Copy(Path.Combine(kept, "evidence.checkpoint"), Path.Combine(dir, "evidence.checkpoint"));
+            using (var refused = await ChildHost.StartAsync(dir))
+            {
+                Assert.True(await refused.WaitForExitAsync(), refused.Output);
+                Assert.Equal(SchemaUpgradeException.ExitCode, refused.Process.ExitCode);
+                Assert.Equal(2, SchemaProbe.UserVersion(file));
+            }
+            File.Move(Path.Combine(dir, "evidence.highwater"), Path.Combine(dir, "evidence.highwater.before-restore"));
+            if (File.Exists(Path.Combine(kept, "evidence.highwater"))) File.Copy(Path.Combine(kept, "evidence.highwater"), Path.Combine(dir, "evidence.highwater"));
+            using (var host = await ChildHost.StartAsync(dir))
+            {
+                Assert.False(host.Process.HasExited, host.Output);
+                using var http = Client(host, dir);
+                Assert.True((await VerifyAsync(http)).GetProperty("ok").GetBoolean());
+                await AppendViaApiAsync(http, 2);
+                Assert.True((await VerifyAsync(http)).GetProperty("ok").GetBoolean());
+                host.Kill();
+            }
+            using (var again = await ChildHost.StartAsync(dir))
+            {
+                Assert.False(again.Process.HasExited, again.Output);
+                using var http = Client(again, dir);
+                Assert.True((await VerifyAsync(http)).GetProperty("ok").GetBoolean(), "after a restart");
+                again.Kill();
+            }
+            Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
+        }
+        finally { Cleanup(dir); }
+    }
 }

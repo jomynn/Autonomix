@@ -102,7 +102,17 @@ public static class ApiApp
         var opts = app.Services.GetRequiredService<IOptions<AutonomixOptions>>().Value;
         Directory.CreateDirectory(opts.DataDir);
         foreach (var r in opts.AllowedRepositoryRoots) Directory.CreateDirectory(r);
+        var dbFile = Path.Combine(opts.DataDir, "autonomix.db");
+        var wasCurrent = SchemaVersion.Inspect(dbFile).Version >= SchemaVersion.Current;   // an upgrade is not a recovery: the catch-up below runs only after a stop
         await DbBootstrap.EnsureCreatedAsync(app.Services.GetRequiredService<IDbContextFactory<AutonomixDb>>());
+        // Under the instance lock, before anything writes evidence: a stop between a commit and the checkpoint / high-water writes left the files behind
+        // the database's tail. Move them forward, only if the log agrees with the tail and the chain from the old checkpoint links up (see CatchUpAnchorsAsync).
+        try
+        {
+            var caught = wasCurrent ? await app.Services.GetRequiredService<Autonomix.Platform.Evidence.EvidenceService>().CatchUpAnchorsAsync() : 0;
+            if (caught > 0) app.Logger.LogWarning("The evidence checkpoint files were behind the database's tail (the platform stopped between a commit and the file writes); they were moved forward by {Count} record(s)", caught);
+        }
+        catch (Exception e) { app.Logger.LogError(e, "the evidence checkpoint files could not be caught up; the check reports where they stand"); }
         await app.Services.GetRequiredService<AgentService>().SeedDefaultsAsync();
         // Under the instance lock, after the schema upgrade and before the task engine starts: a work item with no run behind it is
         // given back to the Owner. A failure here is logged and retried at the next start; it must not stop the platform.

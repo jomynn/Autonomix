@@ -96,7 +96,7 @@ public class SchemaVersionTests
             Assert.True((await app.Services.GetRequiredService<EvidenceService>().VerifyChainAsync()).Ok);
 
             var copies = Directory.GetFiles(dir, "autonomix.db.before-upgrade-*");
-            Assert.Equal(2, copies.Length);   // one before each of the two steps, to version 1 and to version 2
+            Assert.Equal(3, copies.Length);   // one before each of the three steps, to version 1, 2 and 3
             var copy = Assert.Single(copies, c => Path.GetFileName(c).StartsWith("autonomix.db.before-upgrade-v0-"));
             Assert.Equal(before["Evidence"], SchemaProbe.Rows(copy)["Evidence"]);   // the copy is what was there before
             Assert.Equal(0, SchemaProbe.UserVersion(copy));
