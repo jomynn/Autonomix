@@ -33,9 +33,9 @@ python3 scripts/check_pinned_actions.py --self-test && python3 scripts/check_pin
 
 Fault-injection and stress results are in the table above and in docs/20: checkpoint faults (18 cases, five stages, I/O error, process death, cancellation, a latch that cannot be written); path races (counts above); lock (11 cases including a child process exiting with code 3 and a deleted lock file); schema kills (docs/20, item 5). Kills at 14 moments of an upgrade left a whole step each time (versions 0, 1 or 2 seen) and the next start gave the schema of a new database with every legacy row.
 
-CI (`https://github.com/jomynn/Autonomix/actions/runs/<id>`): `031e2f7` run 50011272709 success; `5c716d4` run 50012192264 success; `1a9fae0` run 50013318235 failed (the approval race, fixed in the next commit); `ce3a22b` run 50015200115 backend and web green, privacy failed (scanner scanned itself, fixed); `ff99687` run 50021329341: privacy and web green, **backend failed on three tests that are not M1** (below); `aa18422` run 50024552103 was still running when this was written.
+CI (`https://github.com/jomynn/Autonomix/actions/runs/<id>`): `031e2f7` run 50011272709 success; `5c716d4` run 50012192264 success; `1a9fae0` run 50013318235 failed (the approval race, fixed in the next commit); `ce3a22b` run 50015200115 backend and web green, privacy failed (scanner scanned itself, fixed); `ff99687` run 50021329341: privacy and web green, backend failed on three tests that are not M1 (below); `aa18422` run 50024552103 cancelled (replaced by the next push); `fb3f933` run 50024912122: backend and web green, privacy red (stale allow-list entries, below). The run after the merge of main is named in the final message.
 
-Main's CI is red as well (`9ac27d7`, `8f02a98`) on the same three Owner-settings tests: `OwnerSettingsPathSecurityTests.The_home_folder_the_data_folder_and_its_internals_are_not_acceptable_roots`, `OwnerSettingsPathSecurityTests.A_root_cannot_overlap_a_registered_source_repository`, `WorkspaceManagerTests.Source_and_workspace_must_be_separate_and_the_workspace_must_be_an_allowed_root`. On Linux the temporary data folder is shallower than three levels, so `PathRules` answers "too broad" before the message the tests expect. They pass on macOS. Not touched.
+Main's CI was red (`9ac27d7`, `8f02a98`) on three Owner-settings tests that failed on Linux only (the temporary data folder is shallower than three levels, so `PathRules` answered "too broad" first). They are not M1. The other session fixed them in PR #35 (`c2a3942`); I merged main into the branch and changed none of those files. The run at `fb3f933` had backend and web green and privacy red, because the allow list held entries for paths PR #35 removed; those entries are dropped in the next commit.
 
 **Not run, and why:** the real data folder (forbidden); Windows (no machine; the lock and the safe-open code are Unix code, other platforms use the old path checks); a network file system (the lock is documented as not trustworthy there); a SIGKILL of a live verification (the leftover is made with the same container arguments instead); the audit and Owner decision on the ten Ollama runs; the action SHAs against upstream (the API answered 404 for all four; they resolve in CI).
 
@@ -69,12 +69,12 @@ The Definition of Done text of the mission was not available to me; these are th
 | D Bootstrap and schema | Done, with tests; kills not aimed inside a step | `SchemaVersionTests`, `SchemaSafetyTests`, `SchemaKillAndRestoreTests` |
 | E Lock and startup recovery | Done, with tests | `FolderLockTests` (11), `InstanceLockTests`, `WorkItemRecovery*Tests`, `ContainerLeftoverTests` |
 | F State and evidence across services | Done for the listed services; the exceptions are in the limitations table | `PermissionAtomicityTests` (12), `TriageAtomicityTests` (9) |
-| G Repository and CI | Done, except that main's CI is red on three non-M1 tests and the SHAs are unconfirmed | `privacy_scan.py`, `check_pinned_actions.py`, CI runs above |
+| G Repository and CI | Done, except that the action SHAs are unconfirmed upstream | `privacy_scan.py`, `check_pinned_actions.py`, CI runs above |
 | H Runtime readiness | Done for what was asked; one real-model measurement | `RuntimeFullPathTests` (2), `ContainerLeftoverTests` (3), ten Ollama runs |
 
 ## 5. Decisions for the Owner
 
-1. Main's CI is red on three Owner-settings tests that fail on Linux (the other session's work). Who fixes them, and before or after PR #36?
+1. (Settled by the other session in PR #35: the three Linux tests are fixed in main.)
 2. PR #36 is a draft I opened for CI. Keep it, close it, or merge it after the audit? I did not merge anything.
 3. The revocation trade-off (limitations table, first row).
 4. Whether to keep `docs/product-tour.mp4`.
