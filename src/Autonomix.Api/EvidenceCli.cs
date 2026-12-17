@@ -23,6 +23,19 @@ public static class EvidenceCli
 
     public static async Task<int> RunAsync(string[] args, TextWriter @out, TextWriter err)
     {
+        try { return await RunCoreAsync(args, @out, err); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Any database or file error becomes one short line and exit code 2, never an unhandled exception.
+            var line = (e.GetBaseException().Message ?? e.GetType().Name).ReplaceLineEndings(" ").Trim();
+            if (line.Length > 200) line = line[..200] + "…";
+            err.WriteLine($"The command could not be carried out: {line}");
+            return 2;
+        }
+    }
+
+    private static async Task<int> RunCoreAsync(string[] args, TextWriter @out, TextWriter err)
+    {
         var export = args.Contains(Export);
         var flag = export ? Export : VerifyExport;
         var i = Array.IndexOf(args, flag);

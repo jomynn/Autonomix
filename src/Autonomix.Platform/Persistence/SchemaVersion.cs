@@ -22,19 +22,16 @@ public static class SchemaVersion
     public const int Current = 2;
 
     /// <summary>
-    /// A read-only connection that does not pool. When neither a -wal nor a -shm file exists no process has the database open and its main
-    /// file is complete, so it is opened immutable and SQLite creates no companion files. When either exists they are part of the database
-    /// (the newest writes can be only in the -wal) and it is opened normally, read-only.
+    /// A read-only connection that does not pool. Never immutable: the commands that use it run beside the live app, and "no -wal file
+    /// right now" does not mean nobody will write a moment later. An immutable reader then reads a file that is changing under it and
+    /// reports a healthy database as malformed. SQLite may create an empty -wal or a -shm file when this opens a WAL database; that is fine.
     /// </summary>
-    public static string ReadOnlyConnectionString(string file) =>
-        File.Exists(file + "-wal") || File.Exists(file + "-shm")
-            ? $"Data Source={file};Mode=ReadOnly;Pooling=False"
-            : $"Data Source=file:{Uri.EscapeDataString(file).Replace("%2F", "/")}?immutable=1;Pooling=False";
+    public static string ReadOnlyConnectionString(string file) => $"Data Source={file};Mode=ReadOnly;Pooling=False";
 
     /// <summary>
     /// What a stranger would see: the stored version and the number of tables. It goes through SQLite, read-only and without pooling.
     /// The version is a header field and after a kill it can still be only in the -wal file, so the bytes of the file say nothing and
-    /// neither does immutable=1; only SQLite reading the file together with its -wal does. A missing file is version 0 with no tables.
+    /// neither would an immutable open; only SQLite reading the file together with its -wal does. A missing file is version 0 with no tables.
     /// </summary>
     public static (long Version, int Tables) Inspect(string file)
     {

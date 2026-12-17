@@ -62,6 +62,22 @@ public static class CheckpointFile
         catch { try { File.Delete(temp); } catch (IOException) { } throw; }
     }
 
+    /// <summary>
+    /// A kill between creating the temp file and renaming it leaves <c>evidence.checkpoint.tmp-*</c> behind. Call only while holding the
+    /// instance lock: then no writer of this folder is running and every such file is stale. Nothing else is touched.
+    /// </summary>
+    public static void RemoveStaleTemps(string dataDir)
+    {
+        try
+        {
+            foreach (var f in Directory.GetFiles(dataDir, Name + ".tmp-*"))
+            {
+                try { File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+    }
+
     public static CheckpointData New(long id, string hash, long count, bool baseline, string? note, CheckpointFailure? failure = null) =>
         new(Format, id, hash, count, DateTime.UtcNow, baseline, note, failure);
 

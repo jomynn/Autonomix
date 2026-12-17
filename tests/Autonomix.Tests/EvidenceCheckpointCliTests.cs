@@ -50,7 +50,9 @@ public class EvidenceCheckpointCliTests
         return (p.ExitCode, text);
     }
 
-    private static List<string> Names(string dir) => Directory.EnumerateFileSystemEntries(dir).Select(Path.GetFileName).Order().ToList()!;
+    // SQLite may add an empty -wal or a -shm when a read-only open meets a WAL database; that is accepted. Nothing else may appear.
+    private static List<string> Names(string dir) => Directory.EnumerateFileSystemEntries(dir).Select(Path.GetFileName)
+        .Where(n => !n!.EndsWith("-wal") && !n.EndsWith("-shm")).Order().ToList()!;
 
     [Fact]
     public async Task Export_while_the_app_runs_creates_only_the_export_and_the_log_verifies_against_it()
@@ -91,7 +93,7 @@ public class EvidenceCheckpointCliTests
             var (exit, text) = await CliAsync(dir, "--export-checkpoint", Path.Combine(outDir, "c.json"));
 
             Assert.True(exit == 0, text);
-            Assert.Equal(names, Names(dir));     // no -wal, no -shm, no lock file
+            Assert.Equal(names, Names(dir));     // no lock file and nothing else (SQLite's own -wal/-shm are not counted)
         }
         finally { Cleanup(dir); Cleanup(outDir); }
     }
