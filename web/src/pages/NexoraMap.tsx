@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Skeleton } from "../motion";
 import { get } from "../api";
 import { href, linkClick, navigate, type Route } from "../router";
 import { Err, useLoad, useStateChanges, when } from "../ui";
@@ -32,7 +33,7 @@ export function NexoraMap({ live, route }: { live: Live; route: Route }) {
           </select>
         </label>
       )}
-      {projectId ? <Project key={projectId} projectId={projectId} live={live} route={route} /> : !projects.data && !projects.error && <p className="dim">Loading…</p>}
+      {projectId ? <Project key={projectId} projectId={projectId} live={live} route={route} /> : !projects.data && !projects.error && <Skeleton lines={3} />}
     </>
   );
 }
@@ -56,7 +57,7 @@ function Project({ projectId, live, route }: { projectId: string; live: Live; ro
   if (map.stopped) return <><Err e={map.error} /><p>Your sign-in was refused. Sign out and sign in again.</p></>;
   if (!map.data) return map.error
     ? <><Err e={map.error} /><button className="btn" onClick={map.reload}>Try again</button></>
-    : <p className="dim">Loading…</p>;
+    : <Skeleton lines={3} />;
   const data = map.data;
   return (
     <>

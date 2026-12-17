@@ -19,6 +19,7 @@ import { Settings } from "./pages/Settings";
 import { Access } from "./pages/Access";
 import { Kickoff } from "./pages/Kickoff";
 
+import { ConnDot, type Conn } from "./motion";
 import { href, linkClick, navigate, useRoute, type Page } from "./router";
 
 const GROUPS: { title: string; items: Page[] }[] = [
@@ -91,6 +92,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   useEffect(() => { document.title = (page ?? "Not found") + " · Autonomix"; }, [page]);
   const [live, setLive] = useState<Live>({ tick: 0, deltas: {} });
   const [pending, setPending] = useState(0);
+  const [conn, setConn] = useState<Conn>("reconnecting");
   // Collapsed sidebar (icons only), remembered in this browser.
   const [mini, setMini] = useState(() => localStorage.getItem("autonomix.sidebar") === "mini");
   const toggleMini = () => setMini((m) => { localStorage.setItem("autonomix.sidebar", m ? "full" : "mini"); return !m; });
@@ -102,7 +104,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         tick: l.tick + 1,
         last: { name, payload },
         deltas: name === "delta" ? { ...l.deltas, [payload.taskId]: (l.deltas[payload.taskId] ?? "") + payload.text } : l.deltas,
-      })));
+      })), setConn);
     return stop;
   }, []);
 
@@ -138,6 +140,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
       <div className="frame">
         <header className="topbar">
           <button className="burger" onClick={toggleMini} aria-label={mini ? "Expand the sidebar" : "Collapse the sidebar"} aria-pressed={mini}><Icon name="Menu" /></button>
+          <ConnDot state={conn} />
           <TopBar pending={pending}
             onBell={() => navigate(href("Approvals"))}
             onNew={() => navigate(href("Developer", ["new"]))}
@@ -146,6 +149,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
               : h.kind === "Team" ? href("Teams", [h.id]) : href("Evidence", [], { task: h.id }))} />
         </header>
         <main>
+        <div className="page" key={page ?? "404"}>
           {page && page !== "Dashboard" && (
             <div className="crumbs" role="navigation" aria-label="Breadcrumb">
               <a href={href("Dashboard")} onClick={linkClick(href("Dashboard"))}>Home</a>
@@ -170,6 +174,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         {page === "Evidence" && <Evidence live={live} route={route} />}
         {page === "Access" && <Access />}
         {page === "Settings" && <Settings />}
+        </div>
         </main>
       </div>
     </div>
