@@ -90,6 +90,14 @@ public static class ApiApp
         foreach (var r in opts.AllowedRepositoryRoots) Directory.CreateDirectory(r);
         await DbBootstrap.EnsureCreatedAsync(app.Services.GetRequiredService<IDbContextFactory<AutonomixDb>>());
         await app.Services.GetRequiredService<AgentService>().SeedDefaultsAsync();
+        // Under the instance lock, after the schema upgrade and before the task engine starts: a work item with no run behind it is
+        // given back to the Owner. A failure here is logged and retried at the next start; it must not stop the platform.
+        try
+        {
+            var moved = await app.Services.GetRequiredService<Autonomix.Developer.WorkItemService>().RecoverAfterRestartAsync();
+            if (moved > 0) app.Logger.LogWarning("{Count} work item(s) were left running by a stop of the platform and were marked Failed", moved);
+        }
+        catch (Exception e) { app.Logger.LogError(e, "work items could not be recovered after the restart; they will be checked again at the next start"); }
         app.Logger.LogInformation("Autonomix data folder: {Dir}", opts.DataDir);
         app.Logger.LogInformation("Owner token file: {File} (paste its contents into the UI; it is never shown in a page)",
             Path.Combine(opts.DataDir, TokenFileName));
