@@ -8,7 +8,7 @@ The five-level hierarchy, the strict completion rules and the read-only NEXORA M
 
 ## Verification round, 2026-12-17
 
-Base: `main` at `7dc08ff`. Worktree `/Volumes/External/Autonomix-verify`, branch `verify/nexora-map`. Its changes are committed locally and **not pushed, merged or deployed**. No production or operational database was read or changed.
+Base: `main` at `7dc08ff`. Worktree `/Volumes/External/Autonomix-verify`, branch `verify/nexora-map`. Its changes are in draft pull request #27, **not merged or deployed**. No production or operational database was read or changed.
 
 A screenshot from the running app shows that the Map renders. That is visual confirmation only. The results below come from tests and scripts that were executed.
 
@@ -226,7 +226,7 @@ On seeded data (500 nodes, 600 dependencies, 50 blockers, 300 work items, 100,00
 
 ## Recommended next steps
 
-1. Push `verify/nexora-map` and open a pull request.
+1. Review and merge draft pull request #27.
 2. Decide on finding B (where to anchor the end of the evidence log), and whether finding A is worth closing.
 3. Send `main` and that pull request for independent audit.
 4. Decide whether squash merges should have a verified path, since attested work blocks what depends on it.
