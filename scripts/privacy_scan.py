@@ -28,9 +28,13 @@ PATTERNS = [
 SECRET_KINDS = {"private key", "GitHub token", "OpenAI-style key", "AWS access key", "Slack token", "Autonomix token"}
 
 
+# The scanner and its allow list hold the patterns and the self-test samples on purpose; they are the only files not scanned.
+SELF = {"scripts/privacy_scan.py", "scripts/privacy_allowlist.json"}
+
+
 def tracked():
     out = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
-    return [p.decode() for p in out.split(b"\0") if p]
+    return [p.decode() for p in out.split(b"\0") if p and p.decode() not in SELF]
 
 
 def scan_bytes(path, data, origin):
