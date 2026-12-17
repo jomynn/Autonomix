@@ -17,9 +17,9 @@ A screenshot from the running app shows that the Map renders. That is visual con
 | # | Item | Result | How it was checked |
 |---|---|---|---|
 | 1 | Five-level hierarchy, including SubFeatureItem | PASS | Core tests, new API test, browser check (`aria-level` 5) |
-| 2 | Strict completion parsing | PASS for 17 stored values; **FAIL for one** | `A_stored_completion_value_is_read_strictly_...` (NULL, empty, spaces, numbers, wrong case, trailing space, JSON text, other blobs). See finding A |
+| 2 | Strict completion parsing | PASS for 16 of 17 cases; **FAIL for one** | `A_stored_completion_value_is_read_strictly_...` (NULL, empty, spaces, numbers, wrong case, trailing space, JSON text, other blobs). The column is TEXT, so SQLite stores a number written to it as text: the 17 cases are 16 distinct stored values, and no true INTEGER or REAL is tested. See finding A |
 | 3 | Only verified completions unlock | PASS | Same test (dependent stays Locked), core and workflow tests |
-| 4 | Confirmation re-checks prerequisites, also under concurrent change | PASS, within one process | New race tests (blocker, deferral, new task; both orders observed) and a double-confirmation test |
+| 4 | Confirmation re-checks prerequisites, also under concurrent change | PASS, within one process | New race tests (blocker, deferral, new task) with eight delays each; they fail unless the confirmation wins at least once and is refused at least once. Plus a double-confirmation test |
 | 5 | Failed counts, blocked ancestors, deferred failures | PASS | New five-level API test, core tests, browser check |
 | 6 | Evidence provenance and chain integrity | PASS for edited and removed records inside the log; **FAIL for removal of the newest records** | New edit and delete tests, existing evidence tests, `verification/tail.txt`. See finding B |
 | 7 | Map is read-only, in the frontend and the API | PASS | Map routes are GET only; with the Owner sign-in, reading them changed no table; write methods with a read token are refused. Source check, and a browser sweep of 68 clicks: 130 API requests, all GET |
@@ -30,34 +30,48 @@ A screenshot from the running app shows that the Map renders. That is visual con
 
 **A. A binary database value can read as verified.** A BLOB holding the bytes of `VerifiedMerge` is read as `VerifiedMerge` and unlocks dependents. Only direct editing of the database can write it, and that access can write the plain text just as well. Rejecting it means changing how strict columns are read, which was not done. Other strictly read columns probably behave the same (not tested).
 
-**B. Removing the newest evidence records is not detected.** After deleting the last 3 of 24 records, `/api/evidence/verify` answered OK with 21. The check reads from record 1 and keeps no record of where the log should end. This is older than the Map. Closing it needs a decision on where to keep that anchor, ideally outside the database.
+**B. Removing the newest evidence records is not detected. Severity: medium** for the audit trail; it needs write access to the database file. After deleting the last 3 of 24 records, `/api/evidence/verify` answered OK with 21. The check reads from record 1 and keeps no record of where the log should end. This is older than the Map.
+
+Found in review, by reading the code and not run: a new record takes the next free id, so after such a removal it can reuse a removed id with a valid chain. A blocker's cited link to a removed record would then point at an unrelated record with no "missing" mark. A completion record could also be removed while the work item row still says verified; nothing flags the difference. The class comment in `EvidenceService` used to say removals are detected; it now states this limit. Closing the gap needs a decision on where to keep the anchor, ideally outside the database.
 
 ### Fixed in this round
 
-The arrowhead on a moving dependency line was drawn at twice the size and ran into its box. One attribute in `web/src/map/views.tsx`; a browser check covers it. The app running from `main` still has the defect until this is merged and rebuilt.
+The arrowhead on a moving dependency line was drawn at twice the size and ran into its box. One attribute in `web/src/map/views.tsx`. The browser check confirms the attribute is set; it does not measure the drawn size. The saved screenshot `12-flowing-line.png` was taken after the fix and shows a normal arrowhead. The app running from `main` still has the defect until this is merged and rebuilt.
 
 ### Runs
 
 | Check | Result | Evidence in `evidence-nexora-dim-01/verification/` |
 |---|---|---|
-| Full backend suite | PASS, 646 of 646, in 5 runs and in 1 more after the last test edit | `test-runs.txt` |
-| Compiler warnings | 12, as before | clean `--no-incremental` build |
-| Web type check, build, unit tests | PASS, 16 of 16 | |
-| Production publish (`-c Release`) and smoke test | PASS: health and pages 200, API without sign-in 401 | |
+| Full backend suite | PASS, 646 of 646, in 5 runs before the review fixes and in 1 run after them | `test-runs.txt` |
+| Compiler warnings | 12, as before | clean `--no-incremental` build; `checks-after-review.txt` |
+| Web type check, build, unit tests | PASS, 16 of 16 (rerun after the review fixes) | `checks-after-review.txt` |
+| Production publish (`-c Release`) and smoke test | PASS: health and pages 200, API without sign-in 401 (rerun after the review fixes) | `checks-after-review.txt` |
 | Browser checks in headless Chrome | PASS: 31, 6, 14 and 13 | `browser.txt` |
 | Upgrade and rollback from the build before the Map | PASS, 11 of 11 | `upgrade.txt` |
 | Performance at target size | PASS | `perf.txt`, `perf_ui.txt` |
 | Real local model, as part of this round | NOT RUN | |
 | Browsers other than Chrome, screen reader | NOT RUN | |
 | Sustained load, pilot, CI | NOT RUN | |
-| Independent review of this round and of the animation | NOT RUN | |
+| Independent review of this round | DONE once, by a second agent; its points are fixed here. Not reviewed again after the fixes | |
+| Independent review of the animation | NOT RUN | |
 | BLOCKED | none | |
 
 Performance on the same seeded size as before: Map route p95 23 ms (354 KB), evidence with almost no records p95 128 ms, page to tree about 110 ms, expanding 500 rows 0.7 s.
 
 ### What the new tests do and do not catch
 
-Protections were removed one at a time from copies of the code (52 confirmation and completion tests): without the re-check 9 failed, with lenient parsing 16 failed, without the lock 1 failed. **The race tests do not notice a missing lock**; only the existing deterministic lock test does. The added patterns in the frontend read-only test were not proved by a deliberate failure.
+Protections were removed one at a time from copies of the code, and 207 confirmation, completion and graph tests were run against each (`scripts/mutations.py`, output in `verification/mutations.txt`). A theory with several cases counts as one test in the list of names; the counts below are all cases.
+
+| Protection removed | Tests failed |
+|---|---|
+| Prerequisites are not re-checked at confirmation | 9, including the new race tests |
+| Completion values are read leniently | 8, including the new parsing cases |
+| Per-item lock | 3, including the new double-confirmation test |
+| Graph write lock | 2: the existing `A_confirmation_waits_while_the_graph_is_being_changed` and a cycle test. **The new race tests do not fail** |
+
+The race tests are timing-dependent in what they exercise, not in whether they pass: they now fail if the confirmation never wins or never loses in a sweep, and in four runs they did not. The added patterns in the frontend read-only test were not proved by a deliberate failure in this round; a reviewer added a WebSocket and a form to files under `web/src/map` and the test failed both times.
+
+The write-method loop in the read-only API test is a backstop, because a read token's write is refused before routing. The route check above it, which now covers the four read routes the Map uses, is what would catch a new write method.
 
 ### To reproduce
 
@@ -227,6 +241,8 @@ On seeded data (500 nodes, 600 dependencies, 50 blockers, 300 work items, 100,00
 ## Recommended next steps
 
 1. Review and merge draft pull request #27.
+
+Not rerun after the review fixes: the browser scripts, the upgrade, performance and tail scripts (they touch nothing the fixes changed).
 2. Decide on finding B (where to anchor the end of the evidence log), and whether finding A is worth closing.
 3. Send `main` and that pull request for independent audit.
 4. Decide whether squash merges should have a verified path, since attested work blocks what depends on it.

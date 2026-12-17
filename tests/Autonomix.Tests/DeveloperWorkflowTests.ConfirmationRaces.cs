@@ -17,8 +17,10 @@ public partial class DeveloperWorkflowTests
     {
         var confirmedFirst = 0;
         var refused = 0;
-        // Each delay gives the change a different head start over, or behind, the confirmation's git work.
-        foreach (var delay in new[] { -20, 0, 5, 20, 60, 200 })
+        // Each delay gives the change a different head start over, or behind, the confirmation's git work. The long ones are there so
+        // that the confirmation wins at least once on a slow machine too; the assertions at the end fail if either order never happens.
+        var delays = new[] { -20, 0, 5, 20, 60, 200, 600, 1500 };
+        foreach (var delay in delays)
         {
             var s = await SetupAsync(new FakeProvider());
             using var _ = s.H;
@@ -64,7 +66,9 @@ public partial class DeveloperWorkflowTests
                 Assert.Null((await s.Svc.GetAsync(pending.Id))!.CompletedAt);
             }
         }
-        Assert.Equal(6, confirmedFirst + refused);
+        Assert.Equal(delays.Length, confirmedFirst + refused);
+        Assert.True(confirmedFirst > 0, "the confirmation never ran first, so the ordering check on its record was never made");
+        Assert.True(refused > 0, "the change never landed first, so the refusal was never exercised");
     }
 
     [Fact]

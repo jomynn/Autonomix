@@ -45,7 +45,8 @@ public class NexoraVerificationApiTests : IClassFixture<ApiFixture>
     private async Task<Dictionary<string, JsonElement>> MapAsync(HttpClient owner, string project) =>
         (await OkAsync(owner.GetAsync($"/api/projects/{project}/map"))).GetProperty("nodes").EnumerateArray().ToDictionary(Id);
 
-    // The values are SQL literals from this file, so that NULL, numbers and blobs reach the column as such.
+    // The values are SQL literals from this file. The column has TEXT affinity, so SQLite stores a number written to it as text: 0 and '0'
+    // reach it as the same value, and no INTEGER or REAL is ever stored there. NULL and blobs do reach it as such.
     // Not covered, and known to differ: a BLOB holding exactly the bytes of "VerifiedMerge" reads as VerifiedMerge, because the
     // database driver hands it over as text. Writing it takes the same direct database access as writing the text itself.
     [Theory]
@@ -205,7 +206,8 @@ public class NexoraVerificationApiTests : IClassFixture<ApiFixture>
 
         var routes = _f.App.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Select(e => (Path: "/" + e.RoutePattern.RawText!.Trim('/'), Methods: e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods))
-            .Where(e => e.Path is "/api/projects/{id}/map" or "/api/nodes/{id}" or "/api/nodes/{id}/evidence").ToList();
+            .Where(e => e.Path is "/api/projects/{id}/map" or "/api/nodes/{id}" or "/api/nodes/{id}/evidence" or "/api/nodes/{id}/impact" or "/api/evidence/verify").ToList();
+        Assert.Equal(6, routes.Count);   // the four read routes the map uses, and the graph's node route with its two methods
         Assert.All(routes.Where(r => r.Path != "/api/nodes/{id}"), r => Assert.Equal(["GET"], r.Methods!));
         // /nodes/{id} also has the graph's own PUT (rename, defer). It is the Owner's write route, not the Map's.
         Assert.Equal(["GET", "PUT"], routes.Where(r => r.Path == "/api/nodes/{id}").SelectMany(r => r.Methods!).Order());
@@ -221,6 +223,8 @@ public class NexoraVerificationApiTests : IClassFixture<ApiFixture>
         foreach (var url in urls) await OkAsync(owner.GetAsync(url));
         Assert.Equal(before, await EveryRowAsync());
 
+        // This loop is a backstop only: the sign-in layer refuses a write by a read token before routing. The route check above is what
+        // would catch a new write method on one of these paths.
         foreach (var url in urls)
             foreach (var method in new[] { HttpMethod.Post, HttpMethod.Put, HttpMethod.Patch, HttpMethod.Delete })
             {

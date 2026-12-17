@@ -1,0 +1,21 @@
+baseline (nothing removed): ['Passed!  - Failed:     0, Passed:   207, Skipped:     0, Total:   207, Duration: 3 m 4 s - Autonomix.Tests.dll (net10.0)']
+prerequisites are not re-checked at confirmation: ['Failed!  - Failed:     9, Passed:   198, Skipped:     0, Total:   207, Duration: 1 m 46 s - Autonomix.Tests.dll (net10.0)']
+    failed: Autonomix.Tests.DeveloperWorkflowTests.A_confirmation_racing_a_change_to_its_prerequisite_is_ordered_before_it_or_refused(change:
+    failed: Autonomix.Tests.DeveloperWorkflowTests.A_dependent_is_not_confirmed_after_its_prerequisite_is_blocked
+    failed: Autonomix.Tests.DeveloperWorkflowTests.A_dependent_is_not_confirmed_when_an_unmet_prerequisite_was_added_after_it_started
+    failed: Autonomix.Tests.DeveloperWorkflowTests.A_dependent_is_not_confirmed_when_its_dependency_cannot_be_read
+    failed: Autonomix.Tests.DeveloperWorkflowTests.A_dependent_is_not_confirmed_when_its_prerequisites_record_no_longer_reads_as_verified
+    failed: Autonomix.Tests.DeveloperWorkflowTests.Chained_tasks_squashed_together_can_both_be_confirmed_again(pruned:
+the graph write lock is not taken: ['Failed!  - Failed:     2, Passed:   205, Skipped:     0, Total:   207, Duration: 2 m 2 s - Autonomix.Tests.dll (net10.0)']
+    failed: Autonomix.Tests.DeveloperWorkflowTests.A_confirmation_waits_while_the_graph_is_being_changed
+    failed: Autonomix.Tests.TaskGraphStoreTests.Changes_made_at_the_same_time_cannot_form_a_cycle
+the per-item lock is not taken: ['Failed!  - Failed:     3, Passed:   204, Skipped:     0, Total:   207, Duration: 2 m 12 s - Autonomix.Tests.dll (net10.0)']
+    failed: Autonomix.Tests.DeveloperWorkflowTests.Confirming_happens_once_rechecks_the_repository_and_a_completed_item_cannot_be_linked
+    failed: Autonomix.Tests.DeveloperWorkflowTests.Two_confirmations_of_one_item_at_once_record_one_completion
+    failed: Autonomix.Tests.DeveloperWorkflowTests.Two_requests_at_once_cannot_give_a_task_two_open_work_items
+completion values are read leniently (trim, any case): ['Failed!  - Failed:     8, Passed:   199, Skipped:     0, Total:   207, Duration: 2 m 45 s - Autonomix.Tests.dll (net10.0)']
+    failed: Autonomix.Tests.DeveloperWorkflowTests.A_dependent_is_not_confirmed_when_its_prerequisites_record_no_longer_reads_as_verified
+    failed: Autonomix.Tests.MapApiTests.A_completion_is_shown_as_what_its_record_says_and_never_upgraded
+    failed: Autonomix.Tests.NexoraVerificationApiTests.A_stored_completion_value_is_read_strictly_and_only_verified_unlocks(literal:
+    failed: Autonomix.Tests.TaskGraphCoreTests.A_bad_completion_record_is_read_as_unresolved_left_as_it_is_and_the_graph_still_reads(stored:
+    failed: Autonomix.Tests.TaskGraphCoreTests.Only_the_exact_names_are_a_completion_method(stored:

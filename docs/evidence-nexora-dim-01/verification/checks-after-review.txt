@@ -1,0 +1,16 @@
+== build
+    12 Warning(s)
+    0 Error(s)
+== web
+typecheck ok
+✓ built in 486ms
+ℹ tests 16
+ℹ pass 16
+ℹ fail 0
+== backend
+Passed!  - Failed:     0, Passed:   646, Skipped:     0, Total:   646, Duration: 2 m 30 s - Autonomix.Tests.dll (net10.0)
+== publish and smoke
+/api/health 200
+/ 200
+/nexora-map 200
+/api/projects 401
