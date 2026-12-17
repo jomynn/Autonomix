@@ -84,14 +84,21 @@ public sealed class ApprovalService
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _waiters[a.Id] = tcs;
 
-        await using (var db = await _factory.CreateDbContextAsync(ct))
+        // The approval row, the task's move to WaitingApproval and the record "approval_requested" are one save. If it fails nothing is stored,
+        // no waiter is left behind, and the task does not stay in WaitingApproval.
+        try
         {
+            await using var db = await _factory.CreateDbContextAsync(ct);
             db.Approvals.Add(a);
-            await db.Tasks.Where(t => t.Id == taskId && t.Status == AgentTaskStatus.Running)
-                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, AgentTaskStatus.WaitingApproval), ct);
-            await db.SaveChangesAsync(ct);
+            var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == taskId && t.Status == AgentTaskStatus.Running, ct);
+            if (task != null) task.Status = AgentTaskStatus.WaitingApproval;
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "approval_requested", taskId, new { a.Id, tool, a.ArgsJson, hash, a.ExpiresAt }, ct);
         }
-        await _evidence.AppendAsync(EvidenceKind.Observed, "approval_requested", taskId, new { a.Id, tool, a.ArgsJson, hash, a.ExpiresAt }, ct);
+        catch
+        {
+            _waiters.TryRemove(a.Id, out _);
+            throw;
+        }
         await _events.PublishAsync("approval", new { a.Id, a.TaskId, a.Tool, status = nameof(ApprovalStatus.Pending) });
 
         budget.Pause();
@@ -103,9 +110,12 @@ public sealed class ApprovalService
             try { approved = await tcs.Task.WaitAsync(linked.Token); }
             catch (OperationCanceledException)
             {
-                await MarkExpiredAsync(a.Id);
-                await _evidence.AppendAsync(EvidenceKind.Observed, ct.IsCancellationRequested ? "approval_abandoned" : "approval_expired", taskId, new { a.Id });
-                if (ct.IsCancellationRequested) throw;
+                var abandoned = ct.IsCancellationRequested;
+                var expired = await MarkExpiredAsync(a.Id, taskId, abandoned ? "approval_abandoned" : "approval_expired");
+                if (abandoned) throw;
+                // A decision that was stored just before the expiry is the one final state; report it, not an expiry.
+                if (!expired && tcs.Task.IsCompletedSuccessfully)
+                    return (new ApprovalResult(tcs.Task.Result, a.Id, tcs.Task.Result ? "approved by the Owner" : "rejected by the Owner"), a.Id, hash);
                 return (new ApprovalResult(false, a.Id, "the approval expired without a decision"), a.Id, hash);
             }
             return (new ApprovalResult(approved, a.Id, approved ? "approved by the Owner" : "rejected by the Owner"), a.Id, hash);
@@ -148,10 +158,17 @@ public sealed class ApprovalService
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
         var now = DateTime.UtcNow;
-        var n = await db.Approvals.Where(a => a.Id == approvalId && a.TaskId == taskId && a.ArgsHash == hash
-                && a.Status == ApprovalStatus.Approved && a.ExpiresAt > now)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, ApprovalStatus.Consumed), ct);
-        return n == 1;
+        var a = await db.Approvals.FirstOrDefaultAsync(x => x.Id == approvalId && x.TaskId == taskId && x.ArgsHash == hash
+            && x.Status == ApprovalStatus.Approved && x.ExpiresAt > now, ct);
+        if (a == null) return false;
+        a.Status = ApprovalStatus.Consumed;
+        try
+        {
+            // Spending and its record are one save: if it fails the approval is still unspent, and the caller must not run the tool.
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "approval_consumed", taskId, new { a.Id, a.Tool, a.ArgsHash }, ct);
+        }
+        catch (DbUpdateConcurrencyException) { return false; }   // spent or expired by someone else first
+        return true;
     }
 
     public async Task<List<Approval>> ListAsync(ApprovalStatus? status, int take = 100, CancellationToken ct = default)
@@ -162,10 +179,44 @@ public sealed class ApprovalService
         return await q.OrderByDescending(a => a.CreatedAt).Take(Math.Clamp(take, 1, 500)).ToListAsync(ct);
     }
 
-    private async Task MarkExpiredAsync(string id)
+    /// <summary>Expires a pending approval and records it in one save. False if it was no longer pending (a decision came first).</summary>
+    private async Task<bool> MarkExpiredAsync(string id, string taskId, string type)
     {
         await using var db = await _factory.CreateDbContextAsync(CancellationToken.None);
-        await db.Approvals.Where(a => a.Id == id && a.Status == ApprovalStatus.Pending)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, ApprovalStatus.Expired));
+        var a = await db.Approvals.FirstOrDefaultAsync(x => x.Id == id && x.Status == ApprovalStatus.Pending);
+        if (a == null) return false;
+        a.Status = ApprovalStatus.Expired;
+        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, type, taskId, new { a.Id }); }
+        catch (DbUpdateConcurrencyException) { return false; }
+        return true;
+    }
+
+    /// <summary>
+    /// Startup: every approval still open (pending, or approved and never spent) expires, each with its own record in one save.
+    /// One that cannot be read or saved is reported through <paramref name="skipped"/> and the others still expire.
+    /// </summary>
+    public async Task<int> ExpireOpenAfterRestartAsync(CancellationToken ct, Action<string, Exception>? skipped = null)
+    {
+        List<string> ids;
+        await using (var db = await _factory.CreateDbContextAsync(ct))
+            ids = await db.Approvals.Where(a => a.Status == ApprovalStatus.Pending || a.Status == ApprovalStatus.Approved)
+                .OrderBy(a => a.CreatedAt).Select(a => a.Id).ToListAsync(ct);
+        var done = 0;
+        foreach (var id in ids)
+        {
+            try
+            {
+                await using var db = await _factory.CreateDbContextAsync(ct);
+                var a = await db.Approvals.FirstOrDefaultAsync(x => x.Id == id && (x.Status == ApprovalStatus.Pending || x.Status == ApprovalStatus.Approved), ct);
+                if (a == null) continue;
+                var was = a.Status;
+                a.Status = ApprovalStatus.Expired;
+                await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "approval_expired_by_restart", a.TaskId, new { a.Id, was = was.ToString() }, ct);
+                done++;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { skipped?.Invoke(id, ex); }
+        }
+        return done;
     }
 }
