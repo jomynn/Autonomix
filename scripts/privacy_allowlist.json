@@ -124,11 +124,5 @@
   "kind": "volume path",
   "text": "/Volumes/External(?:/\\.\\./\\.\\./etc)?",
   "reason": "Hostile path the Owner-settings tests feed to the path rules (a traversal through a volume path). Not a secret; from main."
- },
- {
-  "file": "docs/*.mp4",
-  "kind": "e-mail address",
-  "text": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+",
-  "reason": "Random bytes inside a video file that happen to look like an address; the file is a screen recording, not text."
  }
 ]
