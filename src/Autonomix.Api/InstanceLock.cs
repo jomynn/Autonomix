@@ -13,8 +13,9 @@ public sealed class InstanceLock : IDisposable
     public const int ExitCode = 3;
 
     private FileStream? _held;
+    private FolderLock? _folder;
 
-    private InstanceLock(FileStream held) => _held = held;
+    private InstanceLock(FileStream held, FolderLock? folder) { _held = held; _folder = folder; }
 
     public static string Describe(string dataDir) =>
         $"Another Autonomix instance is already using the data folder {dataDir}. Stop it first, or use a different data folder. This instance changed nothing and is exiting.";
@@ -38,7 +39,12 @@ public sealed class InstanceLock : IDisposable
         : e.HResult == 35;
 
     /// <param name="open">Opens the lock file exclusively; a parameter so a test can make the disk fail.</param>
-    public static InstanceLock Acquire(string dataDir, Func<string, bool> secondOpenSucceeds, Func<string, FileStream> open)
+    public static InstanceLock Acquire(string dataDir, Func<string, bool> secondOpenSucceeds, Func<string, FileStream> open) =>
+        Acquire(dataDir, secondOpenSucceeds, open, null);
+
+    /// <param name="secondFolderLockSucceeds">Takes the folder lock a second time while the first holds it; a parameter so a test can stand in
+    /// for a file system that ignores folder locks. Default: the real check.</param>
+    public static InstanceLock Acquire(string dataDir, Func<string, bool> secondOpenSucceeds, Func<string, FileStream> open, Func<string, bool>? secondFolderLockSucceeds)
     {
         var path = Path.Combine(dataDir, FileName);
         FileStream held;
@@ -70,7 +76,30 @@ public sealed class InstanceLock : IDisposable
                 $"The data folder {dataDir} is on a file system that does not enforce file locks, so Autonomix cannot tell whether another instance is using it. " +
                 "Use a data folder on a local disk. This instance changed nothing and is exiting.");
         }
-        return new InstanceLock(held);
+
+        // The file lock does not survive deleting the lock file (the next instance makes a new one). A lock on the folder itself does.
+        FolderLock? folder = null;
+        if (FolderLock.Supported)
+        {
+            try
+            {
+                folder = FolderLock.TryTake(dataDir);
+                if (folder == null) { held.Dispose(); throw new InstanceLockException(Describe(dataDir)); }
+                if ((secondFolderLockSucceeds ?? FolderLock.SecondLockSucceeds)(dataDir))
+                {
+                    folder.Dispose(); held.Dispose();
+                    throw new InstanceLockException(
+                        $"The data folder {dataDir} is on a file system that does not enforce folder locks, so Autonomix cannot tell whether another instance is using it. " +
+                        "Use a data folder on a local disk. This instance changed nothing and is exiting.");
+                }
+            }
+            catch (IOException e)
+            {
+                folder?.Dispose(); held.Dispose();
+                throw new InstanceLockException($"Autonomix could not take its lock on the folder {dataDir}: {e.Message} It did not start and changed nothing.");
+            }
+        }
+        return new InstanceLock(held, folder);
     }
 
     private static bool SecondOpenSucceeds(string path)
@@ -79,5 +108,5 @@ public sealed class InstanceLock : IDisposable
         catch (IOException e) when (IsLockedByAnother(e)) { return false; }
     }
 
-    public void Dispose() { _held?.Dispose(); _held = null; }
+    public void Dispose() { _folder?.Dispose(); _folder = null; _held?.Dispose(); _held = null; }
 }
