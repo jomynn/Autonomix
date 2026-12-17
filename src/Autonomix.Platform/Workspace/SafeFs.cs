@@ -25,6 +25,7 @@ internal static class SafeFs
     private static int O_NOFOLLOW => T.NoFollow;
     private static int O_DIRECTORY => T.Directory;
     private static int O_NONBLOCK => T.NonBlock;
+    private static int O_NOCTTY => T.NoCtty;
     private static int O_CLOEXEC => T.CloExec;
     private static readonly bool Mac = OperatingSystem.IsMacOS();
     private const int EEXIST = 17, ELOOP_MAC = 62, ELOOP_LINUX = 40, ENOENT = 2, ENOTDIR = 20, EMLINK_MAC = 31;
@@ -33,6 +34,7 @@ internal static class SafeFs
     [DllImport("libc", SetLastError = true)] private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, int mode);
     [DllImport("libc", SetLastError = true)] private static extern int close(int fd);
     [DllImport("libc", EntryPoint = "fstat", SetLastError = true)] private static extern int fstat_(int fd, byte[] buf);
+    [DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)] private static extern int fstatInode64_(int fd, byte[] buf);   // macOS on Intel only
     [DllImport("libc", EntryPoint = "__fxstat", SetLastError = true)] private static extern int fxstat_(int ver, int fd, byte[] buf);
     [DllImport("libc", SetLastError = true)] private static extern int dup(int fd);
     [DllImport("libc", SetLastError = true)] private static extern int mkdirat(int dirfd, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode);
@@ -58,8 +60,12 @@ internal static class SafeFs
     {
         var buf = new byte[256];
         int rc;
-        try { rc = fstat_(fd, buf); }
-        catch (EntryPointNotFoundException) { rc = fxstat_(T.StatVer, fd, buf); }   // glibc before 2.33
+        try { rc = T.Inode64Stat ? fstatInode64_(fd, buf) : fstat_(fd, buf); }
+        catch (EntryPointNotFoundException)
+        {
+            if (T.StatVer < 0) return false;   // macOS has no other entry point to try: refuse
+            try { rc = fxstat_(T.StatVer, fd, buf); } catch (EntryPointNotFoundException) { return false; }   // glibc before 2.33
+        }
         if (rc != 0) return false;
         var mode = T.ModeSize == 2 ? BitConverter.ToUInt16(buf, T.ModeOffset) : BitConverter.ToUInt32(buf, T.ModeOffset);
         return (mode & 0xF000) == 0x8000;   // S_IFREG
@@ -103,11 +109,17 @@ internal static class SafeFs
         var dir = OpenDir(root, segs, segs.Length - 1, create: false);
         try
         {
-            // O_NONBLOCK: opening a FIFO for reading would otherwise wait for a writer for ever. Then only a regular file is accepted.
-            var fd = openat(dir, segs[^1], O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);   // O_RDONLY is 0
+            // O_NONBLOCK: opening a FIFO for reading would otherwise wait for a writer for ever. O_NOCTTY: opening a terminal device must not make it
+            // the controlling terminal. Then only a regular file is accepted; every way out below closes the descriptor.
+            var fd = openat(dir, segs[^1], O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, 0);   // O_RDONLY is 0
             if (fd < 0) throw Fail("cannot open " + segs[^1], Marshal.GetLastPInvokeError());
-            if (!IsRegularFile(fd)) { close(fd); throw new IOException("not a regular file: " + segs[^1]); }
-            return new FileStream(new SafeFileHandle((IntPtr)fd, ownsHandle: true), FileAccess.Read, 4096, false);
+            var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+            try
+            {
+                if (!IsRegularFile(fd)) throw new IOException("not a regular file: " + segs[^1]);
+                return new FileStream(handle, FileAccess.Read, 4096, false);
+            }
+            catch { handle.Dispose(); throw; }
         }
         finally { close(dir); }
     }

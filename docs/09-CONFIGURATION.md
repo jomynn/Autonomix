@@ -167,17 +167,17 @@ This version also identifies a change by a hash of a patch with full object ids.
 There are two ways back to the previous version:
 
 1. **Keep the data.** Stop Autonomix and start the previous version on the same database. It ignores the added tables and columns.
-2. **Restore.** Stop Autonomix, delete `autonomix.db-wal` and `autonomix.db-shm` if present, copy the earlier `before-upgrade` file over `autonomix.db`, and start the previous version. Everything recorded after the upgrade is lost.
+2. **Restore.** Follow [Restoring a before-upgrade copy](#restoring-a-before-upgrade-copy-and-the-evidence-checkpoint) below, in that order: besides the database it moves `evidence.checkpoint` and `evidence.highwater` aside. Everything recorded after the upgrade is lost.
 
 ### Restoring a before-upgrade copy (and the evidence checkpoint)
 
-The evidence checkpoint (`evidence.checkpoint`, see [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md)) remembers the end of the evidence log. A restored copy has an older, shorter log, so with the newer checkpoint still in place the next start would latch a permanent evidence failure. Restore in this order:
+The evidence checkpoint (`evidence.checkpoint`, see [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md)) remembers the end of the evidence log, and `evidence.highwater` remembers the highest evidence id ever issued, so an id is never used twice. A restored copy has an older, shorter log, so with either newer file still in place the evidence check fails for good (a latched failure, or a gap in the ids). Restore in this order:
 
 1. Stop Autonomix.
 2. Put the copy in place as `autonomix.db`.
 3. Delete the old `autonomix.db-wal` and `autonomix.db-shm`.
-4. Move `evidence.checkpoint` aside. Keep it; do not delete it. It is the record of what the log held before the restore.
-5. Start the version that matches the copy. If it is this build (or a newer one), the next start takes a new baseline from the restored log.
+4. Move **both** `evidence.checkpoint` and `evidence.highwater` aside (out of the data folder, or rename them). Keep them; do not delete them. They are the record of what the log held before the restore. If you leave `evidence.highwater` in place, the start of a copy older than schema version 2 stops before it changes anything, exits with code 5 and names the files to move; the app never deletes or lowers either file itself.
+5. Start the version that matches the copy. If it is this build (or a newer one), the next start takes a new baseline from the restored log, and the first new record creates a fresh `evidence.highwater`.
 
 **Everything written after the copy was made is lost**, including the evidence records, work items and decisions. A baseline taken this way cannot rule out records removed before it, and the check says so. Builds from before the checkpoint existed ignore the file.
 

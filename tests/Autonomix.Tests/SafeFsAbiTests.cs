@@ -14,9 +14,9 @@ public class SafeFsAbiTests
     [Fact]
     public void Linux_arm64_uses_the_arm_values_that_gcc_prints_there_and_not_the_x86_ones()
     {
-        // printed by gcc in a native linux/arm64 container: O_NOFOLLOW=0x8000 O_DIRECTORY=0x4000 O_NONBLOCK=0x800 O_CLOEXEC=0x80000 st_mode offset=16
+        // printed by gcc in a native linux/arm64 container: O_NOFOLLOW=0x8000 O_DIRECTORY=0x4000 O_NONBLOCK=0x800 O_NOCTTY=0x100 O_CLOEXEC=0x80000 st_mode offset=16
         var t = SafeFsAbi.For(macOs: false, linux: true, Architecture.Arm64)!;
-        Assert.Equal((0x8000, 0x4000, 0x800, 0x80000, 0x40, 0x80, 16), (t.NoFollow, t.Directory, t.NonBlock, t.CloExec, t.Creat, t.Excl, t.ModeOffset));
+        Assert.Equal((0x8000, 0x4000, 0x800, 0x100, 0x80000, 0x40, 0x80, 16, false), (t.NoFollow, t.Directory, t.NonBlock, t.NoCtty, t.CloExec, t.Creat, t.Excl, t.ModeOffset, t.Inode64Stat));
         Assert.NotEqual(SafeFsAbi.LinuxX64.NoFollow, t.NoFollow);
         Assert.NotEqual(SafeFsAbi.LinuxX64.Directory, t.Directory);
     }
@@ -24,19 +24,21 @@ public class SafeFsAbiTests
     [Fact]
     public void Linux_x64_uses_the_values_that_gcc_prints_there()
     {
-        // linux/amd64: O_NOFOLLOW=0x20000 O_DIRECTORY=0x10000 st_mode offset=24
+        // linux/amd64: O_NOFOLLOW=0x20000 O_DIRECTORY=0x10000 O_NOCTTY=0x100 st_mode offset=24
         var t = SafeFsAbi.For(macOs: false, linux: true, Architecture.X64)!;
-        Assert.Equal((0x20000, 0x10000, 0x800, 0x80000, 0x40, 0x80, 24), (t.NoFollow, t.Directory, t.NonBlock, t.CloExec, t.Creat, t.Excl, t.ModeOffset));
+        Assert.Equal((0x20000, 0x10000, 0x800, 0x100, 0x80000, 0x40, 0x80, 24, false), (t.NoFollow, t.Directory, t.NonBlock, t.NoCtty, t.CloExec, t.Creat, t.Excl, t.ModeOffset, t.Inode64Stat));
     }
 
     [Theory]
-    [InlineData(Architecture.Arm64)]
-    [InlineData(Architecture.X64)]
-    public void MacOs_keeps_its_values(Architecture arch)
+    [InlineData(Architecture.Arm64, false)]
+    [InlineData(Architecture.X64, true)]
+    public void MacOs_keeps_its_values_and_Intel_uses_the_INODE64_fstat(Architecture arch, bool inode64)
     {
-        // macOS headers: O_NOFOLLOW=0x100 O_DIRECTORY=0x100000 O_NONBLOCK=0x4 O_CLOEXEC=0x1000000 O_CREAT=0x200 O_EXCL=0x800; st_mode at 4, 2 bytes
+        // macOS headers (clang -E -dM): O_NOFOLLOW=0x100 O_DIRECTORY=0x100000 O_NONBLOCK=0x4 O_NOCTTY=0x20000 O_CLOEXEC=0x1000000 O_CREAT=0x200 O_EXCL=0x800;
+        // st_mode at 4, 2 bytes, in the 64-bit-inode struct; sys/stat.h declares fstat as __DARWIN_INODE64(fstat), which is "fstat$INODE64" on Intel
+        // (arm64 has only that layout under the plain name). The Intel row has never been run: no Intel Mac was available.
         var t = SafeFsAbi.For(macOs: true, linux: false, arch)!;
-        Assert.Equal((0x100, 0x100000, 0x4, 0x1000000, 0x200, 0x800, 4, 2), (t.NoFollow, t.Directory, t.NonBlock, t.CloExec, t.Creat, t.Excl, t.ModeOffset, t.ModeSize));
+        Assert.Equal((0x100, 0x100000, 0x4, 0x20000, 0x1000000, 0x200, 0x800, 4, 2, inode64), (t.NoFollow, t.Directory, t.NonBlock, t.NoCtty, t.CloExec, t.Creat, t.Excl, t.ModeOffset, t.ModeSize, t.Inode64Stat));
     }
 
     [Theory]
@@ -114,5 +116,20 @@ public class SafeFsAbiTests
         Directory.CreateSymbolicLink(Path.Combine(ws.Root, "a", "b"), ws.Outside);
         Assert.Throws<IOException>(() => SafeFs.OpenRead(ws.Root, "a/b/deep/x.txt"));
         Assert.Throws<IOException>(() => SafeFs.List(ws.Root, "a/b/deep"));
+    }
+
+    [DllImport("libc", SetLastError = true)] private static extern int mkfifo([System.Runtime.InteropServices.MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode);
+
+    [Fact]
+    public void Refusing_a_non_regular_file_again_and_again_leaves_no_descriptor_open()
+    {
+        if (!SafeFs.Supported) return;
+        using var ws = new Ws();
+        Assert.Equal(0, mkfifo(Path.Combine(ws.Root, "src", "pipe"), 0x1A4));
+        int Open() => Directory.GetFileSystemEntries(OperatingSystem.IsLinux() ? "/proc/self/fd" : "/dev/fd").Length;
+        for (var i = 0; i < 50; i++) Assert.Throws<IOException>(() => SafeFs.OpenRead(ws.Root, "src/pipe"));   // warm-up
+        var before = Open();
+        for (var i = 0; i < 3000; i++) Assert.Throws<IOException>(() => SafeFs.OpenRead(ws.Root, "src/pipe"));
+        Assert.True(Open() < before + 1500, $"descriptors went from {before} to {Open()} over 3000 refused opens (a leak would add about 3000; other tests run in parallel and add a few)");
     }
 }

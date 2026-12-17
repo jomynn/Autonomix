@@ -141,6 +141,15 @@ public static class DbBootstrap
 
         var (found, tables) = SchemaVersion.Inspect(file);
         if (found > current) throw new SchemaTooNewException(file, found, current);
+        // Before anything is created, copied or changed: a restored older copy next to the newer evidence.highwater must not be upgraded.
+        if (tables > 0 && found < 2 && steps.Any(s => s.To == 2))
+        {
+            try { Autonomix.Platform.Evidence.CheckpointBaseline.RefuseIfHighWaterIsAhead(file); }
+            catch (Autonomix.Platform.Evidence.HighWaterAheadException e)
+            {
+                throw new SchemaUpgradeException($"The upgrade of {file} was not started. {e.Message}", e);
+            }
+        }
         DeleteStalePartialCopies(file);
 
         if (tables == 0)

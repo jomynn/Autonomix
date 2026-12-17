@@ -92,6 +92,8 @@ public class SchemaKillAndRestoreTests
             foreach (var s in new[] { "-wal", "-shm" }) if (File.Exists(file + s)) File.Delete(file + s);
             File.Copy(copy, file, overwrite: true);
             File.Move(Path.Combine(dir, "evidence.checkpoint"), Path.Combine(dir, "evidence.checkpoint.before-restore"));
+            if (File.Exists(Path.Combine(dir, "evidence.highwater")))   // docs/09 step 4: both files go aside
+                File.Move(Path.Combine(dir, "evidence.highwater"), Path.Combine(dir, "evidence.highwater.before-restore"));
             Assert.Equal(0, SchemaProbe.UserVersion(file));
 
             // 3. it starts, upgrades again, answers, and its evidence chain checks out
@@ -106,7 +108,19 @@ public class SchemaKillAndRestoreTests
             Assert.True((await http.GetAsync("/api/agents")).IsSuccessStatusCode);
             var create = await http.PostAsJsonAsync("/api/projects", new { name = "after-restore", repoPath = Path.Combine(dir, "repos", "none"), baseRef = "main", verifyProfile = "x" });
             Assert.True((int)create.StatusCode < 500, "the restored platform failed on a write: " + await create.Content.ReadAsStringAsync());
+            for (var i = 0; i < 2; i++) Assert.True((await http.PostAsync("/api/provider-keys/reset", null)).IsSuccessStatusCode);   // two more records after the restore
+            var after = await http.GetFromJsonAsync<JsonElement>("/api/evidence/verify");
+            Assert.True(after.GetProperty("ok").GetBoolean(), "after new records: " + after);
             host.Kill();
+            using (var again = await ChildHost.StartAsync(dir))     // and after a restart
+            {
+                Assert.False(again.Process.HasExited, again.Output);
+                using var http2 = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{again.Port}") };
+                http2.DefaultRequestHeaders.Authorization = new("Bearer", token);
+                var v2 = await http2.GetFromJsonAsync<JsonElement>("/api/evidence/verify");
+                Assert.True(v2.GetProperty("ok").GetBoolean(), "after a restart: " + v2);
+                again.Kill();
+            }
             Assert.True(File.Exists(Path.Combine(dir, "evidence.checkpoint.before-restore")));      // kept, never deleted
             Assert.NotEqual(legacySha, SchemaProbe.Sha(file));
         }

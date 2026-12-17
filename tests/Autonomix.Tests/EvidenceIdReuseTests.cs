@@ -312,4 +312,108 @@ public class EvidenceIdReuseTests
         }
         finally { Cleanup(dir); }
     }
+
+    // ---------- round 3, item 2: the check itself looks at the high-water file ----------
+
+    [Fact]
+    public async Task With_the_checkpoint_one_behind_a_deleted_newest_row_is_reported_by_the_check_because_of_the_high_water_file()
+    {
+        var dir = NewDir();
+        try
+        {
+            await using var app = await StartAsync(dir);
+            await Append(app, "one"); await Append(app, "two");
+            Store(app).Fault = s => { if (s == "temp-half") throw new IOException("injected"); };   // the checkpoint write fails; the record is stored
+            await Append(app, "three");
+            Store(app).Fault = null;
+            Assert.Equal("writeFailed", (await Ev(app).VerifyChainAsync()).Checkpoint!.Status);
+            await DeleteNewestAsync(app);                          // the row the checkpoint never named: it still finds its own record
+
+            var c = await Ev(app).VerifyChainAsync();
+            Assert.False(c.Ok, "the log lost its newest record and the check still says ok");
+            Assert.Equal("failed", c.Checkpoint!.Status);
+            Assert.Contains("evidence.highwater", c.Reason);
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
+    public async Task The_check_stays_read_only_with_the_high_water_file_too()
+    {
+        var dir = NewDir();
+        try
+        {
+            await using var app = await StartAsync(dir);
+            await Append(app, "one"); await Append(app, "two");
+            await DeleteNewestAsync(app);
+            var files = new[] { Cp(dir), Hw(dir) };
+            var bytes = files.Select(File.ReadAllBytes).ToArray();
+            var times = files.Select(File.GetLastWriteTimeUtc).ToArray();
+            var ids = await IdsAsync(app);
+            Assert.False((await Ev(app).VerifyChainAsync()).Ok);
+            Assert.False((await Ev(app).VerifyChainAsync()).Ok);
+            for (var i = 0; i < files.Length; i++) { Assert.Equal(bytes[i], File.ReadAllBytes(files[i])); Assert.Equal(times[i], File.GetLastWriteTimeUtc(files[i])); }
+            Assert.Equal(ids, await IdsAsync(app));
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp-*"));
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Theory]
+    [InlineData("before-commit")]
+    [InlineData("after-commit")]
+    [InlineData("temp-half")]
+    [InlineData("before-rename")]
+    [InlineData("highwater-before-rename")]
+    public async Task A_failure_at_any_point_of_a_write_never_makes_the_check_fail_and_a_restart_agrees(string stage)
+    {
+        var dir = NewDir();
+        try
+        {
+            await using (var app = await StartAsync(dir))
+            {
+                await Append(app, "one"); await Append(app, "two");
+                var armed = true;
+                Store(app).Fault = s => { if (armed && s == stage) { armed = false; throw new IOException("injected at " + stage); } };
+                try { await Append(app, "three"); } catch (IOException) { }
+                Store(app).Fault = null;
+                var c = await Ev(app).VerifyChainAsync();
+                Assert.NotEqual("failed", c.Checkpoint!.Status);
+                Assert.True(c.Ok || c.Checkpoint.Status == "writeFailed", $"after a fault at {stage}: {c.Reason}");
+            }
+            await using var again = await StartAsync(dir);
+            var v = await Ev(again).VerifyChainAsync();
+            Assert.True(v.Ok, $"after a restart following a fault at {stage}: {v.Reason}");
+            await Append(again, "four");
+            Assert.True((await Ev(again).VerifyChainAsync()).Ok);
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
+    public async Task A_leftover_temporary_high_water_file_and_a_file_one_behind_are_what_a_kill_leaves_and_neither_fails_the_check()
+    {
+        var dir = NewDir();
+        try
+        {
+            long newest;
+            await using (var app = await StartAsync(dir))
+            {
+                await Append(app, "one"); await Append(app, "two"); await Append(app, "three");
+                newest = await NewestAsync(app);
+            }
+            HighWaterFile.Write(Hw(dir), newest - 1, flush: true);   // as if the kill came after the commit of the newest record and before the file caught up
+            File.WriteAllText(Hw(dir) + ".tmp-deadbeef", "{\"format\":1,\"i");   // a half-written temporary file of the killed write
+            await using var again = await StartAsync(dir);           // the start under the lock removes stale temporaries
+            Assert.Empty(Directory.GetFiles(dir, HighWaterFile.Name + ".tmp-*"));
+            var v = await Ev(again).VerifyChainAsync();
+            Assert.True(v.Ok, v.Reason);
+            var rec = await Append(again, "four");
+            Assert.True(rec.Id > newest);
+            Assert.Equal(await NewestAsync(again), rec.Id);
+            Assert.Equal(rec.Id, HighWaterFile.Read(Hw(dir)).Id);   // caught up
+            Assert.True((await Ev(again).VerifyChainAsync()).Ok);
+        }
+        finally { Cleanup(dir); }
+    }
 }

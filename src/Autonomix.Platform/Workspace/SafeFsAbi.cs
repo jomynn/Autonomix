@@ -11,15 +11,18 @@ namespace Autonomix.Platform.Workspaces;
 /// </summary>
 internal static class SafeFsAbi
 {
-    internal sealed record Table(int Creat, int Excl, int NoFollow, int Directory, int NonBlock, int CloExec, int ModeOffset, int ModeSize, int StatVer);
+    internal sealed record Table(int Creat, int Excl, int NoFollow, int Directory, int NonBlock, int NoCtty, int CloExec, int ModeOffset, int ModeSize, int StatVer, bool Inode64Stat);
 
-    internal static readonly Table MacOs = new(Creat: 0x200, Excl: 0x800, NoFollow: 0x100, Directory: 0x100000, NonBlock: 0x4, CloExec: 0x1000000, ModeOffset: 4, ModeSize: 2, StatVer: 0);
-    internal static readonly Table LinuxX64 = new(Creat: 0x40, Excl: 0x80, NoFollow: 0x20000, Directory: 0x10000, NonBlock: 0x800, CloExec: 0x80000, ModeOffset: 24, ModeSize: 4, StatVer: 1);
-    internal static readonly Table LinuxArm64 = new(Creat: 0x40, Excl: 0x80, NoFollow: 0x8000, Directory: 0x4000, NonBlock: 0x800, CloExec: 0x80000, ModeOffset: 16, ModeSize: 4, StatVer: 0);
+    internal static readonly Table MacOs = new(Creat: 0x200, Excl: 0x800, NoFollow: 0x100, Directory: 0x100000, NonBlock: 0x4, NoCtty: 0x20000, CloExec: 0x1000000, ModeOffset: 4, ModeSize: 2, StatVer: -1, Inode64Stat: false);
+    /// <summary>macOS on Intel: plain <c>fstat</c> there fills the old 32-bit-inode struct (st_mode would not be at offset 4); Apple's header declares fstat as <c>fstat$INODE64</c>. NEVER RUN: no Intel Mac was available (docs/21).</summary>
+    internal static readonly Table MacOsX64 = MacOs with { Inode64Stat = true };
+    internal static readonly Table LinuxX64 = new(Creat: 0x40, Excl: 0x80, NoFollow: 0x20000, Directory: 0x10000, NonBlock: 0x800, NoCtty: 0x100, CloExec: 0x80000, ModeOffset: 24, ModeSize: 4, StatVer: 1, Inode64Stat: false);
+    internal static readonly Table LinuxArm64 = new(Creat: 0x40, Excl: 0x80, NoFollow: 0x8000, Directory: 0x4000, NonBlock: 0x800, NoCtty: 0x100, CloExec: 0x80000, ModeOffset: 16, ModeSize: 4, StatVer: 0, Inode64Stat: false);
 
     /// <summary>Null when the combination is not one of the verified ones (also 32-bit ARM, RISC-V, PowerPC, s390x and every other architecture).</summary>
     internal static Table? For(bool macOs, bool linux, Architecture arch) =>
-        macOs && arch is Architecture.Arm64 or Architecture.X64 ? MacOs
+        macOs && arch == Architecture.Arm64 ? MacOs
+        : macOs && arch == Architecture.X64 ? MacOsX64
         : linux && arch == Architecture.X64 ? LinuxX64
         : linux && arch == Architecture.Arm64 ? LinuxArm64
         : null;

@@ -217,6 +217,7 @@ public sealed class EvidenceService
 
     private async Task<CheckpointCheck> CompareWithCheckpointAsync(AutonomixDb db, CancellationToken ct)
     {
+        var hwBefore = _checkpoint.ReadHighWater();   // before the log is read, see below
         var read = _checkpoint.Read();
         long version;
         try { version = (await db.Database.SqlQuery<long>($"SELECT user_version AS Value FROM pragma_user_version").ToListAsync(ct)).Single(); }
@@ -241,6 +242,15 @@ public sealed class EvidenceService
             var stored = await db.Evidence.AsNoTracking().Where(x => x.Id == cp.Id).Select(x => x.Hash).FirstOrDefaultAsync(ct);
             if (stored != cp.Hash)
                 return new("failed", $"The evidence log does not match its checkpoint: {MismatchReason(stored)}. Expected record #{cp.Id} with hash {Short(cp.Hash)}; found {Short(stored ?? "(no such record)")}. {Causes}", cp.Id, cp.Count, cp.At);
+        }
+        // The high-water file follows the log (written after each commit), so a readable id above the log's newest id means rows were removed that the
+        // checkpoint may not name (it can be one behind after a failed write). Read the file first, then the log: a record committed in between
+        // only makes the log newer, never the file. Read-only: nothing is written, latched or repaired.
+        if (hwBefore.State == HighWaterState.Ok)
+        {
+            var newest = await db.Evidence.AsNoTracking().MaxAsync(x => (long?)x.Id, ct) ?? 0;
+            if (hwBefore.Id > newest)
+                return new("failed", $"The evidence log ends at record #{newest}, but {HighWaterFile.Name} says records up to #{hwBefore.Id} were issued: the newest records were removed (or an older database copy was restored without moving {HighWaterFile.Name} aside). {Causes}", cp.Id, cp.Count, cp.At);
         }
         if (_checkpoint.WriteFailed is { } wf)
             return new("writeFailed", $"The checkpoint could not be written the last time ({wf}). The record was stored; the checkpoint is behind the log, which is allowed. It catches up on the next write.", cp.Id, cp.Count, cp.At);
