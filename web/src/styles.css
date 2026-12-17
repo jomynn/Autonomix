@@ -587,3 +587,34 @@ pre { background:#f9fafb; border:1px solid var(--line); border-radius:var(--radi
   .shell, .sidebar .navlink, .sidebar .navlink::before, .sidebar .navlink .ico, .sidebar .navlabel, .sidebar .nav-title, .sidebar .brand-name, .card, .btn, .r-item, .burger svg { transition:none; }
   .sidebar .navlink:hover .ico, .r-item.cur, .btn:active { transform:none; }
 }
+
+/* ---- Motion phase 3: live data ---- */
+/* A changed value flashes a soft tint that fades. */
+@keyframes m-flash { from { background-color:color-mix(in srgb, var(--accent) 28%, transparent); } }
+.m-flash { animation:m-flash 1.1s ease-out; border-radius:3px; }
+@keyframes m-pill { 0% { transform:scale(1); box-shadow:0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); } 35% { transform:scale(1.14); } 100% { transform:scale(1); box-shadow:0 0 0 8px transparent; } }
+.m-pill { animation:m-pill .7s var(--ease-out); }
+/* A row or card that just arrived slides in and glows once. */
+@keyframes m-new { from { opacity:0; transform:translateY(-10px); background-color:color-mix(in srgb, var(--accent) 14%, transparent); } }
+.m-new { animation:m-new .5s var(--ease-out); }
+tr.m-new > td { animation:m-flash 1.4s ease-out; }
+tr.m-new { animation:none; }
+/* A decided approval slides away. */
+.m-leave-ok { transform:translateX(40px); opacity:0; transition:transform .26s var(--ease-out), opacity .26s; }
+.m-leave-bad { transform:translateX(-40px); opacity:0; transition:transform .26s var(--ease-out), opacity .26s; }
+/* Skeleton: shimmering bars that hold the layout while data loads. */
+.skel { display:flex; flex-direction:column; gap:10px; padding:14px 0; }
+.skel-bar { height:14px; border-radius:4px; background:linear-gradient(100deg, #eceef2 30%, #f7f8fa 50%, #eceef2 70%); background-size:300% 100%; animation:m-shimmer 1.4s linear infinite; }
+@keyframes m-shimmer { from { background-position:100% 0; } to { background-position:0 0; } }
+/* Connection light. */
+.conn { display:flex; align-items:center; padding:0 4px; }
+.conn-dot { width:9px; height:9px; border-radius:50%; flex:none; background:var(--dim); margin:0 4.5px; }
+.conn.live .conn-dot { background:var(--ok); animation:m-breathe 2.4s ease-in-out infinite; }
+.conn.reconnecting .conn-dot { background:var(--warn); animation:m-blink .8s steps(2) infinite; }
+.conn.offline .conn-dot { background:var(--bad); }
+@keyframes m-breathe { 0%,100% { box-shadow:0 0 0 0 color-mix(in srgb, var(--ok) 50%, transparent); } 50% { box-shadow:0 0 0 6px transparent; } }
+@keyframes m-blink { 50% { opacity:.25; } }
+@media (prefers-reduced-motion: reduce) {
+  .m-flash, .m-pill, .m-new, tr.m-new > td, .skel-bar, .conn-dot { animation:none; }
+  .m-leave-ok, .m-leave-bad { transition:none; }
+}

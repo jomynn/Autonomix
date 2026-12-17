@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { get, post } from "../api";
 import { Err, Modal, Pill, useAction, useLoad, useStateChanges, when } from "../ui";
+import { Ticker } from "../motion";
 import type { Live } from "../App";
 import { setQuery, type Route } from "../router";
 
@@ -31,11 +32,11 @@ function useTip() {
 }
 
 function Kpi({ icon, label, value, chip }: { icon: string; label: string; value: string; chip?: { t: string; c: "ok" | "warn" | "plain" } }) {
-  return <div className="kpi"><span className="kpi-ico" aria-hidden>{icon}</span><div><div className="dim">{label}</div><div className="kpi-v">{value}</div></div>{chip && <span className={"kchip " + chip.c}>{chip.t}</span>}</div>;
+  return <div className="kpi"><span className="kpi-ico" aria-hidden>{icon}</span><div><div className="dim">{label}</div><div className="kpi-v"><Ticker value={value} /></div></div>{chip && <span className={"kchip " + chip.c}>{chip.t}</span>}</div>;
 }
 
 function Stat({ label, value, note, hero }: { label: string; value: string; note?: string; hero?: boolean }) {
-  return <div className={"stat" + (hero ? " hero" : "")}><div className="stat-l">{label}</div><div className="stat-v">{value}</div>{note && <div className="stat-n">{note}</div>}</div>;
+  return <div className={"stat" + (hero ? " hero" : "")}><div className="stat-l">{label}</div><div className="stat-v"><Ticker value={value} /></div>{note && <div className="stat-n">{note}</div>}</div>;
 }
 
 const SEV: Record<string, { icon: string; word: string }> = { critical: { icon: "✖", word: "Critical" }, warning: { icon: "▲", word: "Warning" }, info: { icon: "●", word: "Info" } };

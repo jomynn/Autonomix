@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Skeleton } from "../motion";
 import { del, get, getToken, post } from "../api";
 import { href, linkClick, navigate, setQuery, type Route } from "../router";
 import { Err, useAction, useLoad, useStateChanges, when } from "../ui";
@@ -199,7 +200,7 @@ function ReviewPage({ id, live, route }: { id: string; live: Live; route: Route 
   const docName = route.query.get("doc") ?? d?.documents?.[0]?.name ?? null;
 
   if (data.error) return <><BackLink /><Err e={data.error} /></>;
-  if (!d) return <><BackLink /><div className="dim">Loading…</div></>;
+  if (!d) return <><BackLink /><Skeleton lines={3} /></>;
 
   const doAct = (path: string, confirmText?: string) => act.run(async () => {
     if (confirmText && !confirm(confirmText)) return;
