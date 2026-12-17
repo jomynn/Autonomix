@@ -23,12 +23,15 @@ internal static class SafeFs
     private static int O_EXCL => Mac ? 0x800 : 0x80;
     private static int O_NOFOLLOW => Mac ? 0x100 : LinuxArm ? 0x8000 : 0x20000;
     private static int O_DIRECTORY => Mac ? 0x100000 : LinuxArm ? 0x4000 : 0x10000;
+    private static int O_NONBLOCK => Mac ? 0x4 : 0x800;   // the same on Linux x86-64 and arm64
     private static int O_CLOEXEC => Mac ? 0x1000000 : 0x80000;
     private const int EEXIST = 17, ELOOP_MAC = 62, ELOOP_LINUX = 40, ENOENT = 2, ENOTDIR = 20, EMLINK_MAC = 31;
 
     [DllImport("libc", SetLastError = true)] private static extern int openat(int dirfd, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, int mode);
     [DllImport("libc", SetLastError = true)] private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, int mode);
     [DllImport("libc", SetLastError = true)] private static extern int close(int fd);
+    [DllImport("libc", EntryPoint = "fstat", SetLastError = true)] private static extern int fstat_(int fd, byte[] buf);
+    [DllImport("libc", EntryPoint = "__fxstat", SetLastError = true)] private static extern int fxstat_(int ver, int fd, byte[] buf);
     [DllImport("libc", SetLastError = true)] private static extern int dup(int fd);
     [DllImport("libc", SetLastError = true)] private static extern int mkdirat(int dirfd, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode);
     [DllImport("libc", SetLastError = true)] private static extern int renameat(int fromFd, [MarshalAs(UnmanagedType.LPUTF8Str)] string from, int toFd, [MarshalAs(UnmanagedType.LPUTF8Str)] string to);
@@ -44,6 +47,27 @@ internal static class SafeFs
         errno is ELOOP_MAC or ELOOP_LINUX or ENOTDIR or EMLINK_MAC
             ? new IOException($"{what}: a symbolic link or a non-folder is in the path; links are not followed")
             : new IOException($"{what}: errno {errno}", errno);
+
+    /// <summary>
+    /// True only for a regular file, decided from fstat on the descriptor that is already open (never from a name or from d_type, which can be
+    /// stale or unknown). st_mode sits at a fixed place in struct stat: 4 on macOS, 24 on Linux x86-64, 16 on Linux arm64.
+    /// </summary>
+    private static bool IsRegularFile(int fd)
+    {
+        var buf = new byte[256];
+        int rc;
+        try { rc = fstat_(fd, buf); }
+        catch (EntryPointNotFoundException) { rc = fxstat_(RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 0 : 1, fd, buf); }   // glibc before 2.33
+        if (rc != 0) return false;
+        var arch = RuntimeInformation.ProcessArchitecture;
+        int off; int size;
+        if (Mac) { off = 4; size = 2; }
+        else if (arch == Architecture.X64) { off = 24; size = 4; }
+        else if (arch == Architecture.Arm64) { off = 16; size = 4; }
+        else return false;   // an architecture whose layout is not known: refuse rather than guess
+        var mode = size == 2 ? BitConverter.ToUInt16(buf, off) : BitConverter.ToUInt32(buf, off);
+        return (mode & 0xF000) == 0x8000;   // S_IFREG
+    }
 
     private static string[] Split(string rel)
     {
@@ -83,8 +107,10 @@ internal static class SafeFs
         var dir = OpenDir(root, segs, segs.Length - 1, create: false);
         try
         {
-            var fd = openat(dir, segs[^1], O_NOFOLLOW | O_CLOEXEC, 0);   // O_RDONLY is 0
+            // O_NONBLOCK: opening a FIFO for reading would otherwise wait for a writer for ever. Then only a regular file is accepted.
+            var fd = openat(dir, segs[^1], O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);   // O_RDONLY is 0
             if (fd < 0) throw Fail("cannot open " + segs[^1], Marshal.GetLastPInvokeError());
+            if (!IsRegularFile(fd)) { close(fd); throw new IOException("not a regular file: " + segs[^1]); }
             return new FileStream(new SafeFileHandle((IntPtr)fd, ownsHandle: true), FileAccess.Read, 4096, false);
         }
         finally { close(dir); }

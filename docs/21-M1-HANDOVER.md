@@ -37,7 +37,7 @@ CI (`https://github.com/jomynn/Autonomix/actions/runs/<id>`): `031e2f7` run 5001
 
 Main's CI was red (`9ac27d7`, `8f02a98`) on three Owner-settings tests that failed on Linux only (the temporary data folder is shallower than three levels, so `PathRules` answered "too broad" first). They are not M1. The other session fixed them in PR #35 (`c2a3942`); I merged main into the branch and changed none of those files. The run at `fb3f933` had backend and web green and privacy red, because the allow list held entries for paths PR #35 removed; those entries are dropped in the next commit.
 
-**Not run, and why:** the real data folder (forbidden); Windows (no machine; the lock and the safe-open code are Unix code, other platforms use the old path checks); a network file system (the lock is documented as not trustworthy there); a SIGKILL of a live verification (the leftover is made with the same container arguments instead); the audit and Owner decision on the ten Ollama runs; the action SHAs against upstream (the API answered 404 for all four; they resolve in CI).
+**Not run, and why:** the real data folder (forbidden); Windows (no machine; the lock and the safe-open code are Unix code, other platforms use the old path checks); a network file system (the lock is documented as not trustworthy there); a SIGKILL of a live verification (the leftover is made with the same container arguments instead); the audit and Owner decision on the ten Ollama runs; the action SHAs against upstream by me (the API answered 404; the reviewer compared them afterwards, see the limitations table).
 
 ## 3. Limitations register
 
@@ -45,14 +45,15 @@ Main's CI was red (`9ac27d7`, `8f02a98`) on three Owner-settings tests that fail
 |---|---|---|---|
 | Revocation design: the block is applied in memory before the save | If the save fails the right is gone until restart, then returns (the call says "NOT stored") | Taking a right away must not wait for a disk that may be failing | Owner decides whether a failed revoke should also persist a marker file |
 | Records that stay a separate save (`schedule_fired/skipped/failed`, doc-review answers/cancel/delete/round/failed, `wiki_page_restored`, WorkItem refusal records, observation records, `provider_key.*`) | A change can exist without its record or the reverse | Each has a reason in docs/20 (an observation, or the change is the record) | Review the list in docs/20 |
-| Race fix covers file tools, Owner file routes and snapshots only on Unix | On Windows a swapped folder is not stopped by `openat` | `SafeFs` is Unix code | Windows implementation, or state that Windows is unsupported |
+| **`main` (`c2a3942`) does not contain work order 4** | `main` still has the High path race (a folder swapped for a link between the check and the use), and it upgrades the database to version 2 on start | Work order 4 is only on `feature/m1-integrity-foundation` (draft PR #36) | **Do not start `main` on the real data folder yet.** Merge the branch first, after the audit |
+| Race fix covers file tools, Owner file routes and snapshots only on Unix. Files are opened with `O_NONBLOCK` and accepted only if `fstat` says regular, so a FIFO in the workspace is refused or left out instead of hanging a listing, a search or a snapshot (`FifoTests`) | On Windows a swapped folder is not stopped by `openat` | `SafeFs` is Unix code | Windows implementation, or state that Windows is unsupported |
 | MCP server containers are not labelled or cleaned up | A kill leaves them running | Not part of the verification path; not changed | Label them the same way |
 | Container cleanup trusts the Docker label | Someone who can create containers can create one with this folder's label and have it removed | Same user, same machine; no harm beyond removal | None |
 | One machine, one local folder | No distributed locking; the lock is not safe on a network file system | Out of scope for M1 | Keep documented |
 | Checkpoint is local plus export | Someone who can write the data folder can rewrite both | Out of scope; the export exists to keep a copy elsewhere | Owner's choice of where to keep exports |
 | Restore loses everything after the copy | Evidence, work items and decisions written after it | Inherent | Documented in docs/09 |
 | Ollama measurement: 10 of 10 on one small bug | Not a rate for real work | One bug, one model, one machine | Wider measurement if the Owner wants one |
-| Action SHAs not confirmed against upstream | A wrong SHA is not excluded by me | API answered 404 | Compare by hand with the tags |
+| Action SHAs | None: confirmed | The reviewer compared them with the upstream tags using `git ls-remote`: checkout v7.0.1, setup-dotnet v6.1.0, setup-node v7.2.0, upload-artifact v7.0.2. All match | None |
 | Leftover folders of mine on the external volume: a folder named `tmp-lockcheck` at the top of the external volume (16 empty subfolders) | Clutter | A test of mine left it; I did not delete it | Owner may delete it |
 | `docs/product-tour.mp4` is a recording of the real instance | May show real data | Recorded earlier in this session, merged by the Owner in PR #33 | Owner decides whether to keep it |
 | Some older documents name local paths, other projects or the Keychain | Privacy | Listed in the allow list with reasons; not edited | Owner decides |
@@ -69,7 +70,7 @@ The Definition of Done text of the mission was not available to me; these are th
 | D Bootstrap and schema | Done, with tests; kills not aimed inside a step | `SchemaVersionTests`, `SchemaSafetyTests`, `SchemaKillAndRestoreTests` |
 | E Lock and startup recovery | Done, with tests | `FolderLockTests` (11), `InstanceLockTests`, `WorkItemRecovery*Tests`, `ContainerLeftoverTests` |
 | F State and evidence across services | Done for the listed services; the exceptions are in the limitations table | `PermissionAtomicityTests` (12), `TriageAtomicityTests` (9) |
-| G Repository and CI | Done, except that the action SHAs are unconfirmed upstream | `privacy_scan.py`, `check_pinned_actions.py`, CI runs above |
+| G Repository and CI | Done; the action SHAs are confirmed against the upstream tags | `privacy_scan.py`, `check_pinned_actions.py`, CI runs above |
 | H Runtime readiness | Done for what was asked; one real-model measurement | `RuntimeFullPathTests` (2), `ContainerLeftoverTests` (3), ten Ollama runs |
 
 ## 5. Decisions for the Owner
