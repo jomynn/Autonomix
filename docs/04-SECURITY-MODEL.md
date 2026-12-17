@@ -244,3 +244,17 @@ Accepting a work item needs a passed audit of the exact diff in the worktree. Th
 
 **Known and accepted:** a determined diff could talk the local model into a pass. The deterministic checks and the Owner's own reading of the diff are what stand behind an Accept.
 
+
+## Owner-managed settings and disposable workspaces (added 2026-12-17)
+
+| Control | How it is enforced |
+|---|---|
+| Only the Owner changes configuration | `/api/settings/configuration*` and `/api/settings/projects*` are Owner-token only, for every method including GET (`Security.RequiredScope` returns no scope, so an access token gets 403 whatever its scopes). No agent tool receives `OwnerConfigService`, `OwnerConfigState` or `WorkspaceManager` (test `No_agent_tool_can_reach_the_configuration_services`). Scheduled agents run through the same tools. |
+| Validate everything, save nothing partial | The whole proposal is validated server-side; one bad value saves nothing. A change needs `confirm: true`, otherwise the changes are listed and nothing is written. |
+| Atomic, recoverable | Temporary file (mode 600), flush, rename; previous file kept as `.prev`. If recording in evidence fails, the previous file is restored. |
+| Concurrent saves | A revision number: a save made from a stale revision gets 409; one gate serialises writers. |
+| Path safety | `PathRules`: absolute only; no `.`/`..`; no control characters; no `.git`, secret or credential segments; the path itself may not be a symbolic link; the canonical path is what is stored (a retargeted link cannot move a root); fewer than three levels, `/`, home folders and system folders refused; may not contain or be the data folder (only `<data>/repos` is allowed inside it) or the application; may not overlap a registered source repository; must be writable (probe file) with at least 512 MB free; a folder that is itself a Git repository cannot be a root. |
+| Source never writable | A source must be outside every allowed root and the data folder; it is only read, to make a clone. Agents write only inside a work item's worktree, which is made from the clone below the data folder. Registration checks the source's HEAD, refs and status are identical before and after. |
+| Evidence | `owner_config.changed` (before and after values, revision) and `project_registered_from_source`. Only paths and commit ids are recorded; evidence goes through the existing redactor. |
+
+Not changed: agents, Reviewer read-only, Test Agent, no push/merge/deploy, verified-only unlock, NEXORA Map read-only.

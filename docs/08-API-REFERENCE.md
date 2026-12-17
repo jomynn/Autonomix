@@ -261,3 +261,17 @@ Connect to `/hub` with the `@microsoft/signalr` client and `accessTokenFactory` 
 | `docreview` | a kickoff review changes status or step (id, status, phase, round only) |
 
 Payload shapes follow the corresponding API objects; the web UI in `web/src` is the reference consumer.
+
+## Owner configuration (Owner token only)
+
+All routes refuse an access token with 403, even to read. Not callable by any agent tool.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/settings/configuration` | Per field: `effective`, `saved`, `source` (`environment`/`owner`/`appsettings`/`default`), `overridden`, `editable`, `pendingRestart`. Plus `revision`, `restartRequired`, `precedence`, `status` (file, last validation, last change, load errors), `projectSources`. |
+| `POST /api/settings/configuration/validate` | Body `{ allowedRepositoryRoots, workspace: { defaultRoot, strategy, executionMode } }`. Returns `{ valid, roots: [PathReport], workspaceRoot, errors, warnings, changes }`. Creates nothing (it writes and deletes one probe file in each existing folder to test writability). |
+| `PUT /api/settings/configuration` | Same body plus `revision` and `confirm`. 200 `saved`/`unchanged`; 409 `confirmation-required` (nothing written) or `revision_conflict`; 422 `invalid` (nothing written). |
+| `POST /api/settings/projects/prepare` | Body `{ name, sourcePath, workspaceRoot?, baseBranch?, baselineCommit?, verifyProfile, writeRoots[], useExistingClone }`. Runs every check, changes nothing. |
+| `POST /api/settings/projects/register` | Same body plus `confirm`. Makes the disposable clone (or verifies an existing one), verifies it, registers the clone as the project. 409 without `confirm`; 422 with the failing step. |
+
+`GET /api/settings` (read scope) now also returns `workspace`. There is no reload endpoint (see [09](09-CONFIGURATION.md)).

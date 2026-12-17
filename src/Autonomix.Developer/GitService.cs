@@ -87,6 +87,24 @@ public sealed partial class GitService
         if (_opts.AllowedRepositoryRoots.Count == 0) throw new GitException("no repository root is configured; repositories are only allowed in disposable areas");
         if (!IsAllowedRepoPath(canon))
             throw new GitException("repository is outside the allowed disposable roots: " + string.Join(", ", _opts.AllowedRepositoryRoots));
+        await ValidateStructureAsync(canon, ct);
+        return canon;
+    }
+
+    /// <summary>
+    /// A source repository the Owner points at: a real repository top folder with safe configuration. It does NOT have to be inside an
+    /// allowed root, and must not be: it is only ever read (to make a disposable clone), never registered for agents.
+    /// </summary>
+    public async Task<string> ValidateSourceAsync(string path, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) throw new GitException("source repository folder does not exist");
+        var canon = PathGuard.Canonicalize(path).TrimEnd('/');
+        await ValidateStructureAsync(canon, ct);
+        return canon;
+    }
+
+    private async Task ValidateStructureAsync(string canon, CancellationToken ct)
+    {
         if (!Directory.Exists(Path.Combine(canon, ".git"))) throw new GitException("not the top folder of a git repository (.git folder missing)");
         if (new DirectoryInfo(Path.Combine(canon, ".git")).LinkTarget != null) throw new GitException(".git must not be a symbolic link");
 
@@ -98,7 +116,6 @@ public sealed partial class GitService
             if (DangerousKey().IsMatch(line.Trim()))
                 throw new GitException("repository configuration defines commands, filters or includes that git would run: " + line.Split('=')[0]);
         if (File.Exists(Path.Combine(canon, ".gitmodules"))) throw new GitException("repositories with submodules are not supported");
-        return canon;
     }
 
     public async Task<string> ResolveCommitAsync(string repo, string gitRef, CancellationToken ct = default)
@@ -106,6 +123,41 @@ public sealed partial class GitService
         if (!RefName().IsMatch(gitRef) || gitRef.Contains("..")) throw new GitException("invalid ref name");
         var sha = (await OkAsync(repo, ["rev-parse", "--verify", "--end-of-options", gitRef + "^{commit}"], ct: ct)).Trim();
         return sha;
+    }
+
+    public async Task<string> CurrentBranchAsync(string repo, CancellationToken ct = default) =>
+        (await OkAsync(repo, ["rev-parse", "--abbrev-ref", "HEAD"], ct: ct)).Trim();
+
+    /// <summary>Everything that identifies a repository's state without changing it: HEAD, all refs, and the working-tree status.</summary>
+    public async Task<string> FingerprintAsync(string repo, CancellationToken ct = default)
+    {
+        var refs = await OkAsync(repo, ["for-each-ref", "--format=%(refname) %(objectname)"], ct: ct);
+        var status = await OkAsync(repo, ["status", "--porcelain", "--untracked-files=all"], ct: ct);
+        return Hash((await HeadAsync(repo, ct)) + "\n" + refs + "\n" + status);
+    }
+
+    public async Task<string[]> RemoteUrlsAsync(string repo, CancellationToken ct = default) =>
+        (await RunAsync(repo, ["config", "--local", "--get-regexp", @"^remote\..*\.url$"], ct: ct)).Stdout
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ', 2).Last()).ToArray();
+
+    /// <summary>
+    /// Makes a standalone clone of <paramref name="source"/> at <paramref name="dest"/>, checked out at <paramref name="sha"/> on <paramref name="branch"/>.
+    /// Objects are copied (no hard links, no alternates), hooks are not copied, and the remote is removed so nothing in the clone points back at the source.
+    /// Never overwrites: <paramref name="dest"/> must not exist.
+    /// </summary>
+    public async Task CloneAsync(string source, string dest, string branch, string sha, CancellationToken ct = default)
+    {
+        if (!RefName().IsMatch(branch) || branch.Contains("..")) throw new GitException("invalid branch name");
+        if (!Regex.IsMatch(sha, "^[0-9a-f]{40,64}$")) throw new GitException("invalid commit id");
+        if (Directory.Exists(dest) || File.Exists(dest)) throw new GitException("the clone folder already exists; it is never overwritten");
+        var parent = Path.GetDirectoryName(dest)!;
+        await OkAsync(parent, ["-c", "protocol.file.allow=always", "clone", "--no-checkout", "--no-hardlinks", "--template=", "--quiet", "--", source, dest], ct: ct);
+        try
+        {
+            await OkAsync(dest, ["remote", "remove", "origin"], ct: ct);
+            await OkAsync(dest, ["checkout", "-q", "-B", branch, sha], ct: ct);
+        }
+        catch { try { Directory.Delete(dest, true); } catch { /* a half-made clone of our own making */ } throw; }
     }
 
     public async Task AddWorktreeAsync(string repo, string branch, string dir, string baseSha, CancellationToken ct = default)
