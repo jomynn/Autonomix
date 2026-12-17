@@ -1,5 +1,6 @@
 import { get } from "../api";
 import { Err, useLoad } from "../ui";
+import { MotionToggle } from "../motion";
 import { OwnerConfig, ProjectRegistration } from "./OwnerConfig";
 
 export function Settings() {
@@ -9,6 +10,7 @@ export function Settings() {
     <>
       <h2>Settings</h2>
       <Err e={error} />
+      <div className="card"><MotionToggle /></div>
       <div className="banner">Only you, signed in with the Owner token, can change repository access and workspace settings here. Access tokens and agents cannot. Everything else on this page is read-only configuration (appsettings or environment variables).</div>
       {data && (<>
         <h3>General configuration</h3>

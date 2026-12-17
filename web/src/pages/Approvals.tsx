@@ -2,7 +2,7 @@ import { useState } from "react";
 import { get, post } from "../api";
 import { Err, Pill, useAction, useLoad, when } from "../ui";
 import type { Live } from "../App";
-import { Skeleton, useNewIds } from "../motion";
+import { CheckDraw, Skeleton, useNewIds } from "../motion";
 
 export function Approvals({ live }: { live: Live }) {
   const list = useLoad(() => get("/approvals"), [live.tick]);
@@ -25,7 +25,7 @@ export function Approvals({ live }: { live: Live }) {
       <Err e={act.error ?? list.error} />
       <div className="dim">An approval covers exactly the action shown below, once. If the agent asks for anything different, it asks again.</div>
       {!list.data && !list.error && <Skeleton lines={3} />}
-      {list.data && pending.length === 0 && <div className="card dim">Nothing is waiting.</div>}
+      {list.data && pending.length === 0 && <div className="card dim clear"><CheckDraw /> Nothing is waiting.</div>}
       {pending.map((a: any) => (
         <div className={"card" + (fresh.has(a.id) ? " m-new" : "") + (leaving[a.id] ? " m-leave-" + leaving[a.id] : "")} key={a.id}>
           <div className="row"><b>{a.tool}</b><Pill v={a.status} /><span className="dim">expires {when(a.expiresAt)}</span></div>

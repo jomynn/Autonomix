@@ -8,7 +8,7 @@ export function Pill({ v }: { v: string | null | undefined }) {
     : ["Failed", "TimedOut", "Rejected", "rejected", "revise", "NeedsWork", "Cancelled", "Interrupted", "Expired", "Drifted"].includes(s) ? "bad"
     : ["Running", "Developing", "Verifying", "Reviewing", "WaitingApproval", "Pending", "Queued"].includes(s) ? "warn" : "info";
   const changed = useChanged(s);
-  return <span key={changed} className={"pill " + cls + (changed ? " m-pill" : "")}>{s || "—"}</span>;
+  return <span key={changed} className={"pill " + cls + (changed ? " m-pill" : "") + (s === "Running" ? " m-live" : "")}>{s || "—"}</span>;
 }
 
 export function Err({ e }: { e: unknown }) {
