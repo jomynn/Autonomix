@@ -29,9 +29,9 @@ public class EvidenceCheckpointApiTests : IClassFixture<ApiFixture>
     }
 
     private List<string> Listing() => Directory.EnumerateFileSystemEntries(_f.DataDir, "*", SearchOption.TopDirectoryOnly)
-        .Where(p => !p.EndsWith(".log")).Select(p => Path.GetFileName(p) + ":" + (File.Exists(p) && !IsSqliteInternal(p) ? new FileInfo(p).Length : -1)).Order().ToList();
+        .Where(p => !p.EndsWith(".log") && !IsSqliteInternal(p)).Select(p => Path.GetFileName(p) + ":" + (File.Exists(p) ? new FileInfo(p).Length : -1)).Order().ToList();
 
-    // SQLite resets or grows its own -wal/-shm files on its own schedule (checkpoints by other connections). What matters is which files exist, and the evidence rows and checkpoint, checked separately.
+    // SQLite creates, resets and grows its own -wal/-shm files on its own schedule (CI saw them appear between two listings), so they are left out. The database file, the checkpoint and the other files are compared by size, and the evidence rows separately.
     private static bool IsSqliteInternal(string p) => p.EndsWith("-wal") || p.EndsWith("-shm");
 
     [Fact]
