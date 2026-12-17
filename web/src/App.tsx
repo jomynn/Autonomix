@@ -18,6 +18,7 @@ import { Evidence } from "./pages/Evidence";
 import { Settings } from "./pages/Settings";
 import { Access } from "./pages/Access";
 import { Kickoff } from "./pages/Kickoff";
+import { Tour } from "./Tour";
 
 import { ConnDot, type Conn } from "./motion";
 import { href, linkClick, navigate, useRoute, type Page } from "./router";
@@ -96,6 +97,11 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   // Collapsed sidebar (icons only), remembered in this browser.
   const [mini, setMini] = useState(() => localStorage.getItem("autonomix.sidebar") === "mini");
   const toggleMini = () => setMini((m) => { localStorage.setItem("autonomix.sidebar", m ? "full" : "mini"); return !m; });
+  // Product tour: first visit, the Tour button, or ?tour=1 (add &autoplay=1 for hands-free playback).
+  const qs = new URLSearchParams(window.location.search);
+  const [tour, setTour] = useState(() => qs.get("tour") === "1" || localStorage.getItem("autonomix.tour") !== "done");
+  const [autoplay] = useState(() => qs.get("autoplay") === "1");
+  const endTour = () => { localStorage.setItem("autonomix.tour", "done"); setTour(false); if (window.location.search) navigate(window.location.pathname, { replace: true }); };
   const group = GROUPS.find((g) => page && g.items.includes(page))?.title;
 
   useEffect(() => {
@@ -141,7 +147,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         <header className="topbar">
           <button className="burger" onClick={toggleMini} aria-label={mini ? "Expand the sidebar" : "Collapse the sidebar"} aria-pressed={mini}><Icon name="Menu" /></button>
           <ConnDot state={conn} />
-          <TopBar pending={pending}
+          <TopBar pending={pending} onTour={() => setTour(true)}
             onBell={() => navigate(href("Approvals"))}
             onNew={() => navigate(href("Developer", ["new"]))}
             onOpen={(h) => navigate(
@@ -177,6 +183,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
         </div>
         </main>
       </div>
+      {tour && <Tour onClose={endTour} autoplay={autoplay} />}
     </div>
   );
 }

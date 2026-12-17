@@ -618,3 +618,22 @@ tr.m-new { animation:none; }
   .m-flash, .m-pill, .m-new, tr.m-new > td, .skel-bar, .conn-dot { animation:none; }
   .m-leave-ok, .m-leave-bad { transition:none; }
 }
+
+/* Product tour */
+.tour { position:fixed; inset:0; z-index:1000; }
+.tour-block { position:absolute; inset:0; }
+.tour-spot { position:absolute; border-radius:8px; box-shadow:0 0 0 9999px rgba(15,23,42,.55), 0 0 0 3px var(--accent); transition:all .35s ease; pointer-events:none; }
+.tour-card { position:absolute; width:340px; background:var(--panel); border-radius:10px; padding:16px 18px; box-shadow:0 12px 40px rgba(0,0,0,.35); transition:left .35s ease, top .35s ease; }
+.tour-card h3 { margin:2px 0 6px; font-size:17px; }
+.tour-card p { margin:0 0 12px; color:var(--text); }
+.tour-count { font-size:12px; color:var(--dim); }
+.tour-actions { display:flex; align-items:center; gap:8px; }
+.tour-btn { border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:4px; padding:6px 12px; font:inherit; cursor:pointer; }
+.tour-btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.tour-btn:disabled { opacity:.4; cursor:default; }
+.tour-link { background:none; border:0; color:var(--accent); font:inherit; cursor:pointer; padding:4px; }
+.tour-bar { height:3px; background:var(--line); border-radius:2px; margin-bottom:12px; overflow:hidden; }
+.tour-bar span { display:block; height:100%; background:var(--accent); width:0; animation:tour-fill linear forwards; }
+@keyframes tour-fill { to { width:100%; } }
+.tour-start { background:none; border:1px solid var(--line); color:var(--text); border-radius:4px; padding:6px 12px; font:inherit; cursor:pointer; }
+.tour-start, .tour-btn { transition:background-color var(--dur-fast), transform var(--dur-fast) var(--ease-out); } .tour-start:active, .tour-btn:active { transform:scale(.96); }
