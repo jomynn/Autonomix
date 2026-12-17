@@ -207,7 +207,8 @@ public class SchemaVersionTests
             var e = await RunStepsAsync(dir, [SchemaSteps.All[0], new(2, "fails after changing something", (c, t) => { Sql(c, t, "CREATE TABLE \"Half\" (\"Id\" TEXT)"); throw new InvalidOperationException("step 2 broke"); })]);
             SqliteConnection.ClearAllPools();
 
-            Assert.Equal("step 2 broke", e.Message);
+            Assert.IsType<SchemaUpgradeException>(e);
+            Assert.Equal("step 2 broke", e.InnerException!.Message);
             Assert.Equal(1, SchemaProbe.UserVersion(file));                    // step 1 stands, step 2 did not happen
             Assert.DoesNotContain("Half", SchemaProbe.Tables(file));           // and left nothing behind
             foreach (var (table, rows) in before) Assert.True(rows.IsSubsetOf(SchemaProbe.Rows(file)[table]));
@@ -230,7 +231,8 @@ public class SchemaVersionTests
             var e = await RunStepsAsync(dir, [new(1, "fails", (c, t) => { Sql(c, t, "ALTER TABLE \"WorkItem\" ADD COLUMN \"Half\" TEXT NULL"); throw new InvalidOperationException("boom"); })]);
             SqliteConnection.ClearAllPools();
 
-            Assert.Equal("boom", e.Message);
+            Assert.IsType<SchemaUpgradeException>(e);
+            Assert.Equal("boom", e.InnerException!.Message);
             Assert.Equal(0, SchemaProbe.UserVersion(file));
             Assert.Equal(schema, SchemaProbe.Schema(file));
         }

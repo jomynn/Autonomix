@@ -22,6 +22,12 @@ catch (Autonomix.Platform.Persistence.SchemaTooNewException e)
     await app.DisposeAsync();   // releases the instance lock
     return Autonomix.Platform.Persistence.SchemaTooNewException.ExitCode;
 }
+catch (Autonomix.Platform.Persistence.SchemaUpgradeException e)
+{
+    Console.Error.WriteLine(e.Message);
+    await app.DisposeAsync();
+    return Autonomix.Platform.Persistence.SchemaUpgradeException.ExitCode;
+}
 await app.RunAsync();
 return 0;
 

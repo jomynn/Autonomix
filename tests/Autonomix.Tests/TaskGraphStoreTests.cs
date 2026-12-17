@@ -102,7 +102,8 @@ public class TaskGraphStoreTests
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 0");
         }
 
-        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => DbBootstrap.EnsureCreatedAsync(factory));
+        var failure = await Assert.ThrowsAsync<SchemaUpgradeException>(() => DbBootstrap.EnsureCreatedAsync(factory));
+        Assert.IsType<Microsoft.Data.Sqlite.SqliteException>(failure.InnerException);
         Assert.Empty((await TablesAsync(file)).Intersect(Tables));
 
         await using (var db = await Db(h)) await db.Database.ExecuteSqlRawAsync("DROP INDEX \"IX_NodeDependency_ProjectId\"");
