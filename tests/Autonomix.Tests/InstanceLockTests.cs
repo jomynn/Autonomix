@@ -135,4 +135,63 @@ public class InstanceLockTests
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
+
+    private static int Errno(string what) => what == "locked"
+        ? (OperatingSystem.IsWindows() ? unchecked((int)0x80070020) : OperatingSystem.IsLinux() ? 11 : 35)
+        : 28;   // ENOSPC: no space left on device
+
+    [Fact]
+    public void A_lock_held_by_another_is_reported_as_another_instance()
+    {
+        var dir = NewDir();
+        try
+        {
+            var e = Assert.Throws<InstanceLockException>(() => InstanceLock.Acquire(dir, _ => false, _ => throw new IOException("busy", Errno("locked"))));
+            Assert.Contains("Another Autonomix instance", e.Message);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void A_full_disk_is_not_reported_as_another_instance_and_the_original_error_is_kept()
+    {
+        var dir = NewDir();
+        try
+        {
+            var e = Assert.Throws<InstanceLockException>(() => InstanceLock.Acquire(dir, _ => false, _ => throw new IOException("No space left on device", Errno("full"))));
+            Assert.DoesNotContain("Another", e.Message);
+            Assert.Contains("No space left on device", e.Message);
+            Assert.Contains("did not start", e.Message);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void A_folder_that_cannot_be_written_is_refused_with_the_original_error_not_as_another_instance()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;   // root ignores file modes
+        var dir = NewDir();
+        Directory.CreateDirectory(dir);
+        File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var e = Assert.Throws<InstanceLockException>(() => InstanceLock.Acquire(dir));
+            Assert.DoesNotContain("Another", e.Message);
+            Assert.Contains("denied", e.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally { File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact]
+    public void A_lock_file_that_is_a_folder_is_refused_with_the_original_error()
+    {
+        var dir = NewDir();
+        Directory.CreateDirectory(Path.Combine(dir, InstanceLock.FileName));
+        try
+        {
+            var e = Assert.Throws<InstanceLockException>(() => InstanceLock.Acquire(dir));
+            Assert.DoesNotContain("Another", e.Message);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
 }

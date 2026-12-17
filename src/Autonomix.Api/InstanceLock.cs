@@ -24,17 +24,46 @@ public sealed class InstanceLock : IDisposable
 
     /// <param name="secondOpenSucceeds">Opens the lock file a second time while the first handle holds it, and says whether that worked.
     /// Where locks work it fails. It is a parameter so a test can stand in for a file system that ignores locks.</param>
-    public static InstanceLock Acquire(string dataDir, Func<string, bool> secondOpenSucceeds)
+    public static InstanceLock Acquire(string dataDir, Func<string, bool> secondOpenSucceeds) => Acquire(dataDir, secondOpenSucceeds, OpenExclusive);
+
+    private static FileStream OpenExclusive(string path) => new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.None);
+
+    /// <summary>
+    /// True when the error says the file is locked by someone else, and not that the disk is full, read-only or failing. On Unix .NET
+    /// puts the raw errno in HResult (EWOULDBLOCK: 35 on macOS and the BSDs, 11 on Linux); on Windows it is a sharing or lock violation.
+    /// </summary>
+    public static bool IsLockedByAnother(IOException e) =>
+        OperatingSystem.IsWindows() ? e.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021)
+        : OperatingSystem.IsLinux() ? e.HResult == 11
+        : e.HResult == 35;
+
+    /// <param name="open">Opens the lock file exclusively; a parameter so a test can make the disk fail.</param>
+    public static InstanceLock Acquire(string dataDir, Func<string, bool> secondOpenSucceeds, Func<string, FileStream> open)
     {
-        Directory.CreateDirectory(dataDir);
         var path = Path.Combine(dataDir, FileName);
         FileStream held;
-        try { held = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.None); }
-        catch (IOException) { throw new InstanceLockException(Describe(dataDir)); }
+        try
+        {
+            Directory.CreateDirectory(dataDir);
+            held = open(path);
+        }
+        catch (IOException e) when (IsLockedByAnother(e)) { throw new InstanceLockException(Describe(dataDir)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Not a lock held by someone else: a full, read-only or failing disk, or a path that cannot be opened. Still no start.
+            throw new InstanceLockException($"Autonomix could not take its lock on {path}: {e.Message} It did not start and changed nothing.");
+        }
 
         // .NET ignores every flock error except "already locked", "not supported" included. On a file system without lock support both
         // instances would then start without a word. A second open of the same file must be refused if locks work here.
-        if (secondOpenSucceeds(path))
+        bool ignoresLocks;
+        try { ignoresLocks = secondOpenSucceeds(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            held.Dispose();
+            throw new InstanceLockException($"Autonomix could not check its lock on {path}: {e.Message} It did not start and changed nothing.");
+        }
+        if (ignoresLocks)
         {
             held.Dispose();
             throw new InstanceLockException(
@@ -47,7 +76,7 @@ public sealed class InstanceLock : IDisposable
     private static bool SecondOpenSucceeds(string path)
     {
         try { using var second = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.None); return true; }
-        catch (IOException) { return false; }
+        catch (IOException e) when (IsLockedByAnother(e)) { return false; }
     }
 
     public void Dispose() { _held?.Dispose(); _held = null; }
