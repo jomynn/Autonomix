@@ -7,7 +7,7 @@ export const setToken = (t: string) => (t ? sessionStorage.setItem(KEY, t.trim()
 
 export class ApiError extends Error {
   /** A machine-readable reason, when the server gives one (for example "provider_keys_damaged"). */
-  constructor(public status: number, message: string, public code?: string) { super(message); }
+  constructor(public status: number, message: string, public code?: string, public data?: any) { super(message); }
 }
 
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
@@ -18,7 +18,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   });
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data?.code ?? undefined);
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText, data?.code ?? undefined, data);
   return data as T;
 }
 
