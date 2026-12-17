@@ -54,14 +54,27 @@ public static class Security
                     }
                     var pat = auth.Token;
                     if (auth.State != TokenAuthState.Valid || pat == null) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
-                    var need = RequiredScope(ctx.Request.Method, path);
-                    if (need == null) { await Deny(ctx, 403, "this action needs the Owner token; access tokens cannot do it"); return; }
-                    if (!pat.GetScopes().Contains(need)) { await Deny(ctx, 403, $"access token lacks the '{need}' scope"); return; }
-                    if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && !path.StartsWithSegments("/hub"))
-                        await ctx.RequestServices.GetRequiredService<EvidenceService>().AppendAsync(EvidenceKind.Observed, "access_token.used", null,
-                            new { tokenId = pat.Id, pat.Name, pat.Prefix, method = ctx.Request.Method, path = path.Value }, ctx.RequestAborted);
-                    ctx.Items["actor"] = "token:" + pat.Name;
-                    ctx.Items["accessToken"] = pat;
+                    // Register this request first, THEN check again that the token is not blocked: a revoke that starts after the registration cuts this
+                    // request, one that started before it is seen by the check. Either way the request does not outlive the revoke. Removed when it ends.
+                    var service = ctx.RequestServices.GetRequiredService<AccessTokenService>();
+                    var live = ctx.RequestServices.GetRequiredService<LiveRequests>().Register(pat.Id, pat.ExpiresAt, ctx.Abort);
+                    try
+                    {
+                        if (service.IsBlocked(pat.Id)) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
+                        LiveRequests.Current = live;
+                        var need = RequiredScope(ctx.Request.Method, path);
+                        if (need == null) { await Deny(ctx, 403, "this action needs the Owner token; access tokens cannot do it"); return; }
+                        if (!pat.GetScopes().Contains(need)) { await Deny(ctx, 403, $"access token lacks the '{need}' scope"); return; }
+                        if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && !path.StartsWithSegments("/hub"))
+                            await ctx.RequestServices.GetRequiredService<EvidenceService>().AppendAsync(EvidenceKind.Observed, "access_token.used", null,
+                                new { tokenId = pat.Id, pat.Name, pat.Prefix, method = ctx.Request.Method, path = path.Value }, ctx.RequestAborted);
+                        ctx.Items["actor"] = "token:" + pat.Name;
+                        ctx.Items["accessToken"] = pat;
+                        await next();
+                    }
+                    catch (TokenCutException) { ctx.Abort(); }
+                    finally { LiveRequests.Current = null; live.Dispose(); }
+                    return;
                 }
             }
             await next();

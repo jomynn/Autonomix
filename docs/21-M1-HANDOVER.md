@@ -43,7 +43,7 @@ Main's CI was red (`9ac27d7`, `8f02a98`) on three Owner-settings tests that fail
 
 | Risk | Impact | Reason | Next action |
 |---|---|---|---|
-| **Owner decision `durable`:** access-token revocation is stored in `RevokedAt` and does not depend on the evidence record | A failed save is REVOCATION_FAILED (HTTP 500): this program refuses the token, but after a restart it works again until the Owner repeats the revoke. A failed evidence record leaves the token revoked (HTTP 200, `evidenceRecorded:false`). Open SignalR connections of the token are closed by the revoke and receive nothing after it (R5-01, fixed; short delay between the revoke and the close). A database restore from before the revoke brings the token back | Revocation must survive a restart; it must not depend on evidence | None open. (Other permission takeaways, MCP and gateway, keep the in-memory-first rule)|
+| **Owner decision `durable`:** access-token revocation is stored in `RevokedAt` and does not depend on the evidence record | A failed save is REVOCATION_FAILED (HTTP 500): this program refuses the token, but after a restart it works again until the Owner repeats the revoke. A failed evidence record leaves the token revoked (HTTP 200, `evidenceRecorded:false`). Open connections and requests in progress of the token are cut by the revoke and nothing of theirs is stored or sent after it is acknowledged (R5-01 and R5-02, fixed; short delay between the revoke and the close; a file written by a request that already started is not undone, docs/20 "M1-R5-FIX-02"). Agent runs already created continue; the Owner can cancel them. A database restore from before the revoke brings the token back | Revocation must survive a restart; it must not depend on evidence | None open. (Other permission takeaways, MCP and gateway, keep the in-memory-first rule)|
 | Records that stay a separate save (`schedule_fired/skipped/failed`, doc-review answers/cancel/delete/round/failed, `wiki_page_restored`, WorkItem refusal records, observation records, `provider_key.*`) | A change can exist without its record or the reverse | Each has a reason in docs/20 (an observation, or the change is the record) | Review the list in docs/20 |
 | **Owner-accepted limit (`accept_limited`):** privileged tampering with the local database | Someone who can write the SQLite file can change Evidence records and the `EvidenceTail` row together; if the checkpoint and high-water files are also changed, or no export covers the changed part, it is not detected. Local crash consistency, accidental truncation detection and external checkpoint comparison are separate, tested claims (docs/04) | A marker written before the commit cannot tell a stop before the commit from a commit followed by a deletion; the Owner decided no new external anchor is added | Keep exports of the checkpoint (`--export-checkpoint`) somewhere the data folder's machine cannot change, and verify with `--verify-checkpoint` |
 | A restored version 2 copy needs the files kept beside it | Without them a restored version 2 database reports a missing checkpoint for good | A missing checkpoint is never recreated at version 2 or later | docs/09: put back the files from `<copy>.evidence`. Copies made before this version have no such folder |
@@ -81,6 +81,17 @@ The Definition of Done text of the mission was not available to me; these are th
 | F State and evidence across services | Done for the listed services; the exceptions are in the limitations table | `PermissionAtomicityTests` (12), `TriageAtomicityTests` (9) |
 | G Repository and CI | Done; the action SHAs are confirmed against the upstream tags | `privacy_scan.py`, `check_pinned_actions.py`, CI runs above |
 | H Runtime readiness | Done for what was asked; one real-model measurement | `RuntimeFullPathTests` (2), `ContainerLeftoverTests` (3), ten Ollama runs |
+
+## 4b. Backlog (Low)
+
+Found by the audit or while fixing it. None of these is fixed in M1-R5-FIX-02; they are listed so they are not lost.
+
+| Id | What | Why it is Low |
+|---|---|---|
+| R5-03 | `LastUsedAt` is written for a read token (the touch happens in the authentication path for every kind of token) | It is a timestamp; no security decision reads it |
+| R5-05 | A kill between the stored revocation and its evidence record leaves no record of the revocation (the token stays revoked; repeating the revoke writes the record) | The revocation itself is durable; only its record is late |
+| (none) | DbContext reuse after a failed save: some services keep using a context after `SaveChangesAsync` threw, with its tracked changes still pending | Not reproduced to cause wrong data; the failing path is rare |
+| (none) | The text "app stopped" is shown while the app is only busy | Wording of a message; no behaviour depends on it |
 
 ## 5. Decisions for the Owner
 

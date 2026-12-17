@@ -57,7 +57,7 @@ public sealed record TokenAuth(TokenAuthState State, AccessToken? Token = null, 
 /// </summary>
 public sealed record RevokeResult(AccessToken Token, bool AlreadyRevoked, bool RecordWritten, string? RecordProblem);
 
-public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence)
+public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence, LiveRequests? live = null)
 {
     public const string SecretPrefix = "amx_pat_";
     public const int MaxActive = 10;
@@ -139,6 +139,9 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
     /// Order: (1) this process starts refusing the token; (2) the revocation is committed; (3) the record is appended.
     /// - (2) fails: nothing is stored. <see cref="ChangeNotStoredException"/> says so (REVOCATION_FAILED). This process keeps refusing the token until
     ///   it restarts; after a restart the token works again unless the revoke is repeated. Nothing here promises more than that.
+    /// Guarantee: when this returns or throws, every request of the token that was let in is aborted, a database save of it that was already running
+    /// has finished, and no further save of it can start (each save passes the request's commit section, which refuses a cut request). What the
+    /// guarantee does not cover: a side effect outside the database that the request already started, such as a file written in a workspace.
     /// - (3) fails: the token stays revoked. The result says the record is missing; repeating the revoke writes it.
     /// Two revokes of one token run one after the other: the second finds it revoked and adds nothing but a missing record.
     /// </summary>
@@ -151,6 +154,9 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
             var t = await db.Set<AccessToken>().FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FileNotFoundException();
             _blocked[t.Id] = 0;                                       // (1) the safe direction first
             try { Revoking?.Invoke(t.Id); } catch { /* closing live connections is best effort here; delivery is also checked per event */ }
+            // (1b) every live request of the token is aborted and a save of it that is running is awaited, also when the store below fails (fail closed).
+            // After this a request of this token can store nothing: new requests see the block, running ones are cut (see LiveRequest).
+            if (live != null) await live.CutAsync(t.Id);
 
             var already = t.RevokedAt != null;
             if (!already)

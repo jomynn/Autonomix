@@ -47,7 +47,9 @@ public sealed class HubConnections
 
     public void Add(HubCallerContext context)
     {
-        var tokenId = (context.GetHttpContext()?.Items["accessToken"] as AccessToken)?.Id;
+        // TryGetValue: with long polling the Items dictionary throws on a missing key instead of returning null (the Owner has no token).
+        string? tokenId = null;
+        if (context.GetHttpContext()?.Items is { } items && items.TryGetValue("accessToken", out var found)) tokenId = (found as AccessToken)?.Id;
         _connections[context.ConnectionId] = (tokenId, context);
         if (tokenId != null && _tokens.IsBlocked(tokenId)) context.Abort();      // revoked while it was connecting
     }

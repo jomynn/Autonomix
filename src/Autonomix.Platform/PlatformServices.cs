@@ -42,6 +42,7 @@ public static class PlatformServices
         s.AddSingleton<IModelProvider, ProviderRouter>();
         s.AddSingleton<EvidenceCheckpointStore>();
         s.AddSingleton<EvidenceService>();
+        s.AddSingleton<Autonomix.Platform.AccessTokens.LiveRequests>();
         s.AddSingleton<Autonomix.Platform.AccessTokens.AccessTokenService>();
         s.AddSingleton<IProviderKeyStore, ProviderKeyStore>();
         s.AddSingleton<AgentService>();

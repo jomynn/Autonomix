@@ -60,6 +60,28 @@ public sealed class AutonomixDb : DbContext
     public DbSet<EvidenceRecord> Evidence => Set<EvidenceRecord>();
     public DbSet<EvidenceTail> EvidenceTail => Set<EvidenceTail>();
 
+    /// <summary>
+    /// Every save made while serving an access-token request passes its commit section: a request that was cut (token revoked or expired) saves nothing,
+    /// and a save already running finishes before the revocation is acknowledged. Saves outside such a request (the Owner, background runs) are untouched.
+    /// </summary>
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var live = AccessTokens.LiveRequests.Current;
+        if (live == null) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        await live.EnterCommitAsync(cancellationToken);
+        try { return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+        finally { live.ExitCommit(); }
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        var live = AccessTokens.LiveRequests.Current;
+        if (live == null) return base.SaveChanges(acceptAllChangesOnSuccess);
+        live.EnterCommit();
+        try { return base.SaveChanges(acceptAllChangesOnSuccess); }
+        finally { live.ExitCommit(); }
+    }
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         foreach (var t in _registry.Types) b.Entity(t);
