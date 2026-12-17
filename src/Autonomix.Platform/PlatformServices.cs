@@ -30,7 +30,7 @@ public static class PlatformServices
             var opts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AutonomixOptions>>().Value;
             Directory.CreateDirectory(opts.DataDir);
             var db = Path.Combine(opts.DataDir, "autonomix.db");
-            o.UseSqlite($"Data Source={db};Default Timeout=30;Pooling=True");
+            o.UseSqlite(opts.InspectOnly ? SchemaVersion.ReadOnlyConnectionString(db) : $"Data Source={db};Default Timeout=30;Pooling=True");
             o.AddInterceptors(new BlobGuardInterceptor());
             o.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, RegistryModelCacheKeyFactory>();
         });
@@ -40,6 +40,7 @@ public static class PlatformServices
         // such as x-api-key. A 3xx from a provider is treated as an error.
         s.AddHttpClient("provider").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         s.AddSingleton<IModelProvider, ProviderRouter>();
+        s.AddSingleton<EvidenceCheckpointStore>();
         s.AddSingleton<EvidenceService>();
         s.AddSingleton<Autonomix.Platform.AccessTokens.AccessTokenService>();
         s.AddSingleton<IProviderKeyStore, ProviderKeyStore>();

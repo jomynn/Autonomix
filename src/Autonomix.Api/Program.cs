@@ -12,6 +12,9 @@ if (args.Contains("--healthcheck"))
     catch (Exception) { return 1; }
 }
 
+// Export and verify of the evidence checkpoint: read-only, no instance lock, so they work while the app runs.
+if (EvidenceCli.Handles(args)) return await EvidenceCli.RunAsync(args, Console.Out, Console.Error);
+
 WebApplication app;
 try { app = ApiApp.Build(args); }
 catch (InstanceLockException e) { Console.Error.WriteLine(e.Message); return InstanceLock.ExitCode; }

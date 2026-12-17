@@ -122,8 +122,8 @@ public class SchemaSafetyTests
             File.WriteAllText(Path.Combine(dir, "autonomix.db.partial-leftover"), "half a database");
             Assert.Null(await RunAsync(dir, SchemaSteps.All));
             Assert.Empty(Directory.GetFiles(dir, "autonomix.db.partial-*"));
-            Assert.Equal(1, SchemaProbe.UserVersion(file));
-            var copy = Assert.Single(Copies(dir));
+            Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
+            var copy = Assert.Single(Copies(dir), c => Path.GetFileName(c).StartsWith("autonomix.db.before-upgrade-v0-"));
             Assert.Equal(0, SchemaProbe.UserVersion(copy));   // the copy that is presented opens
         }
         finally { Cleanup(dir); }
@@ -147,7 +147,7 @@ public class SchemaSafetyTests
             Assert.Equal(0, SchemaProbe.UserVersion(file));
 
             Assert.Null(await RunAsync(dir, SchemaSteps.All));    // the next start creates it normally
-            Assert.Equal(1, SchemaProbe.UserVersion(file));
+            Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
             Assert.Equal(25, SchemaProbe.Tables(file).Count);
             Assert.Empty(Copies(dir));                            // it was never treated as a legacy database
         }

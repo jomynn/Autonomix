@@ -8,6 +8,15 @@ public sealed class AutonomixOptions
     /// <summary>Database, workspaces, worktrees, run snapshots, API token. Never mounted into a container.</summary>
     public string DataDir { get; set; } = "";
 
+    /// <summary>
+    /// Force the evidence checkpoint to the disk after every record. A checkpoint that lags behind the log after a power loss is allowed;
+    /// one that is ahead of it would read as removed records, so leave this on unless the cost matters more than that.
+    /// </summary>
+    public bool EvidenceCheckpointFlush { get; set; } = true;
+
+    /// <summary>Set by the export and verify commands: the database is opened read-only and nothing is created.</summary>
+    public bool InspectOnly { get; set; }
+
     public OllamaOptions Ollama { get; set; } = new();
 
     /// <summary>Extra model providers, addressed in an agent's model as "@name/model". Ollama stays the default.</summary>

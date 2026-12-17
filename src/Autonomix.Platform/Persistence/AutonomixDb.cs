@@ -159,6 +159,7 @@ public static class DbBootstrap
                     cmd.CommandText = stmt;
                     await cmd.ExecuteNonQueryAsync(ct);
                 }
+                Autonomix.Platform.Evidence.CheckpointBaseline.ForNewDatabase(Path.GetDirectoryName(Path.GetFullPath(file))!);   // the file first, then the version
                 options?.BeforeCreateCommit?.Invoke();
                 await using var stamp = conn.CreateCommand();
                 stamp.Transaction = tx;

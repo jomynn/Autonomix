@@ -36,6 +36,7 @@ scripts/run.sh
 |---|---|---|
 | `Urls` | `http://127.0.0.1:5199` | Listen address. A non-loopback address is refused at startup. |
 | `DataDir` | empty, `run.sh` uses `./data` | Database, Owner token, workspaces, worktrees, run snapshots. Never mounted into a container. |
+| `EvidenceCheckpointFlush` | `true` | Flush `evidence.checkpoint` to disk on every append (about 5 ms on a Mac, against 0.3 ms without). Off, a power loss can leave the file behind the database, which is allowed, or ahead of it, which looks like deleted records. |
 | `Ollama.BaseUrl` | `http://127.0.0.1:11434` | Must be loopback, or startup fails. |
 | `AllowCloud` | `false` | Master switch. Cloud providers are refused while it is off. |
 | `ContainerListen` | `false` | Lets the API listen on all interfaces, but only inside a container. Used by the Docker image; publish the port on the host's loopback address only. |

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { setQuery, type Route } from "../router";
 import { get } from "../api";
 import { Err, useLoad, when } from "../ui";
+import { chainNote, type ChainReply } from "../chainNote";
 import type { Live } from "../App";
 
 export function Evidence({ live, route }: { live: Live; route: Route }) {
@@ -10,16 +11,19 @@ export function Evidence({ live, route }: { live: Live; route: Route }) {
   const setTaskId = (v: string) => setQuery({ task: v });
   const [open, setOpen] = useState<number | null>(null);
   const list = useLoad(() => get(`/evidence?take=200${taskId ? "&taskId=" + encodeURIComponent(taskId) : ""}`), [taskId, live.tick]);
-  const chain = useLoad(() => get("/evidence/verify"), [live.tick]);
+  const chain = useLoad<ChainReply>(() => get("/evidence/verify"), [live.tick]);
+  const note = chain.data ? chainNote(chain.data) : null;
   return (
     <>
       <h2>Evidence</h2>
       <Err e={list.error ?? chain.error} />
       <div className="card row">
-        <span>Chain: {chain.data ? (chain.data.ok ? <span className="pill ok">intact · {chain.data.records} records</span> : <span className="pill bad">{chain.data.reason}</span>) : "…"}</span>
+        <span>Chain: {chain.data ? <span className={"pill " + (note?.level === "bad" ? "bad" : "ok")}>{note?.level === "note" ? `intact · ${chain.data.records} records` : note?.text}</span> : "…"}</span>
         <span className="grow" />
         <input placeholder="filter by task id" value={taskId} onChange={(e) => setTaskId(e.target.value.trim())} className="mono" />
       </div>
+      {note?.level === "note" && <div className="dim">{note.text}</div>}
+      {note?.level === "bad" && chain.data?.checkpoint && <div className="err">{chain.data.checkpoint.message}</div>}
       <div className="dim">Claimed = an agent said it. Observed = the platform saw it. Executed = the platform ran it. Verified = the platform checked it. Records are hash-chained: edits are detectable, not impossible.</div>
       <table><tbody>{(list.data ?? []).map((e: any) => (
         <tr key={e.id} onClick={() => setOpen(open === e.id ? null : e.id)} style={{ cursor: "pointer" }}>

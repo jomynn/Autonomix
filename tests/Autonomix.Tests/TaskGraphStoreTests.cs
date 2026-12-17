@@ -77,15 +77,15 @@ public class TaskGraphStoreTests
         }
         Assert.True((await h.Get<EvidenceService>().VerifyChainAsync()).Ok);
 
-        // One copy is made, before the step that adds both. Rollback by restore uses it.
+        // One copy before each step (to version 1, then to version 2). Rollback by restore uses the first, the old database.
         var backups = Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Order(StringComparer.Ordinal).ToList();
-        Assert.Single(backups);
+        Assert.Equal(2, backups.Count);
         Assert.Empty((await TablesAsync(backups[0])).Intersect(Tables));
         Assert.Empty((await WorkItemColumnsAsync(backups[0])).Intersect(Columns));
         Assert.Equal(["keep me"], await NamesAsync(backups[0], "SELECT Title FROM WorkItem"));
 
         await DbBootstrap.EnsureCreatedAsync(h.Get<IDbContextFactory<AutonomixDb>>());
-        Assert.Single(Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*"));   // nothing more to do
+        Assert.Equal(2, Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Length);   // nothing more to do
     }
 
     [Fact]

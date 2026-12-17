@@ -19,7 +19,17 @@ public sealed record SchemaStep(int To, string Name, Action<DbConnection, DbTran
 public static class SchemaVersion
 {
     /// <summary>The version this build writes and understands. A database without one is the legacy version, 0.</summary>
-    public const int Current = 1;
+    public const int Current = 2;
+
+    /// <summary>
+    /// A read-only connection that does not pool. When neither a -wal nor a -shm file exists no process has the database open and its main
+    /// file is complete, so it is opened immutable and SQLite creates no companion files. When either exists they are part of the database
+    /// (the newest writes can be only in the -wal) and it is opened normally, read-only.
+    /// </summary>
+    public static string ReadOnlyConnectionString(string file) =>
+        File.Exists(file + "-wal") || File.Exists(file + "-shm")
+            ? $"Data Source={file};Mode=ReadOnly;Pooling=False"
+            : $"Data Source=file:{Uri.EscapeDataString(file).Replace("%2F", "/")}?immutable=1;Pooling=False";
 
     /// <summary>
     /// What a stranger would see: the stored version and the number of tables. It goes through SQLite, read-only and without pooling.
@@ -29,7 +39,7 @@ public static class SchemaVersion
     public static (long Version, int Tables) Inspect(string file)
     {
         if (!File.Exists(file)) return (0, 0);
-        using var c = new SqliteConnection($"Data Source={file};Mode=ReadOnly;Pooling=False");
+        using var c = new SqliteConnection(ReadOnlyConnectionString(file));
         c.Open();
         using var v = c.CreateCommand();
         v.CommandText = "PRAGMA user_version";
@@ -49,6 +59,7 @@ public static class SchemaSteps
     public static readonly IReadOnlyList<SchemaStep> All =
     [
         new(1, "legacy to version 1: add what the version 1 schema has and the database lacks", FrozenSchema.ApplyV1),
+        new(2, "version 2: evidence checkpoint baseline", Autonomix.Platform.Evidence.CheckpointBaseline.Apply),
     ];
 }
 

@@ -90,12 +90,14 @@ public class SchemaVersionTests
 
             await using var app = await StartAsync(dir);
 
-            Assert.Equal(1, SchemaProbe.UserVersion(file));
+            Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
             var after = SchemaProbe.Rows(file);
             foreach (var (table, rows) in before) Assert.True(rows.IsSubsetOf(after[table]), $"rows of {table} changed or went missing");
             Assert.True((await app.Services.GetRequiredService<EvidenceService>().VerifyChainAsync()).Ok);
 
-            var copy = Assert.Single(Directory.GetFiles(dir, "autonomix.db.before-upgrade-*"));
+            var copies = Directory.GetFiles(dir, "autonomix.db.before-upgrade-*");
+            Assert.Equal(2, copies.Length);   // one before each of the two steps, to version 1 and to version 2
+            var copy = Assert.Single(copies, c => Path.GetFileName(c).StartsWith("autonomix.db.before-upgrade-v0-"));
             Assert.Equal(before["Evidence"], SchemaProbe.Rows(copy)["Evidence"]);   // the copy is what was there before
             Assert.Equal(0, SchemaProbe.UserVersion(copy));
         }
@@ -111,12 +113,12 @@ public class SchemaVersionTests
         {
             await using (var app = await StartAsync(dir)) { }
             SqliteConnection.ClearAllPools();
-            Assert.Equal(1, SchemaProbe.UserVersion(file));
+            Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
             Assert.Empty(Directory.GetFiles(dir, "autonomix.db.before-upgrade-*"));
 
             await using (var app = await StartAsync(dir)) { }
             SqliteConnection.ClearAllPools();
-            Assert.Equal(1, SchemaProbe.UserVersion(file));
+            Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
             Assert.Empty(Directory.GetFiles(dir, "autonomix.db.before-upgrade-*"));
         }
         finally { Cleanup(dir); }
@@ -157,7 +159,7 @@ public class SchemaVersionTests
 
             Assert.Contains("Team", SchemaProbe.Tables(file));
             Assert.Contains(SchemaProbe.Schema(file), l => l.StartsWith("WorkItem.AuditJson "));
-            Assert.Equal(1, SchemaProbe.UserVersion(file));
+            Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
         }
         finally { Cleanup(dir); }
     }
@@ -172,7 +174,7 @@ public class SchemaVersionTests
             using (var c = new SqliteConnection($"Data Source={file};Pooling=False"))
             {
                 c.Open();
-                foreach (var sql in new[] { "ALTER TABLE \"WorkItem\" DROP COLUMN \"AuditJson\"", "PRAGMA user_version=1" })
+                foreach (var sql in new[] { "ALTER TABLE \"WorkItem\" DROP COLUMN \"AuditJson\"", $"PRAGMA user_version={SchemaVersion.Current}" })
                 { using var cmd = c.CreateCommand(); cmd.CommandText = sql; cmd.ExecuteNonQuery(); }
             }
             SqliteConnection.ClearAllPools();

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { get } from "../api";
 import { Err, useLoad, when } from "../ui";
+import { chainNote, type ChainReply } from "../chainNote";
 import { ANCHOR, LEVEL, ancestors, failedText, progressText, type Tree } from "./model";
 import { CompletionText, Leave, Marks, NodeLink, StatusPill } from "./parts";
 import type { EvidencePage, Impact, MapNode, MapView, NodeDetail } from "./types";
@@ -137,12 +138,14 @@ function Evidence({ tree, node, version, recorded, to }: TabProps & { recorded: 
   const [older, setOlder] = useState<number[]>([]);
   const before = older.at(-1);
   const page = useLoad<EvidencePage>(() => get(`/nodes/${node.id}/evidence?includeChildren=${children}&take=50${before ? "&before=" + before : ""}`), [node.id, version, children, before]);
-  const chain = useLoad<{ ok: boolean; records: number; reason: string | null }>(() => get("/evidence/verify"), [recorded]);
+  const chain = useLoad<ChainReply>(() => get("/evidence/verify"), [recorded]);
   const broken = chain.data && !chain.data.ok;
+  const note = chain.data ? chainNote(chain.data) : null;
   return (
     <>
       <Err e={page.error ?? chain.error} />
-      {broken && <div className="err">The evidence chain check failed: {chain.data!.reason}. Do not rely on any record below as unaltered.</div>}
+      {broken && <div className="err">The evidence check failed: {note!.text}. Do not rely on any record below as unaltered.</div>}
+      {note?.level === "note" && <div className="dim">{note.text}</div>}
       <p className="dim">
         Chain: {chain.data ? (chain.data.ok ? `intact over ${chain.data.records} records when last checked` : "failed") : "checking…"}. Records are tied to this node only by
         ids and stored links, never by time or name. The chain makes edits detectable, not impossible. Work done before a work item was linked may not appear.

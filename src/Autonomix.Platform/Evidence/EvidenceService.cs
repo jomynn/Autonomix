@@ -17,24 +17,45 @@ public sealed class NullEventPublisher : IEventPublisher
     public Task PublishAsync(string name, object payload) => Task.CompletedTask;
 }
 
-public sealed record ChainCheck(bool Ok, long Records, long? FirstBadId, string? Reason);
+/// <summary>One thing wrong with the log, found by the chain walk.</summary>
+public sealed record ChainProblem(long Id, string Reason);
 
 /// <summary>
-/// Append-only evidence with a hash chain. Changing, removing from the middle, or reordering stored records is detected by
-/// <see cref="VerifyChainAsync"/>. Removing the newest records is not: nothing stored says where the log should end, and a new
-/// record then takes the next free id, so it can reuse a removed one. Nor does the chain prevent tampering by a process that can
-/// write the database file and also recompute every later hash. It is tamper-evident, not tamper-proof.
+/// How the log compares with its checkpoint. Status is "ok", "baseline" (ok, but earlier removals cannot be ruled out), "writeFailed"
+/// (ok, the checkpoint is behind), "none" (a database not yet upgraded), or "failed", "missing", "unreadable", which are not ok.
+/// </summary>
+public sealed record CheckpointCheck(string Status, string Message, long? Id = null, long? Count = null, DateTime? At = null)
+{
+    public bool Ok => Status is "ok" or "baseline" or "writeFailed" or "none";
+}
+
+/// <param name="Ok">False if the chain has any problem or the checkpoint is failed, missing or unreadable.</param>
+/// <param name="Problems">The first problems the walk found (it does not stop at the first).</param>
+/// <param name="LaterRecordsConsistent">False if a record after the first problem has a wrong hash or does not follow the record before it.
+/// A gap alone does not make later records inconsistent: it is reported as the gap. Null when there is no problem.</param>
+public sealed record ChainCheck(bool Ok, long Records, long? FirstBadId, string? Reason,
+    CheckpointCheck? Checkpoint = null, IReadOnlyList<ChainProblem>? Problems = null, bool? LaterRecordsConsistent = null);
+
+/// <summary>
+/// Append-only evidence with a hash chain and an end checkpoint. Changing, removing from the middle, or reordering stored records is
+/// detected by <see cref="VerifyChainAsync"/>; so is removing the newest ones, because the checkpoint remembers where the log ended.
+/// Before every append the stored record at the checkpoint's id is compared with the checkpoint. On a mismatch the failure is written
+/// into the checkpoint, which then stays at its last good value for good, and new records keep ids above everything issued so far.
+/// Checking never writes. This is tamper-evident, not tamper-proof: someone who can rewrite both the database and the checkpoint is not
+/// detected; only a copy exported and kept elsewhere can show that.
 /// </summary>
 public sealed class EvidenceService
 {
     private readonly IDbContextFactory<AutonomixDb> _factory;
     private readonly IEventPublisher _events;
+    private readonly EvidenceCheckpointStore _checkpoint;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
-    public EvidenceService(IDbContextFactory<AutonomixDb> factory, IEventPublisher events)
+    public EvidenceService(IDbContextFactory<AutonomixDb> factory, IEventPublisher events, EvidenceCheckpointStore checkpoint)
     {
         _factory = factory;
         _events = events;
+        _checkpoint = checkpoint;
     }
 
     public async Task<EvidenceRecord> AppendAsync(EvidenceKind kind, string type, string? taskId, object data, CancellationToken ct = default)
@@ -55,9 +76,25 @@ public sealed class EvidenceService
         {
             var last = await db.Evidence.AsNoTracking().OrderByDescending(x => x.Id)
                 .Select(x => new { x.Id, x.Hash }).FirstOrDefaultAsync(ct);
+
+            // Compare the stored record at the checkpoint's id with the checkpoint, every time. One row, not a chain walk.
+            var cp = _checkpoint.Read();
+            var data0 = cp.State == CheckpointFileState.Ok ? cp.Data : null;
+            if (data0 is { Failure: null, Id: > 0 })
+            {
+                var stored = await db.Evidence.AsNoTracking().Where(x => x.Id == data0.Id).Select(x => x.Hash).FirstOrDefaultAsync(ct);
+                if (stored != data0.Hash)
+                {
+                    data0 = data0 with { Failure = new CheckpointFailure(data0.Id, data0.Hash, stored ?? "(no such record)", MismatchReason(stored), DateTime.UtcNow, Math.Max(last?.Id ?? 0, data0.Id)) };
+                    _checkpoint.Write(data0);
+                }
+            }
+
+            // Ids stay above the log, the checkpoint and everything issued since a failure: an id is never handed out twice.
+            var id = Math.Max(Math.Max(last?.Id ?? 0, data0?.Id ?? 0), data0?.Failure?.HighestIssuedId ?? 0) + 1;
             var rec = new EvidenceRecord
             {
-                Id = (last?.Id ?? 0) + 1,
+                Id = id,
                 TaskId = taskId,
                 Kind = kind,
                 Type = type,
@@ -68,11 +105,23 @@ public sealed class EvidenceService
             rec.Hash = ComputeHash(rec);
             db.Evidence.Add(rec);
             await db.SaveChangesAsync(ct);
+
+            // After the commit: the checkpoint follows the log, never leads it. A missing or unreadable file is not recreated or replaced.
+            if (data0 != null)
+            {
+                _checkpoint.Write(data0.Failure == null
+                    ? data0 with { Id = rec.Id, Hash = rec.Hash, Count = rec.Id, At = DateTime.UtcNow }
+                    : data0 with { Failure = data0.Failure with { HighestIssuedId = rec.Id } });
+            }
             _ = _events.PublishAsync("evidence", new { rec.Id, rec.TaskId, kind = rec.Kind.ToString(), rec.Type, rec.At });
             return rec;
         }
         finally { _lock.Release(); }
     }
+
+    private static string MismatchReason(string? stored) => stored == null
+        ? "the log has no record with the checkpoint's id (the newest records were removed)"
+        : "the record at the checkpoint's id has a different hash (it was rewritten, or the log was replaced)";
 
     public static string ComputeHash(EvidenceRecord r)
     {
@@ -81,22 +130,106 @@ public sealed class EvidenceService
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
     }
 
+    /// <summary>Walks the whole log and compares it with the checkpoint. Reads only: it creates, changes and latches nothing.</summary>
     public async Task<ChainCheck> VerifyChainAsync(CancellationToken ct = default)
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
+        var walk = await WalkAsync(db, ct);
+        var cp = await CompareWithCheckpointAsync(db, ct);
+        var ok = walk.Problems.Count == 0 && cp.Ok;
+        var reason = walk.Problems.Count > 0 ? walk.Problems[0].Reason : cp.Ok ? null : cp.Message;
+        return new ChainCheck(ok, walk.Records, walk.Problems.Count > 0 ? walk.Problems[0].Id : null, reason, cp, walk.Problems,
+            walk.Problems.Count > 0 ? walk.LaterConsistent : null);
+    }
+
+    /// <summary>The chain walk alone, then the log against an exported checkpoint instead of the local one. Reads only.</summary>
+    public async Task<ChainCheck> VerifyAgainstExportAsync(CheckpointData export, CancellationToken ct = default)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        var walk = await WalkAsync(db, ct);
+        CheckpointCheck cp;
+        if (export.Id == 0) cp = new("ok", "the export was taken of an empty log");
+        else
+        {
+            var stored = await db.Evidence.AsNoTracking().Where(x => x.Id == export.Id).Select(x => x.Hash).FirstOrDefaultAsync(ct);
+            cp = stored == export.Hash
+                ? new("ok", $"the log still holds record #{export.Id} exactly as it was exported", export.Id, export.Count, export.At)
+                : new("failed", stored == null
+                    ? $"the log has no record #{export.Id}, which the export has: records were removed, or this is a different log"
+                    : $"record #{export.Id} differs from the export: it was rewritten, or this is a different log", export.Id, export.Count, export.At);
+        }
+        var ok = walk.Problems.Count == 0 && cp.Ok;
+        return new ChainCheck(ok, walk.Records, walk.Problems.Count > 0 ? walk.Problems[0].Id : null,
+            walk.Problems.Count > 0 ? walk.Problems[0].Reason : cp.Ok ? null : cp.Message, cp, walk.Problems, walk.Problems.Count > 0 ? walk.LaterConsistent : null);
+    }
+
+    private sealed record Walk(long Records, List<ChainProblem> Problems, bool LaterConsistent);
+
+    private const int MaxProblems = 50;
+
+    private static async Task<Walk> WalkAsync(AutonomixDb db, CancellationToken ct)
+    {
         string prev = "";
         long expectedId = 1, count = 0;
+        var problems = new List<ChainProblem>();
+        var seenProblem = false;
+        var laterConsistent = true;
         await foreach (var r in db.Evidence.AsNoTracking().OrderBy(x => x.Id).AsAsyncEnumerable().WithCancellation(ct))
         {
             count++;
-            if (r.Id != expectedId) return new(false, count, r.Id, $"gap or reorder: expected id {expectedId}");
-            if (r.PrevHash != prev) return new(false, count, r.Id, "previous hash does not match");
-            if (r.Hash != ComputeHash(r)) return new(false, count, r.Id, "record content does not match its hash");
+            var thisProblem = false;
+            // A gap is reported and the walk goes on from this record: what comes after is checked too.
+            if (r.Id != expectedId) { Add(problems, r.Id, $"gap or reorder: expected id {expectedId}"); thisProblem = true; }
+            var broken = false;
+            if (r.PrevHash != prev) { Add(problems, r.Id, "previous hash does not match"); broken = true; }
+            if (r.Hash != ComputeHash(r)) { Add(problems, r.Id, "record content does not match its hash"); broken = true; }
+            if (seenProblem && broken) laterConsistent = false;
+            if (broken || thisProblem) seenProblem = true;
             prev = r.Hash;
-            expectedId++;
+            expectedId = r.Id + 1;
         }
-        return new(true, count, null, null);
+        return new Walk(count, problems, laterConsistent);
+
+        static void Add(List<ChainProblem> l, long id, string reason) { if (l.Count < MaxProblems) l.Add(new ChainProblem(id, reason)); }
     }
+
+    private async Task<CheckpointCheck> CompareWithCheckpointAsync(AutonomixDb db, CancellationToken ct)
+    {
+        var read = _checkpoint.Read();
+        long version;
+        try { version = (await db.Database.SqlQuery<long>($"SELECT user_version AS Value FROM pragma_user_version").ToListAsync(ct)).Single(); }
+        catch (Exception) { version = SchemaVersion.Current; }
+
+        switch (read.State)
+        {
+            case CheckpointFileState.Missing:
+                return version >= 2
+                    ? new("missing", "The evidence checkpoint file is missing, so the end of the log cannot be checked. It was deleted or moved. It is not recreated automatically.")
+                    : new("none", "This database has not been upgraded to the version that keeps a checkpoint.");
+            case CheckpointFileState.Unreadable:
+                return new("unreadable", $"The evidence checkpoint file cannot be read ({read.Error}), so the end of the log cannot be checked. It is left as it is.");
+        }
+
+        var cp = read.Data!;
+        if (cp.Failure is { } f)
+            return new("failed", $"The evidence log does not match its checkpoint: {f.Reason}. Expected record #{f.ExpectedId} with hash {Short(f.ExpectedHash)}; found {Short(f.Found)}. First seen {f.FirstSeen:u}. {Causes}", cp.Id, cp.Count, cp.At);
+
+        if (cp.Id > 0)
+        {
+            var stored = await db.Evidence.AsNoTracking().Where(x => x.Id == cp.Id).Select(x => x.Hash).FirstOrDefaultAsync(ct);
+            if (stored != cp.Hash)
+                return new("failed", $"The evidence log does not match its checkpoint: {MismatchReason(stored)}. Expected record #{cp.Id} with hash {Short(cp.Hash)}; found {Short(stored ?? "(no such record)")}. {Causes}", cp.Id, cp.Count, cp.At);
+        }
+        if (_checkpoint.WriteFailed is { } wf)
+            return new("writeFailed", $"The checkpoint could not be written the last time ({wf}). The record was stored; the checkpoint is behind the log, which is allowed. It catches up on the next write.", cp.Id, cp.Count, cp.At);
+        if (cp.Baseline)
+            return new("baseline", "The log matches its checkpoint. The checkpoint was first taken when this database was upgraded, so records removed before then cannot be ruled out.", cp.Id, cp.Count, cp.At);
+        return new("ok", "The log matches its checkpoint.", cp.Id, cp.Count, cp.At);
+    }
+
+    private const string Causes = "Records were removed or rewritten, or the database was replaced. A power loss on a disk that reordered writes can look the same, because the checkpoint is written after the database commit.";
+
+    private static string Short(string h) => h.Length > 12 ? h[..12] + "…" : h;
 
     public async Task<List<EvidenceRecord>> ListAsync(string? taskId, int take, long? beforeId = null, CancellationToken ct = default)
     {
