@@ -14,7 +14,7 @@ Settings was read-only (`GET /api/settings`). `AllowedRepositoryRoots` came from
 
 ## Results
 Commands (dotnet needs the sandbox off on /Volumes/External):
-`dotnet test tests/Autonomix.Tests --artifacts-path <scratch>` → **Passed 690, Failed 0** (includes the whole earlier suite, Docker tests too).
+`dotnet test tests/Autonomix.Tests --artifacts-path <scratch>` → **Passed 694, Failed 0** (690 before the code-review fixes) (includes the whole earlier suite, Docker tests too).
 New tests: `OwnerSettingsTests.cs` (authorization, persistence/restart, invalid, failed save, concurrency, override, evidence, damaged file, path security) and `WorkspaceManagerTests.cs` (isolation, baseline, source unchanged, no overwrite, worktree confinement, cleanup).
 `cd web && npm run build` (tsc + vite) passes. `npm test` (web) cannot run here: Node 20 cannot load `.ts` test files; it fails identically on `map.test.ts`, which this change does not touch. NOT VERIFIED.
 End-to-end: the real app was started on a temporary data folder and driven through the UI in Chrome (save roots, confirm, restart banner, check and register a disposable stand-in source). Source HEAD and status unchanged, clone at the same commit with no remote, evidence holds `owner_config.changed` and `project_registered_from_source`.
@@ -50,3 +50,6 @@ End-to-end: the real app was started on a temporary data folder and driven throu
 1. Settings → Repository access: keep `/Volumes/External/Autonomix/data/repos`; Workspace: default root the same, Disposable Clone, Controlled Development. Save only if you change something, then restart.
 2. Register a project: name `ThaiLabHub.LIMS`, source `/Volumes/External/Workspace/ThaiLabHub.LIMS`, pick a verification profile, write roots (for example `src, tests`). Press **Check**, read every step, tick the confirmation, press **Create clone and register**.
 3. The source must stay outside `data/repos`. Commit or stash work in the source first: only commits are cloned.
+
+## Code review of PR #31 (fixed in the follow-up commit)
+Eight findings, all fixed: partial registration now reported as `registered-incomplete` (clone kept, duplicate project refused); changes compared by real location; cleanup catches `UnauthorizedAccessException`; a failed clone leaves no folder; existing-clone check also requires the base branch, HEAD at the baseline and rejects relative remotes to the source; workspace path removed from the read-scope `/api/settings`; write roots are now suggestions pre-filled on the Developer page (no longer described as "permitted"); no hard-coded project name. Tests added for each.

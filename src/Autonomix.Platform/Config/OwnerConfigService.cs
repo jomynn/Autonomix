@@ -188,7 +188,7 @@ public sealed class OwnerConfigService
             else errors.Add("the default workspace root is required");
         }
 
-        var changes = Diff(p);
+        var changes = Diff(p, roots, ws);
         var valid = errors.Count == 0 && roots.All(r => r.Valid) && (ws?.Valid ?? true);
         _lastValidatedAt = DateTime.UtcNow; _lastValidationOk = valid;
         return new ValidationReport(valid, roots, ws, errors, warnings, changes);
@@ -200,16 +200,22 @@ public sealed class OwnerConfigService
             errors.Add($"{key} is set by an environment variable or command-line argument; it cannot be changed here");
     }
 
-    private List<ConfigChange> Diff(ConfigProposal p)
+    private static string Canon(string s) => string.IsNullOrWhiteSpace(s) || !s.StartsWith('/') ? s : PathGuard.Canonicalize(s).TrimEnd('/');
+    private static List<string> Canon(IEnumerable<string> l) => l.Select(Canon).ToList();
+
+    /// <summary>Changes are compared by real location, so a trailing slash or a symlinked parent is not a change.</summary>
+    private List<ConfigChange> Diff(ConfigProposal p, List<PathReport> rootReports, PathReport? wsReport)
     {
         var list = new List<ConfigChange>();
         var cur = Snapshot();
         var before = cur.AllowedRepositoryRoots ?? _opts.AllowedRepositoryRoots;
-        if (p.AllowedRepositoryRoots != null && !SameList(before, p.AllowedRepositoryRoots)) list.Add(new(OwnerConfigState.KeyRoots, before, p.AllowedRepositoryRoots));
+        var afterRoots = p.AllowedRepositoryRoots == null ? null : rootReports.Select(r => r.Canonical ?? r.Input).ToList();
+        if (afterRoots != null && !SameList(Canon(before), afterRoots)) list.Add(new(OwnerConfigState.KeyRoots, before, afterRoots));
         if (p.Workspace is { } w)
         {
             var b = cur.Workspace ?? _opts.Workspace;
-            if (b.DefaultRoot != w.DefaultRoot) list.Add(new(OwnerConfigState.KeyDefaultRoot, b.DefaultRoot, w.DefaultRoot));
+            var wsAfter = wsReport?.Canonical ?? w.DefaultRoot;
+            if (Canon(b.DefaultRoot) != wsAfter) list.Add(new(OwnerConfigState.KeyDefaultRoot, b.DefaultRoot, wsAfter));
             if (b.Strategy != w.Strategy) list.Add(new(OwnerConfigState.KeyStrategy, b.Strategy, w.Strategy));
             if (b.ExecutionMode != w.ExecutionMode) list.Add(new(OwnerConfigState.KeyMode, b.ExecutionMode, w.ExecutionMode));
         }
@@ -302,8 +308,8 @@ public sealed class OwnerConfigService
         var f = Snapshot();
         return key switch
         {
-            OwnerConfigState.KeyRoots => f.AllowedRepositoryRoots != null && !SameList(f.AllowedRepositoryRoots, _state.StartupRoots),
-            OwnerConfigState.KeyDefaultRoot => f.Workspace != null && f.Workspace.DefaultRoot.Length > 0 && f.Workspace.DefaultRoot != _state.StartupWorkspace.DefaultRoot,
+            OwnerConfigState.KeyRoots => f.AllowedRepositoryRoots != null && !SameList(Canon(f.AllowedRepositoryRoots), Canon(_state.StartupRoots)),
+            OwnerConfigState.KeyDefaultRoot => f.Workspace != null && f.Workspace.DefaultRoot.Length > 0 && Canon(f.Workspace.DefaultRoot) != Canon(_state.StartupWorkspace.DefaultRoot),
             OwnerConfigState.KeyStrategy => f.Workspace != null && f.Workspace.Strategy != _state.StartupWorkspace.Strategy,
             OwnerConfigState.KeyMode => f.Workspace != null && f.Workspace.ExecutionMode != _state.StartupWorkspace.ExecutionMode,
             _ => false,

@@ -118,7 +118,7 @@ public sealed partial class WorkspaceManager
             if (!r.UseExistingClone) { Fail("Clone", $"{clone} already exists. It is never overwritten; choose another project name or confirm that the existing clone should be used."); return Stop(); }
             var why = await CheckExistingCloneAsync(clone, source, branch, baseline, ct);
             if (why != null) { Fail("Existing clone", why); return Stop(); }
-            Pass("Existing clone", "is a separate repository inside an allowed root, clean, at the baseline, with no link to the source");
+            Pass("Existing clone", "is a separate repository inside an allowed root, clean, on the base branch at the baseline, with no remote pointing at the source");
         }
         else steps.Add(new("Clone", "pass", $"will be created at {clone} (not yet created)"));
 
@@ -127,6 +127,7 @@ public sealed partial class WorkspaceManager
 
         // 6. act
         var created = false;
+        string? projectId = null;
         try
         {
             if (!cloneExists)
@@ -137,7 +138,7 @@ public sealed partial class WorkspaceManager
             }
             var why = await CheckExistingCloneAsync(clone, source, branch, baseline, ct);
             if (why != null) throw new GitException(why);
-            Pass("Clone verified", $"inside an allowed root, distinct from the source, HEAD and '{branch}' at {baseline[..12]}, no remote, no shared object store");
+            Pass("Clone verified", $"inside an allowed root, distinct from the source, HEAD and '{branch}' at {baseline[..12]}, no remote to the source, no shared object store");
 
             var after = await _git.FingerprintAsync(source, ct);
             if (after != before) throw new GitException("the source repository changed during registration; this must never happen");
@@ -149,7 +150,10 @@ public sealed partial class WorkspaceManager
                 throw new GitException("the source lies where agents can write");
             Pass("Source not writable by agents", "agents write only inside a work item's worktree (below the data folder, made from the clone); the source is outside every folder their tools can reach");
 
+            if ((await _work.ListProjectsAsync(ct)).Any(x => PathRules.Same(PathGuard.Canonicalize(x.RepoPath), canClone)))
+                throw new GitException("a project already uses this clone");
             var project = await _work.CreateProjectAsync(r.Name.Trim(), canClone, branch, r.VerifyProfile!, ct);
+            projectId = project.Id;
             Pass("Project registered", $"repository {canClone}, base '{branch}'");
             await _config.RecordProjectSourceAsync(new ProjectSource
             {
@@ -160,8 +164,14 @@ public sealed partial class WorkspaceManager
                 new { project.Id, project.Name, source, clone = canClone, branch, baseline, strategy = WorkspaceOptions.DisposableClone, createdClone = created, writeRoots }, ct);
             return new(true, "registered", steps, source, canClone, branch, baseline, true, project.Id);
         }
-        catch (Exception e) when (e is GitException or WorkItemException)
+        catch (Exception e) when (e is GitException or WorkItemException or IOException or UnauthorizedAccessException or Microsoft.EntityFrameworkCore.DbUpdateException)
         {
+            if (projectId != null)
+            {
+                // The project exists and uses this clone, so the clone stays. Say exactly what is missing.
+                steps.Add(new("Record", "fail", "the project is registered, but its source record or evidence entry could not be written: " + e.Message + ". Check the data folder, then look at the project under Developer."));
+                return new(false, "registered-incomplete", steps, source, clone, branch, baseline, true, projectId);
+            }
             if (created) TryRemoveOwnClone(clone, wsRoot, source);
             steps.Add(new("Registration", "fail", e.Message));
             return new(false, "failed", steps, source, clone, branch, baseline, cloneExists, null);
@@ -179,9 +189,12 @@ public sealed partial class WorkspaceManager
             foreach (var url in await _git.RemoteUrlsAsync(canon, ct))
             {
                 var u = url.StartsWith("file://") ? url[7..] : url;
-                if (u.StartsWith('/') && (PathRules.Same(PathGuard.Canonicalize(u), source))) return "the clone has the source as a remote";
+                var local = u.StartsWith('/') || u.StartsWith("./") || u.StartsWith("../") || (!u.Contains("://") && !u.Contains(':'));   // a path, not a network address
+                if (local && PathRules.Same(PathGuard.Canonicalize(u.StartsWith('/') ? u : Path.Combine(canon, u)), source)) return "the clone has the source as a remote";
             }
             if ((await _git.UncommittedAsync(canon, ct)).Length > 0) return "the clone has uncommitted changes";
+            if (await _git.CurrentBranchAsync(canon, ct) != branch) return $"the clone is not on branch '{branch}'";
+            if (await _git.HeadAsync(canon, ct) != baseline) return $"HEAD in the clone is not at the baseline commit {baseline[..12]}";
             if (await _git.ResolveCommitAsync(canon, branch, ct) != baseline) return $"branch '{branch}' in the clone is not at the baseline commit {baseline[..12]}";
             return null;
         }
@@ -196,6 +209,6 @@ public sealed partial class WorkspaceManager
             var c = PathGuard.Canonicalize(clone);
             if (PathRules.Inside(wsRoot, c) && !PathRules.Same(c, wsRoot) && !PathRules.Inside(c, source) && !PathRules.Inside(source, c)) Directory.Delete(c, true);
         }
-        catch (IOException) { /* left for the Owner to remove */ }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* left for the Owner to remove */ }
     }
 }

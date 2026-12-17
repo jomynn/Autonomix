@@ -155,8 +155,10 @@ type Step = { name: string; status: string; detail: string };
 type Reg = { ok: boolean; outcome: string; steps: Step[]; clonePath?: string };
 
 /** Registers a project from a source repository. The source is only read; a separate disposable clone becomes the project's repository. */
-export function ProjectRegistration({ profiles, defaultRoot }: { profiles: string[]; defaultRoot: string }) {
-  const [f, setF] = useState({ name: "ThaiLabHub.LIMS", sourcePath: "", workspaceRoot: "", baseBranch: "", baselineCommit: "", verifyProfile: profiles[0] ?? "", writeRoots: "", useExistingClone: false });
+export function ProjectRegistration({ profiles }: { profiles: string[] }) {
+  const { data: cfg } = useLoad(() => get("/settings/configuration"), []);
+  const defaultRoot: string = cfg?.fields.workspaceDefaultRoot.effective ?? "";
+  const [f, setF] = useState({ name: "", sourcePath: "", workspaceRoot: "", baseBranch: "", baselineCommit: "", verifyProfile: profiles[0] ?? "", writeRoots: "", useExistingClone: false });
   const [rep, setRep] = useState<Reg | null>(null);
   const [ok, setOk] = useState(false);
   const [err, setErr] = useState<unknown>(null);
@@ -170,20 +172,21 @@ export function ProjectRegistration({ profiles, defaultRoot }: { profiles: strin
     <h3>Register a project from a source repository</h3>
     <div className="card">
       <div className="dim">The source repository is a reference only. Autonomix reads it to make a separate disposable clone inside the workspace root, and registers the clone. The source is never registered, never writable by an agent, and never changed. An existing clone is never overwritten. Uncommitted changes in the source are not copied.</div>
-      <div className="row gap"><label className="grow">Project name<br /><input style={{ width: "100%" }} value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
+      <div className="row gap"><label className="grow">Project name<br /><input style={{ width: "100%" }} placeholder="Project name (also the clone folder name)" value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
         <label>Verification profile<br /><select value={f.verifyProfile} onChange={(e) => set("verifyProfile", e.target.value)}>{profiles.map((p) => <option key={p}>{p}</option>)}</select></label></div>
-      <label>Source repository path<br /><input className="mono" style={{ width: "100%" }} placeholder="/Volumes/External/Workspace/ThaiLabHub.LIMS" value={f.sourcePath} onChange={(e) => set("sourcePath", e.target.value)} /></label>
+      <label>Source repository path<br /><input className="mono" style={{ width: "100%" }} placeholder="/absolute/path/to/the/source/repository" value={f.sourcePath} onChange={(e) => set("sourcePath", e.target.value)} /></label>
       <label>Workspace root<br /><input className="mono" style={{ width: "100%" }} placeholder={defaultRoot} value={f.workspaceRoot} onChange={(e) => set("workspaceRoot", e.target.value)} /></label>
       <div className="dim">Empty: the default workspace root in force now. It must be inside an allowed repository root that is already active (not one saved and awaiting restart).</div>
       <div className="row gap"><label>Base branch<br /><input placeholder="current branch" value={f.baseBranch} onChange={(e) => set("baseBranch", e.target.value)} /></label>
         <label className="grow">Baseline commit<br /><input className="mono" style={{ width: "100%" }} placeholder="empty: tip of the base branch" value={f.baselineCommit} onChange={(e) => set("baselineCommit", e.target.value)} /></label></div>
-      <label>Default permitted write roots (comma separated, relative to the repository)<br /><input className="mono" style={{ width: "100%" }} placeholder="src, tests" value={f.writeRoots} onChange={(e) => set("writeRoots", e.target.value)} /></label>
+      <label>Default write roots to suggest for new work items (comma separated, relative to the repository)<br /><input className="mono" style={{ width: "100%" }} placeholder="src, tests" value={f.writeRoots} onChange={(e) => set("writeRoots", e.target.value)} /></label>
       <label className="row gap"><input type="checkbox" checked={f.useExistingClone} onChange={(e) => set("useExistingClone", e.target.checked)} /> Use the clone that already exists at that location, if it is isolated and at the baseline</label>
       <Err e={err} />
       {rep && <div className="gap">{rep.steps.map((s, i) => <div key={i} className={s.status === "fail" ? "bad" : s.status === "warn" ? "" : "ok"}>{s.status === "pass" ? "✓" : s.status === "warn" ? "⚠" : "✗"} <b>{s.name}</b> <span className="dim">{s.detail}</span></div>)}
+        {rep.outcome === "registered-incomplete" && <div className="err">Registered, but not fully recorded; see the failed step.</div>}
         {rep.outcome === "registered" && <div className="banner" role="status">Registered. The project now uses the clone <span className="mono">{rep.clonePath}</span>; find it under Developer.</div>}</div>}
       <div className="row gap">
-        <button className="btn ghost" disabled={busy || !f.sourcePath} onClick={() => act(async () => { const r = await post("/settings/projects/prepare", req(false)); setRep(r); setOk(false); })}>Check</button>
+        <button className="btn ghost" disabled={busy || !f.sourcePath || !f.name.trim()} onClick={() => act(async () => { const r = await post("/settings/projects/prepare", req(false)); setRep(r); setOk(false); })}>Check</button>
         <label className="row"><input type="checkbox" checked={ok && rep?.outcome === "ready"} disabled={!(rep?.ok && rep.outcome === "ready")} onChange={(e) => setOk(e.target.checked)} /> I confirm: create the clone and register it</label>
         <button className="btn" disabled={busy || !(ok && rep?.outcome === "ready")} onClick={() => act(async () => { setRep(await post("/settings/projects/register", req(true))); setOk(false); })}>Create clone and register</button>
       </div>

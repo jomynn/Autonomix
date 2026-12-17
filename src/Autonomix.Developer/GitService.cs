@@ -151,13 +151,13 @@ public sealed partial class GitService
         if (!Regex.IsMatch(sha, "^[0-9a-f]{40,64}$")) throw new GitException("invalid commit id");
         if (Directory.Exists(dest) || File.Exists(dest)) throw new GitException("the clone folder already exists; it is never overwritten");
         var parent = Path.GetDirectoryName(dest)!;
-        await OkAsync(parent, ["-c", "protocol.file.allow=always", "clone", "--no-checkout", "--no-hardlinks", "--template=", "--quiet", "--", source, dest], ct: ct);
         try
         {
+            await OkAsync(parent, ["-c", "protocol.file.allow=always", "clone", "--no-checkout", "--no-hardlinks", "--template=", "--quiet", "--", source, dest], ct: ct);
             await OkAsync(dest, ["remote", "remove", "origin"], ct: ct);
             await OkAsync(dest, ["checkout", "-q", "-B", branch, sha], ct: ct);
         }
-        catch { try { Directory.Delete(dest, true); } catch { /* a half-made clone of our own making */ } throw; }
+        catch { try { if (Directory.Exists(dest)) Directory.Delete(dest, true); } catch { /* a half-made clone of our own making */ } throw; }
     }
 
     public async Task AddWorktreeAsync(string repo, string branch, string dir, string baseSha, CancellationToken ct = default)

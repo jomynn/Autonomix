@@ -25,7 +25,7 @@ export function Settings() {
         ))}
         <div className="card"><b>Detected on this computer</b>{detected?.length ? detected.map((d: any) => <div key={d.name} className="mono">{d.name} · {d.baseUrl} · {d.models.length} models</div>) : <div className="dim">LM Studio, llama.cpp and vLLM not found on their default ports.</div>}</div>
         <OwnerConfig />
-        <ProjectRegistration profiles={data.runProfiles.map((p: any) => p.id)} defaultRoot={data.workspace?.defaultRoot ?? ""} />
+        <ProjectRegistration profiles={data.runProfiles.map((p: any) => p.id)} />
         <h3>Run profiles</h3>
         {data.runProfiles.map((p: any) => (
           <div className="card" key={p.id}><b>{p.id}</b> <span className="dim">{p.description}</span>

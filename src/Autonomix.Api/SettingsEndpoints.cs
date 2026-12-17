@@ -43,7 +43,7 @@ public static class SettingsEndpoints
         g.MapPost("/projects/register", async (ProjectRegistrationRequest r, WorkspaceManager m, CancellationToken ct) =>
         {
             var rep = await m.RegisterAsync(r, ct);
-            return Results.Json(rep, statusCode: rep.Outcome switch { "registered" => 200, "confirmation-required" => 409, _ => 422 });
+            return Results.Json(rep, statusCode: rep.Outcome switch { "registered" => 200, "confirmation-required" => 409, "registered-incomplete" => 500, _ => 422 });
         });
     }
 

@@ -327,6 +327,28 @@ public class OwnerSettingsConfigurationTests
     }
 }
 
+public class OwnerSettingsReviewFixTests
+{
+    [Fact]
+    public async Task A_trailing_slash_is_not_a_change_and_the_workspace_path_is_not_in_the_token_readable_view()
+    {
+        await using var a = await new OwnerApp().StartAsync();
+        using var c = a.Client();
+        var r = a.Dir("slash-root");
+        var (st, body) = await OwnerApp.PutAsync(c, a.Proposal(0, [r], r));
+        Assert.Equal(HttpStatusCode.OK, st);
+        (st, body) = await OwnerApp.PutAsync(c, a.Proposal(1, [r + "/"], r + "/"));
+        Assert.Equal("unchanged", body.GetProperty("status").GetString());
+        Assert.Equal(1, (await a.ConfigAsync()).GetProperty("revision").GetInt32());
+
+        var res = await c.PostAsJsonAsync("/api/access-tokens", new { name = "r", scopes = new[] { AccessScopes.Read }, expiresInDays = 1 });
+        var secret = JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.GetProperty("secret").GetString()!;
+        using var pat = a.Client(secret);
+        var settings = JsonDocument.Parse(await pat.GetStringAsync("/api/settings")).RootElement;
+        Assert.False(settings.TryGetProperty("workspace", out _));
+    }
+}
+
 public class OwnerSettingsPathSecurityTests
 {
     private static OwnerApp NewApp() => new();

@@ -314,4 +314,46 @@ public sealed class WorkspaceManagerTests : IDisposable
         WorkspaceManager.TryRemoveOwnClone(mine, wsRoot, src);
         Assert.False(Directory.Exists(mine));
     }
+
+    [Fact]
+    public async Task An_existing_clone_on_another_branch_or_with_a_relative_remote_to_the_source_is_refused()
+    {
+        var src = await SourceRepoAsync();
+        var a = await Manager.RegisterAsync(Req(src, name: "one"));
+        Assert.True(a.Ok);
+        await RepoFixture.GitAsync(a.ClonePath!, "checkout", "-q", "-b", "other");
+        var r1 = await Manager.RegisterAsync(Req(src, name: "one", useExisting: true));
+        Assert.False(r1.Ok); Assert.Contains("not on branch", r1.Steps.Last().Detail);
+
+        var clone = Path.Combine(Repos, "rel");
+        await RepoFixture.GitAsync(Repos, "-c", "protocol.file.allow=always", "clone", "-q", src, clone);
+        await RepoFixture.GitAsync(clone, "remote", "set-url", "origin", Path.GetRelativePath(clone, src));
+        var r2 = await Manager.RegisterAsync(Req(src, name: "rel", useExisting: true));
+        Assert.False(r2.Ok); Assert.Contains("remote", r2.Steps.Last().Detail);
+    }
+
+    [Fact]
+    public async Task When_recording_fails_after_the_project_exists_the_result_says_so_and_the_clone_stays()
+    {
+        var src = await SourceRepoAsync();
+        Directory.CreateDirectory(Path.Combine(_h.DataDir, OwnerConfigStore.FileName));      // the Owner file cannot be written
+        var rep = await Manager.RegisterAsync(Req(src));
+        Assert.False(rep.Ok);
+        Assert.Equal("registered-incomplete", rep.Outcome);
+        Assert.NotNull(rep.ProjectId);
+        Assert.True(Directory.Exists(rep.ClonePath));
+        Assert.Contains(rep.Steps, x => x.Name == "Record" && x.Status == "fail");
+        var again = await Manager.RegisterAsync(Req(src, useExisting: true));                 // no second project for the same clone
+        Assert.False(again.Ok);
+        Assert.Single(await _h.Get<WorkItemService>().ListProjectsAsync());
+    }
+
+    [Fact]
+    public async Task A_failed_clone_leaves_no_folder_behind()
+    {
+        var src = await SourceRepoAsync();
+        var dest = Path.Combine(Repos, "broken");
+        await Assert.ThrowsAsync<GitException>(() => _h.Get<GitService>().CloneAsync(src, dest, "main", new string('a', 40)));   // checkout of an unknown commit fails
+        Assert.False(Directory.Exists(dest));
+    }
 }
