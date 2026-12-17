@@ -76,6 +76,9 @@ public static class Security
         if (p.StartsWith("/api/access-tokens", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/provider-keys", StringComparison.OrdinalIgnoreCase)) return null;
         // Kickoff documents may be confidential and are sent to the cloud providers the Owner allowed for document review: Owner only, even to read.
         if (p.Equals("/api/kickoff", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/kickoff/", StringComparison.OrdinalIgnoreCase)) return null;
+        // Owner configuration and project registration: Owner only, even to read (paths, validation results and change history).
+        if (p.Equals("/api/settings/configuration", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/settings/configuration/", StringComparison.OrdinalIgnoreCase)
+            || p.Equals("/api/settings/projects", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/settings/projects/", StringComparison.OrdinalIgnoreCase)) return null;
         if (path.StartsWithSegments("/hub")) return AccessScopes.Read;                 // live events (negotiate is a POST)
         if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) return AccessScopes.Read;
         if (!HttpMethods.IsPost(method)) return null;

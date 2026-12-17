@@ -17,6 +17,7 @@ export function Developer({ live, route }: { live: Live; route: Route }) {
   const sel = sub && sub !== "new" ? sub : null;
   const setSel = (id: string | null) => navigate(href("Developer", [id]));
   const [p, setP] = useState({ name: "", repoPath: "", baseRef: "main", verifyProfile: "" });
+  const cfg = useLoad(() => get("/settings/configuration").catch(() => null), []);
   const [w, setW] = useState({ projectId: "", title: "", prompt: "", writeRoots: "src", developerAgentId: "", reviewerAgentId: "", teamId: "" });
   const act = useAction();
   const [addingProject, setAddingProject] = useState(false);
@@ -71,7 +72,7 @@ export function Developer({ live, route }: { live: Live; route: Route }) {
                 await items.reload(); setSel(wi.id);
               })}>Create</button></>}>
           <Err e={act.error} />
-          <div className="row"><select value={w.projectId} onChange={(e) => setW({ ...w, projectId: e.target.value })}><option value="">project…</option>{(projects.data ?? []).map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+          <div className="row"><select value={w.projectId} onChange={(e) => { const src = cfg.data?.projectSources?.find((s: any) => s.projectId === e.target.value); setW({ ...w, projectId: e.target.value, writeRoots: src?.writeRoots?.length ? src.writeRoots.join(", ") : w.writeRoots }); }}><option value="">project…</option>{(projects.data ?? []).map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
             <input ref={titleBox} className="grow" placeholder="title" value={w.title} onChange={(e) => setW({ ...w, title: e.target.value })} /></div>
           <textarea className="gap" placeholder="What should change? Be specific." value={w.prompt} onChange={(e) => setW({ ...w, prompt: e.target.value })} />
           <div className="row gap">
