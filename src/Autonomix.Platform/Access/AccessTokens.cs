@@ -121,6 +121,15 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
 
     private readonly SemaphoreSlim _revoke = new(1, 1);
 
+    /// <summary>True when this process refuses the token because a revocation was started on it (see <see cref="_blocked"/>). The database stays the durable state.</summary>
+    public bool IsBlocked(string id) => _blocked.ContainsKey(id);
+
+    /// <summary>
+    /// Raised with the token id as soon as this process starts refusing a token, before the revocation is stored, so open live connections of that token
+    /// can be closed at once (fail closed, also when the store then fails). Handlers must not throw; one that does cannot stop the revocation.
+    /// </summary>
+    public event Action<string>? Revoking;
+
     public const string RevokedType = "access_token.revoked";
 
     /// <summary>
@@ -141,6 +150,7 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
             await using var db = await factory.CreateDbContextAsync(ct);
             var t = await db.Set<AccessToken>().FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FileNotFoundException();
             _blocked[t.Id] = 0;                                       // (1) the safe direction first
+            try { Revoking?.Invoke(t.Id); } catch { /* closing live connections is best effort here; delivery is also checked per event */ }
 
             var already = t.RevokedAt != null;
             if (!already)

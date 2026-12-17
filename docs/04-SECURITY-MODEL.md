@@ -171,7 +171,7 @@ token and key management can never be done with a token, so a script cannot appr
 and every non-GET use are recorded as evidence (with the token id and name, never the secret). Reads update "last used" at most once a minute.
 The UI sign-in refuses an access token. *Tested:* the scope map (including case and `..` tricks), read vs write scopes, owner-only routes, revoked,
 expired and altered tokens, the 10-token cap, the secret absent from lists and evidence.
-**Revocation is durable** (Owner decision `durable`): the revoke is stored in the database before it is reported as done, so a revoked token stays revoked after a restart, and it does not depend on the evidence record. If it cannot be stored the Owner is told it was NOT completed and the token is refused by the running program only; a token whose stored state cannot be read is refused (HTTP 503). Open SignalR connections are not re-checked after a revoke. Details and tests: docs/20 "M1-R4".
+**Revocation is durable** (Owner decision `durable`): the revoke is stored in the database before it is reported as done, so a revoked token stays revoked after a restart, and it does not depend on the evidence record. If it cannot be stored the Owner is told it was NOT completed and the token is refused by the running program only; a token whose stored state cannot be read is refused (HTTP 503). A revoke also closes every open live-event (SignalR) connection of that token and stops events going to it; new connections are refused. Details and tests: docs/20 "M1-R4" and "M1-R5-FIX-01".
 
 **Limits:** tokens work on loopback only, like everything else; a token is a bearer secret, so anything that can read it can use it until it expires or is revoked.
 

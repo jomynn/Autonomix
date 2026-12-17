@@ -7,6 +7,7 @@ using Autonomix.Platform;
 using Autonomix.Platform.Agents;
 using Autonomix.Platform.Config;
 using Autonomix.Platform.Evidence;
+using Autonomix.Platform.AccessTokens;
 using Autonomix.Platform.Persistence;
 using Autonomix.Platform.Providers;
 using Microsoft.AspNetCore.SignalR;
@@ -16,12 +17,60 @@ using Microsoft.Extensions.Options;
 
 namespace Autonomix.Api;
 
-public sealed class EventsHub : Hub;
-
-/// <summary>Pushes platform events to the Owner's browser. Payloads come from services that already redact.</summary>
-public sealed class HubEventPublisher(IHubContext<EventsHub> hub) : IEventPublisher
+/// <summary>
+/// The live-event hub. It has no methods a client can call; clients only receive events. Each connection is registered with the access token it was
+/// authenticated with (none for the Owner), so a revocation can close every connection of that token.
+/// </summary>
+public sealed class EventsHub(HubConnections connections) : Hub
 {
-    public Task PublishAsync(string name, object payload) => hub.Clients.All.SendAsync(name, payload);
+    public override Task OnConnectedAsync() { connections.Add(Context); return base.OnConnectedAsync(); }
+    public override Task OnDisconnectedAsync(Exception? exception) { connections.Remove(Context.ConnectionId); return base.OnDisconnectedAsync(exception); }
+}
+
+/// <summary>
+/// Which hub connection belongs to which access token. Not a second source of truth for revocation: the durable state is AccessToken.RevokedAt and
+/// <see cref="AccessTokenService"/> decides; this only (1) closes the connections of a token when its revocation starts, and (2) leaves them out of
+/// event delivery while the close is still in flight. Only connection ids and token ids are kept, never a secret or hash.
+/// </summary>
+public sealed class HubConnections
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string? TokenId, HubCallerContext Context)> _connections = new();
+    private readonly IServiceProvider _services;
+    private AccessTokenService? _tokensCache;
+
+    // Resolved on first use: the token service needs the evidence service, which needs the event publisher, which needs this class.
+    public HubConnections(IServiceProvider services) => _services = services;
+    private AccessTokenService _tokens => _tokensCache ??= _services.GetRequiredService<AccessTokenService>();
+
+    /// <summary>Called once when the program is built: closes a token's connections the moment its revocation starts.</summary>
+    public void Attach() => _tokens.Revoking += Terminate;
+
+    public void Add(HubCallerContext context)
+    {
+        var tokenId = (context.GetHttpContext()?.Items["accessToken"] as AccessToken)?.Id;
+        _connections[context.ConnectionId] = (tokenId, context);
+        if (tokenId != null && _tokens.IsBlocked(tokenId)) context.Abort();      // revoked while it was connecting
+    }
+
+    public void Remove(string connectionId) => _connections.TryRemove(connectionId, out _);
+
+    public int CountFor(string tokenId) => _connections.Values.Count(c => c.TokenId == tokenId);
+
+    public void Terminate(string tokenId)
+    {
+        foreach (var c in _connections.Values.Where(c => c.TokenId == tokenId))
+            try { c.Context.Abort(); } catch { }
+    }
+
+    /// <summary>Connections that may receive events now: the Owner's and those of tokens that are not being revoked.</summary>
+    public IReadOnlyList<string> Deliverable() =>
+        _connections.Where(c => c.Value.TokenId == null || !_tokens.IsBlocked(c.Value.TokenId)).Select(c => c.Key).ToList();
+}
+
+/// <summary>Pushes platform events to the Owner's browser and live access-token clients. Payloads come from services that already redact.</summary>
+public sealed class HubEventPublisher(IHubContext<EventsHub> hub, HubConnections connections) : IEventPublisher
+{
+    public Task PublishAsync(string name, object payload) => hub.Clients.Clients(connections.Deliverable()).SendAsync(name, payload);
 }
 
 public static class ApiApp
@@ -74,6 +123,7 @@ public static class ApiApp
                 o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
             });
             builder.Services.AddSignalR().AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+            builder.Services.AddSingleton<HubConnections>();
             builder.Services.AddSingleton<IEventPublisher, HubEventPublisher>();
 
             var registry = new ModelRegistry();
@@ -86,6 +136,7 @@ public static class ApiApp
             services?.Invoke(builder.Services);
 
             var app = builder.Build();
+            app.Services.GetRequiredService<HubConnections>().Attach();
             Security.Use(app);
             Endpoints.Map(app);
             SettingsEndpoints.Map(app);

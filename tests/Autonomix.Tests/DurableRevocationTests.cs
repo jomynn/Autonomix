@@ -252,7 +252,8 @@ public class DurableRevocationApiTests : IClassFixture<ApiFixture>
                     if (r.State == TokenAuthState.Valid) { Interlocked.Increment(ref valid); if (startedAfterAck) Interlocked.Increment(ref violations); }
                 }
             })).ToArray();
-            await Task.Delay(30);
+            var until = DateTime.UtcNow.AddSeconds(15);                                        // revoke only once validators are really running (a loaded machine may be slow)
+            while (Volatile.Read(ref valid) < 20 && DateTime.UtcNow < until) await Task.Delay(5);
             var result = await svc.RevokeAsync(id);                                            // test 9
             Volatile.Write(ref acked, true);
             await Task.Delay(60);

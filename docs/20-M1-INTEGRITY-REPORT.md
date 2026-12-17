@@ -424,7 +424,24 @@ Repeated revoke is idempotent: the stored time does not move and the record is w
 **Tests**, `DurableRevocationTests.cs` (12 methods; the old atomic test was rewritten to the new rule). They read the stored state from the database file, and the restart tests run the real program as a child process, kill it, and start it again. Mapping to the work order: 1, 2, 3, 11 in `A_revoked_token_is_refused_at_once_stays_refused_after_the_program_is_killed_and_restarted...`; 4 and 5 in `An_expired_token...scopes_are_enforced...`; 6 in `When_the_revocation_cannot_be_stored...` (SQL trigger on `RevokedAt`; a new service instance stands in for a restart and, honestly, accepts the token again); 7 in `A_revocation_stays_stored_when_its_evidence_record_fails...` and the rewritten `PermissionAtomicityTests` case; 8 in the 5-case theory (blob and garbage in `ScopesJson`, `RevokedAt`, `ExpiresAt`); 9 in `No_validation_that_starts_after...` (8 rounds, 8 concurrent validators); 10 in `Revoking_twice...` and the restart test; 12 in `No_token_secret_or_hash...`. These tests were not run against the old code (the old code has no `AuthenticateAsync`, so they do not compile there): "failed first" is not claimed.
 
 **Limits, stated.**
-- A running SignalR hub connection is authenticated once, when it connects, and is not re-checked after a revoke. It lasts until it disconnects. New connections and every `/api` and `/mcp` request are refused at once.
+- Live SignalR connections (R5-01, fixed): see the next section. Before that fix an open hub connection survived a revoke.
 - Restoring the database from a copy made before a revoke brings the token back (`RevokedAt` is in the database). After a restore, re-check the token list and revoke again.
 - The external checkpoint does not cover `RevokedAt`; see "Evidence integrity" in docs/04.
 - Not verified: behaviour on a disk that fails in other ways than a refused write (the failure is simulated with a trigger).
+
+## M1-R5-FIX-01: SignalR connections and revocation (R5-01)
+
+**Finding.** The hub (`/hub`) authenticated a connection once, at connect. An open connection kept receiving every event after its token was revoked.
+
+**Design.** The hub has no methods a client can call; clients only receive events, and the only sender is `HubEventPublisher`. So two things are enforced, both keyed on the token id (never a secret or hash):
+1. `HubConnections` (singleton) records, for each connection, the access token id it was authenticated with (read from the request the middleware already authenticated; none for the Owner). When `AccessTokenService.RevokeAsync` starts refusing a token (the same moment it blocks it in memory, before the save), it raises `Revoking(tokenId)` and every connection of that token is aborted (`HubCallerContext.Abort`). A connection that registers after the block is aborted at once.
+2. `HubEventPublisher` sends only to connections whose token is not blocked (`Clients.Clients(Deliverable())`), not to `Clients.All`, so nothing is delivered to a revoked token while a close is still in flight.
+
+No second source of truth: the durable state is `AccessToken.RevokedAt`; `HubConnections` holds only connection-to-token ids and asks `AccessTokenService.IsBlocked`. The class resolves the token service lazily (the evidence service needs the publisher, which needs it) and is attached once in `ApiApp.Build`.
+
+**Choices stated.** The close also happens when the store of `RevokedAt` fails (REVOCATION_FAILED): this process refuses the token in that case, so its live connections are closed too (fail closed). Long-polling and server-sent-event transports pass the middleware on every request, so a revoked token is refused there as well; WebSockets (the browser default) are the case closed by the abort.
+
+**Tests**, `HubRevocationTests.cs` (3), real SignalR server (Kestrel) and real .NET SignalR client (`Microsoft.AspNetCore.SignalR.Client` 10.0.15, added to the test project only): valid token connects and receives an event; after the Owner revokes, all three connections of the token are closed and get nothing published afterwards; a new connection with the revoked token is refused (also after a repeated revoke); another token and the Owner connection keep receiving; the close also happens when the revoke cannot be stored; no secret or hash in the connection id or in any evidence record; in the real program as a child process, a live connection is closed by the revoke and, after a kill and restart, the revoked token cannot connect while another token can. With the fix switched off (the hub left on `Clients.All`, no close), all 3 fail ("the live connection was not closed"); with it, all 3 pass.
+
+**Limits, stated.** The close is `Abort()` on the server side: a client that ignores a closed socket is cut off by the server, but the time between the revoke and the close is not zero (the tests allow up to 5 s and in practice it is milliseconds). Events published in that interval are not delivered to the token (the publisher filter). Not tested: a very large number of connections, and SignalR behind a reverse proxy (the program is loopback only).
+
