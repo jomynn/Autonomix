@@ -46,9 +46,8 @@ public class NexoraVerificationApiTests : IClassFixture<ApiFixture>
         (await OkAsync(owner.GetAsync($"/api/projects/{project}/map"))).GetProperty("nodes").EnumerateArray().ToDictionary(Id);
 
     // The values are SQL literals from this file. The column has TEXT affinity, so SQLite stores a number written to it as text: 0 and '0'
-    // reach it as the same value, and no INTEGER or REAL is ever stored there. NULL and blobs do reach it as such.
-    // Not covered, and known to differ: a BLOB holding exactly the bytes of "VerifiedMerge" reads as VerifiedMerge, because the
-    // database driver hands it over as text. Writing it takes the same direct database access as writing the text itself.
+    // reach it as the same value, and no INTEGER or REAL is ever stored there. NULL and blobs do reach it as such. A BLOB holding exactly
+    // the bytes of a valid name is not that name: only the storage type text counts (see BlobStorageTests).
     [Theory]
     [InlineData("'VerifiedMerge'", "VerifiedMerge")]
     [InlineData("'OwnerAttested'", "OwnerAttested")]
@@ -65,6 +64,8 @@ public class NexoraVerificationApiTests : IClassFixture<ApiFixture>
     [InlineData("'Verified'", "Unresolved")]
     [InlineData("'Unresolved'", "Unresolved")]
     [InlineData("'{\"method\":\"VerifiedMerge\"}'", "Unresolved")]
+    [InlineData("CAST('VerifiedMerge' AS BLOB)", "Unresolved")]
+    [InlineData("CAST('OwnerAttested' AS BLOB)", "Unresolved")]
     [InlineData("X'00'", "Unresolved")]
     [InlineData("X'FFFE'", "Unresolved")]
     public async Task A_stored_completion_value_is_read_strictly_and_only_verified_unlocks(string literal, string expected)
