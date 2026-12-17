@@ -63,3 +63,41 @@ export function ConnDot({ state }: { state: Conn }) {
   const label = state === "live" ? "Live updates on" : state === "reconnecting" ? "Reconnecting…" : "Live updates off";
   return <div className={"conn " + state} role="status" title={label}><i className="conn-dot" aria-hidden /></div>;
 }
+
+/** A ring that fills as the next scheduled run gets closer. Redraws every 15 s; `at` is the next run, `everyMin` the interval. */
+export function Countdown({ at, everyMin }: { at: string | null | undefined; everyMin: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 15000); return () => clearInterval(id); }, []);
+  if (!at) return null;
+  const left = Math.max(0, new Date(at).getTime() - now), total = Math.max(1, everyMin) * 60000;
+  const frac = Math.min(1, 1 - left / total), mins = Math.ceil(left / 60000);
+  const C = 2 * Math.PI * 8;
+  return (
+    <span className="cd" title={left <= 0 ? "due now" : `next run in about ${mins} min`}>
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden><circle cx="10" cy="10" r="8" className="cd-track" /><circle cx="10" cy="10" r="8" className="cd-fill" strokeDasharray={C} strokeDashoffset={C * (1 - frac)} transform="rotate(-90 10 10)" /></svg>
+      <span className="dim">{left <= 0 ? "due now" : `in ${mins} min`}</span>
+    </span>
+  );
+}
+
+/** Three bouncing dots, shown while the agent is working and has not streamed any text yet. */
+export function Typing() { return <span className="typing" role="status" aria-label="The agent is working"><i /><i /><i /></span>; }
+
+/** A check mark that draws itself. */
+export function CheckDraw() {
+  return <svg className="check-draw" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="10" pathLength={1} /><path d="M7 12.5l3.2 3.2L17 9" pathLength={1} /></svg>;
+}
+
+/** The Owner's own "reduce motion" switch, on top of the operating system setting. Kept in this browser. */
+const MKEY = "autonomix.motion";
+export const applyMotionPref = () => { document.documentElement.dataset.motion = localStorage.getItem(MKEY) === "off" ? "off" : "on"; };
+export function MotionToggle() {
+  const [off, setOff] = useState(() => localStorage.getItem(MKEY) === "off");
+  return (
+    <label className="switch-row">
+      <input type="checkbox" role="switch" checked={!off} onChange={(e) => { localStorage.setItem(MKEY, e.target.checked ? "on" : "off"); setOff(!e.target.checked); applyMotionPref(); }} />
+      <span className="switch" aria-hidden><i /></span>
+      <span><b>Animations</b> <span className="dim">{off ? "off in this browser" : "on (the system's reduce-motion setting still applies)"}</span></span>
+    </label>
+  );
+}

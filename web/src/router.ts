@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 /**
  * A small router on the History API. Every page has a path ("/developer"), an optional sub-path ("/developer/<id>")
@@ -46,8 +47,16 @@ export function setQuery(values: Record<string, string | null | undefined>) {
 
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parse());
+  const last = useRef(window.location.pathname);
   useEffect(() => {
-    const on = () => setRoute(parse());
+    // A change of page morphs the page heading into the next one (View Transitions API); filters and sub-paths on the same page just update.
+    const on = () => {
+      const next = parse(), changed = window.location.pathname.split("/")[1] !== last.current.split("/")[1];
+      last.current = window.location.pathname;
+      const vt = (document as any).startViewTransition?.bind(document);
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.motion === "off";
+      if (changed && vt && !calm) vt(() => flushSync(() => setRoute(next))); else setRoute(next);
+    };
     window.addEventListener("popstate", on);
     window.addEventListener(EVENT, on);
     return () => { window.removeEventListener("popstate", on); window.removeEventListener(EVENT, on); };

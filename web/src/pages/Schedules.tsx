@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Countdown } from "../motion";
 import { del, get, post, put } from "../api";
 import { Err, Modal, Pill, useAction, useLoad, when } from "../ui";
 
@@ -28,7 +29,7 @@ export function Schedules() {
         <div className="card" key={s.id}>
           <b>{s.name}</b> <span className="dim">→ {name(s.agentId)} · every {s.intervalMinutes} min</span> <Pill v={s.enabled ? "Running" : "Cancelled"} />
           <div className="mono">{s.prompt}</div>
-          <div className="dim">next {s.enabled ? when(s.nextRunAt) : "paused"} · last {when(s.lastRunAt)}</div>
+          <div className="dim">next {s.enabled ? when(s.nextRunAt) : "paused"} · last {when(s.lastRunAt)} {s.enabled && <Countdown at={s.nextRunAt} everyMin={s.intervalMinutes} />}</div>
           <div className="gap">
             <button className="btn" onClick={() => act.run(async () => { await post(`/schedules/${s.id}/run`); list.reload(); })}>Run now</button>{" "}
             <button className="btn ghost" onClick={() => { act.clear(); setD({ id: s.id, name: s.name, agentId: s.agentId, prompt: s.prompt, intervalMinutes: s.intervalMinutes, enabled: s.enabled }); }}>Edit</button>{" "}

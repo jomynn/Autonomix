@@ -1,5 +1,6 @@
 import { get } from "../api";
 import { Err, useLoad } from "../ui";
+import { MotionToggle } from "../motion";
 
 export function Settings() {
   const { data, error } = useLoad(() => get("/settings"), []);
@@ -8,6 +9,7 @@ export function Settings() {
     <>
       <h2>Settings</h2>
       <Err e={error} />
+      <div className="card"><MotionToggle /></div>
       <div className="banner">Read-only here. These are the Owner's configuration (appsettings or environment variables). No agent can change them.</div>
       {data && (<>
         <div className="card"><b>Data folder</b><div className="mono">{data.dataDir}</div></div>

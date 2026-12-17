@@ -618,3 +618,65 @@ tr.m-new { animation:none; }
   .m-flash, .m-pill, .m-new, tr.m-new > td, .skel-bar, .conn-dot { animation:none; }
   .m-leave-ok, .m-leave-bad { transition:none; }
 }
+
+/* ---- Motion phase 4: delight ---- */
+/* Charts draw in: bars grow from the baseline one after another, meters fill, timeline segments unroll. */
+@keyframes m-grow-y { from { transform:scaleY(0); } }
+@keyframes m-grow-x { from { transform:scaleX(0); } }
+.m-bar { transform-box:fill-box; transform-origin:50% 100%; animation:m-grow-y .6s var(--ease-out) both; animation-delay:calc(var(--i, 0) * 35ms + 120ms); }
+.mfill { transform-origin:0 50%; animation:m-grow-x .7s var(--ease-out) both .15s; transition:width .5s var(--ease-out); }
+.tl-seg { transform-origin:0 50%; animation:m-grow-x .6s var(--ease-out) both .1s; }
+.tl-seg.running { animation:m-grow-x .6s var(--ease-out) both .1s, pulse 1.2s ease-in-out .7s infinite; }
+
+/* Drag and drop: cards lift when you reach for them, the origin shrinks away, targets swell, arrivals settle. */
+.wcard, .agent-card, .fnode.rev, .chip { transition:transform var(--dur-med) var(--ease-spring), box-shadow var(--dur-med) var(--ease-out), border-color var(--dur-fast), opacity var(--dur-fast); }
+.wcard[draggable="true"]:hover, .agent-card:not(.used):hover, .fnode.rev:hover { transform:translateY(-2px); box-shadow:0 8px 20px rgba(16,24,40,.12); }
+.wcard[draggable="true"]:active, .agent-card:active, .fnode.rev:active, .chip:active { transform:scale(1.03) rotate(-.8deg); box-shadow:0 14px 28px rgba(16,24,40,.2); }
+.wcard.lifted { opacity:.4; transform:scale(.97); box-shadow:none; }
+.col, .fslot { transition:transform var(--dur-med) var(--ease-spring), opacity .12s, outline-color .12s, background .12s; }
+.col.drop-over, .fslot.over { transform:scale(1.012); }
+@keyframes m-settle { from { opacity:0; transform:scale(.94); } 60% { transform:scale(1.03); } }
+.col .wcard { animation:m-settle .4s var(--ease-out) both; }
+
+/* Heading morph between pages (View Transitions API). The page itself keeps its own fade, so the root does not cross-fade. */
+.page > h2:first-of-type { view-transition-name:page-title; }
+::view-transition-old(root), ::view-transition-new(root) { animation:none; mix-blend-mode:normal; }
+::view-transition-group(page-title) { animation-duration:.38s; animation-timing-function:var(--ease-out); }
+
+/* Chat: bouncing dots while the agent warms up, a blinking caret while it streams. */
+.typing { display:inline-flex; gap:4px; align-items:center; height:18px; }
+.typing i { width:6px; height:6px; border-radius:50%; background:var(--dim); animation:m-bounce 1s ease-in-out infinite; }
+.typing i:nth-child(2) { animation-delay:.15s; } .typing i:nth-child(3) { animation-delay:.3s; }
+@keyframes m-bounce { 0%, 60%, 100% { transform:translateY(0); opacity:.5; } 30% { transform:translateY(-5px); opacity:1; } }
+.caret { display:inline-block; width:2px; height:1em; margin-left:2px; vertical-align:text-bottom; background:var(--accent); animation:m-blink 1s steps(2) infinite; }
+.msg { animation:m-item var(--dur-med) var(--ease-out) both; }
+
+/* Running status breathes. */
+.pill.m-live { animation:m-breathe-w 2s ease-in-out infinite; }
+@keyframes m-breathe-w { 0%,100% { box-shadow:0 0 0 0 color-mix(in srgb, var(--warn) 45%, transparent); } 50% { box-shadow:0 0 0 5px transparent; } }
+
+/* Schedules countdown ring, approvals all-clear tick. */
+.cd { display:inline-flex; align-items:center; gap:6px; vertical-align:middle; margin-left:8px; }
+.cd-track { fill:none; stroke:var(--line); stroke-width:2.5; } .cd-fill { fill:none; stroke:var(--accent); stroke-width:2.5; stroke-linecap:round; transition:stroke-dashoffset 1s var(--ease-out); }
+.check-draw { color:var(--ok); vertical-align:middle; margin-right:6px; }
+.check-draw circle, .check-draw path { stroke-dasharray:1; stroke-dashoffset:1; animation:m-draw .6s var(--ease-out) forwards; } .check-draw path { animation-delay:.35s; }
+@keyframes m-draw { to { stroke-dashoffset:0; } }
+
+/* Owner's animation switch. */
+.switch-row { display:flex; align-items:center; gap:12px; cursor:pointer; }
+.switch-row input { position:absolute; opacity:0; width:1px; height:1px; }
+.switch { width:38px; height:22px; border-radius:11px; background:#cbd0d8; position:relative; flex:none; transition:background var(--dur-med); }
+.switch i { position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:transform var(--dur-med) var(--ease-spring); }
+.switch-row input:checked + .switch { background:var(--accent); } .switch-row input:checked + .switch i { transform:translateX(16px); }
+.switch-row input:focus-visible + .switch { outline:2px solid var(--accent); outline-offset:2px; }
+
+/* Reduced motion, from the system or from the Owner's own switch. */
+@media (prefers-reduced-motion: reduce) {
+  .m-bar, .mfill, .tl-seg, .tl-seg.running, .col .wcard, .typing i, .caret, .msg, .pill.m-live, .check-draw circle, .check-draw path { animation:none; }
+  .check-draw circle, .check-draw path { stroke-dashoffset:0; }
+  .wcard, .agent-card, .fnode.rev, .chip, .col, .fslot, .cd-fill, .switch, .switch i { transition:none; }
+  .wcard[draggable="true"]:hover, .agent-card:hover, .fnode.rev:hover, .col.drop-over, .fslot.over { transform:none; }
+}
+html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="off"] *::after { animation:none !important; transition:none !important; }
+html[data-motion="off"] .check-draw circle, html[data-motion="off"] .check-draw path { stroke-dashoffset:0; }
+html[data-motion="off"] ::view-transition-group(*) { animation:none; }
