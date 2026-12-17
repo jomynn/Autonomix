@@ -31,10 +31,12 @@ export function OwnerConfig() {
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
+  // What the form starts from: the saved value, but an environment override wins, so its saved copy is never sent back.
+  const start = (x: any) => (x.overridden ? x.effective : x.saved ?? x.effective);
   const reset = (c: any) => {
     const f = c.fields;
-    setRoots([...(f.allowedRepositoryRoots.saved ?? f.allowedRepositoryRoots.effective)]);
-    setWs({ defaultRoot: f.workspaceDefaultRoot.saved ?? f.workspaceDefaultRoot.effective, strategy: f.workspaceStrategy.saved ?? f.workspaceStrategy.effective, executionMode: f.executionMode.saved ?? f.executionMode.effective });
+    setRoots([...start(f.allowedRepositoryRoots)]);
+    setWs({ defaultRoot: start(f.workspaceDefaultRoot), strategy: start(f.workspaceStrategy), executionMode: start(f.executionMode) });
     setReport(null); setConfirming(false);
   };
   useEffect(() => { if (cfg) reset(cfg); }, [cfg]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -42,10 +44,10 @@ export function OwnerConfig() {
   if (error) return <Err e={error} />;
   if (!cfg) return null;
   const f = cfg.fields;
-  const body = (confirm: boolean) => ({ revision: cfg.revision, confirm, allowedRepositoryRoots: roots.map((r) => r.trim()), workspace: ws });
-  const dirty = JSON.stringify(roots) !== JSON.stringify(f.allowedRepositoryRoots.saved ?? f.allowedRepositoryRoots.effective)
-    || ws.defaultRoot !== (f.workspaceDefaultRoot.saved ?? f.workspaceDefaultRoot.effective) || ws.strategy !== (f.workspaceStrategy.saved ?? f.workspaceStrategy.effective)
-    || ws.executionMode !== (f.executionMode.saved ?? f.executionMode.effective);
+  const body = (confirm: boolean) => ({ revision: cfg.revision, confirm, allowedRepositoryRoots: f.allowedRepositoryRoots.overridden ? undefined : roots.map((r) => r.trim()), workspace: ws });
+  const dirty = JSON.stringify(roots) !== JSON.stringify(start(f.allowedRepositoryRoots))
+    || ws.defaultRoot !== start(f.workspaceDefaultRoot) || ws.strategy !== start(f.workspaceStrategy)
+    || ws.executionMode !== start(f.executionMode);
 
   const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(null); setMsg(null); try { await fn(); } catch (e) { setErr(e); if (e instanceof ApiError && e.data?.report) setReport(e.data.report); } finally { setBusy(false); } };
   const validate = () => run(async () => { setReport(await post("/settings/configuration/validate", body(false))); setConfirming(false); });

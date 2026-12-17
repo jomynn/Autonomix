@@ -349,6 +349,71 @@ public class OwnerSettingsReviewFixTests
     }
 }
 
+public class OwnerSettingsReviewFix2Tests
+{
+    [Fact]
+    public async Task A_stale_saved_value_under_an_environment_override_is_no_phantom_change()
+    {
+        var baseDir = Path.Combine(Path.GetTempPath(), "autonomix-owner-" + Guid.NewGuid().ToString("N"));
+        await using var a = new OwnerApp(baseDir);
+        var saved = a.Dir("saved-ws"); var forced = a.Dir("forced-ws");
+        Directory.CreateDirectory(a.DataDir);
+        File.WriteAllText(Path.Combine(a.DataDir, OwnerConfigStore.FileName), JsonSerializer.Serialize(new
+        { revision = 1, allowedRepositoryRoots = new[] { saved }, workspace = new { defaultRoot = saved, strategy = "DisposableClone", executionMode = "ControlledDevelopment" } }));
+        await a.StartAsync("--Autonomix:AllowedRepositoryRoots:0", forced, "--Autonomix:Workspace:DefaultRoot", forced);
+        using var c = a.Client();
+        // what the page sends: no roots (overridden), the workspace with the effective, overridden root
+        var (st, body) = await OwnerApp.PutAsync(c, new { revision = 1, confirm = true, workspace = new { defaultRoot = forced, strategy = "DisposableClone", executionMode = "ControlledDevelopment" } });
+        Assert.Equal(HttpStatusCode.OK, st);
+        Assert.Equal("unchanged", body.GetProperty("status").GetString());
+        Assert.Equal(1, (await a.ConfigAsync()).GetProperty("revision").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_workspace_only_proposal_is_checked_against_the_saved_roots_and_backups_are_private()
+    {
+        await using var a = await new OwnerApp().StartAsync();
+        using var c = a.Client();
+        var b1 = a.Dir("b-root"); var b2 = a.Dir("b-root-2");
+        var (st, _) = await OwnerApp.PutAsync(c, a.Proposal(0, [b1], b1));
+        Assert.Equal(HttpStatusCode.OK, st);                                           // saved, pending restart: B is not in force yet
+        var sub = Path.Combine(b1, "clones"); Directory.CreateDirectory(sub);
+        (st, var body) = await OwnerApp.PutAsync(c, new { revision = 1, confirm = true, workspace = new { defaultRoot = sub, strategy = "DisposableClone", executionMode = "ControlledDevelopment" } });
+        Assert.Equal(HttpStatusCode.OK, st);                                           // judged against the saved root B, not the running one
+        Assert.Equal("saved", body.GetProperty("status").GetString());
+        (st, _) = await OwnerApp.PutAsync(c, a.Proposal(2, [b1, b2], sub));
+        Assert.Equal(HttpStatusCode.OK, st);
+        var prev = Path.Combine(a.DataDir, OwnerConfigStore.FileName + ".prev");
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(prev));
+    }
+
+    [Fact]
+    public async Task A_dangling_symbolic_link_is_not_a_root_to_create_and_a_failed_folder_creation_is_a_clear_error()
+    {
+        await using var a = await new OwnerApp().StartAsync();
+        var parent = a.Dir("parent");
+        var dangling = Path.Combine(parent, "dangling");
+        Directory.CreateSymbolicLink(dangling, Path.Combine(a.Base, "nowhere"));
+        using var c = a.Client();
+        var r = await c.PostAsJsonAsync("/api/settings/configuration/validate", a.Proposal(0, [dangling], dangling, false));
+        var rep = JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement;
+        Assert.False(rep.GetProperty("valid").GetBoolean());
+        Assert.Contains("symbolic link", rep.GetProperty("roots")[0].GetProperty("errors")[0].GetString());
+
+        // a folder that cannot be created: the error says so and nothing is saved
+        var locked = a.Dir("locked");
+        var target = Path.Combine(locked, "new-root");
+        File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var res = await c.PutAsJsonAsync("/api/settings/configuration", a.Proposal(0, [target], target));
+            Assert.False(res.IsSuccessStatusCode);
+        }
+        finally { File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+        Assert.False(File.Exists(Path.Combine(a.DataDir, OwnerConfigStore.FileName)));
+    }
+}
+
 public class OwnerSettingsPathSecurityTests
 {
     private static OwnerApp NewApp() => new();

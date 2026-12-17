@@ -75,6 +75,7 @@ public sealed class WorkspaceManagerTests : IDisposable
         var src = await SourceRepoAsync();
         var baseSha = await RepoFixture.GitAsync(src, "rev-parse", "main");
         var fingerprintBefore = await _h.Get<GitService>().FingerprintAsync(src);
+        var indexBefore = File.ReadAllBytes(Path.Combine(src, ".git", "index"));
         var filesBefore = Directory.GetFileSystemEntries(src, "*", SearchOption.AllDirectories).Where(f => !f.Contains("/.git/")).Order().ToArray();
 
         var rep = await Manager.RegisterAsync(Req(src));
@@ -91,6 +92,8 @@ public sealed class WorkspaceManagerTests : IDisposable
         Assert.False(File.Exists(Path.Combine(rep.ClonePath!, ".git", "objects", "info", "alternates")));    // own object store
         Assert.True(File.Exists(Path.Combine(rep.ClonePath!, "src", "calc.py")));
 
+        Assert.Equal(indexBefore, File.ReadAllBytes(Path.Combine(src, ".git", "index")));        // not even the index was refreshed
+        Assert.Equal(0, _h.Get<OwnerConfigService>().Snapshot().Revision);                      // a source record is not a settings change
         // the source is byte-for-byte what it was
         Assert.Equal(fingerprintBefore, await _h.Get<GitService>().FingerprintAsync(src));
         Assert.Equal(filesBefore, Directory.GetFileSystemEntries(src, "*", SearchOption.AllDirectories).Where(f => !f.Contains("/.git/")).Order().ToArray());

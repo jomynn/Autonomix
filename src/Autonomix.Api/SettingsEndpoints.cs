@@ -35,6 +35,7 @@ public static class SettingsEndpoints
                 await AddProjectWarningsAsync(o.Report, w, ct);
                 return Results.Json(new { status = o.Status, revision = o.Revision, restartRequired = o.RestartRequired, report = o.Report, configuration = View(c) }, statusCode: code);
             }
+            catch (ConfigSaveException e) { return Results.Json(new { error = e.Message, code = "save_failed" }, statusCode: 500); }
             catch (ConfigConflictException e) { return Results.Json(new { error = e.Message, code = "revision_conflict" }, statusCode: 409); }
         });
 

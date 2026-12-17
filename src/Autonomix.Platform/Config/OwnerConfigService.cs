@@ -39,6 +39,7 @@ public sealed record ConfigChange(string Field, object? Before, object? After);
 public sealed record ValidationReport(bool Valid, List<PathReport> Roots, PathReport? WorkspaceRoot, List<string> Errors, List<string> Warnings, List<ConfigChange> Changes);
 
 public sealed class ConfigConflictException(string message) : Exception(message);
+public sealed class ConfigSaveException(string message, Exception inner) : Exception(message, inner);
 
 public sealed record SaveOutcome(string Status, ValidationReport Report, int Revision, bool RestartRequired);
 
@@ -156,7 +157,7 @@ public sealed class OwnerConfigService
         var warnings = new List<string>();
         var ctx = Ctx();
         var roots = new List<PathReport>();
-        var rootInputs = p.AllowedRepositoryRoots ?? _opts.AllowedRepositoryRoots;
+        var rootInputs = p.AllowedRepositoryRoots ?? RootsBase();
 
         if (p.AllowedRepositoryRoots != null && _state.Overrides.Contains(OwnerConfigState.KeyRoots) && !SameList(p.AllowedRepositoryRoots, _opts.AllowedRepositoryRoots))
             errors.Add("AllowedRepositoryRoots is set by an environment variable or command-line argument; it cannot be changed here");
@@ -200,6 +201,9 @@ public sealed class OwnerConfigService
             errors.Add($"{key} is set by an environment variable or command-line argument; it cannot be changed here");
     }
 
+    /// <summary>The roots that apply after a restart: the saved list, unless the environment sets them.</summary>
+    private List<string> RootsBase() => _state.Overrides.Contains(OwnerConfigState.KeyRoots) ? _opts.AllowedRepositoryRoots : Snapshot().AllowedRepositoryRoots ?? _opts.AllowedRepositoryRoots;
+
     private static string Canon(string s) => string.IsNullOrWhiteSpace(s) || !s.StartsWith('/') ? s : PathGuard.Canonicalize(s).TrimEnd('/');
     private static List<string> Canon(IEnumerable<string> l) => l.Select(Canon).ToList();
 
@@ -208,16 +212,21 @@ public sealed class OwnerConfigService
     {
         var list = new List<ConfigChange>();
         var cur = Snapshot();
-        var before = cur.AllowedRepositoryRoots ?? _opts.AllowedRepositoryRoots;
-        var afterRoots = p.AllowedRepositoryRoots == null ? null : rootReports.Select(r => r.Canonical ?? r.Input).ToList();
+        var before = RootsBase();
+        var afterRoots = p.AllowedRepositoryRoots == null || _state.Overrides.Contains(OwnerConfigState.KeyRoots) ? null : rootReports.Select(r => r.Canonical ?? r.Input).ToList();
         if (afterRoots != null && !SameList(Canon(before), afterRoots)) list.Add(new(OwnerConfigState.KeyRoots, before, afterRoots));
         if (p.Workspace is { } w)
         {
-            var b = cur.Workspace ?? _opts.Workspace;
+            // What would apply after a restart: the saved value if there is one, else the running one. Keys set by the environment never change here.
+            var saved = cur.Workspace;
+            string Pick(string key, string? s, string running) => _state.Overrides.Contains(key) || string.IsNullOrEmpty(s) ? running : s;
+            var bRoot = Pick(OwnerConfigState.KeyDefaultRoot, saved?.DefaultRoot, _opts.Workspace.DefaultRoot);
+            var bStrat = Pick(OwnerConfigState.KeyStrategy, saved?.Strategy, _opts.Workspace.Strategy);
+            var bMode = Pick(OwnerConfigState.KeyMode, saved?.ExecutionMode, _opts.Workspace.ExecutionMode);
             var wsAfter = wsReport?.Canonical ?? w.DefaultRoot;
-            if (Canon(b.DefaultRoot) != wsAfter) list.Add(new(OwnerConfigState.KeyDefaultRoot, b.DefaultRoot, wsAfter));
-            if (b.Strategy != w.Strategy) list.Add(new(OwnerConfigState.KeyStrategy, b.Strategy, w.Strategy));
-            if (b.ExecutionMode != w.ExecutionMode) list.Add(new(OwnerConfigState.KeyMode, b.ExecutionMode, w.ExecutionMode));
+            if (!_state.Overrides.Contains(OwnerConfigState.KeyDefaultRoot) && Canon(bRoot) != wsAfter) list.Add(new(OwnerConfigState.KeyDefaultRoot, bRoot, wsAfter));
+            if (!_state.Overrides.Contains(OwnerConfigState.KeyStrategy) && bStrat != w.Strategy) list.Add(new(OwnerConfigState.KeyStrategy, bStrat, w.Strategy));
+            if (!_state.Overrides.Contains(OwnerConfigState.KeyMode) && bMode != w.ExecutionMode) list.Add(new(OwnerConfigState.KeyMode, bMode, w.ExecutionMode));
         }
         return list;
     }
@@ -238,8 +247,12 @@ public sealed class OwnerConfigService
             if (report.Changes.Count == 0) return new SaveOutcome("unchanged", report, _state.File.Revision, RestartRequired());
             if (!confirm) return new SaveOutcome("confirmation-required", report, _state.File.Revision, RestartRequired());
 
-            foreach (var r in report.Roots.Concat(report.WorkspaceRoot is null ? [] : [report.WorkspaceRoot]))
-                if (r.WillCreate && r.Canonical != null) Directory.CreateDirectory(r.Canonical);
+            try
+            {
+                foreach (var r in report.Roots.Concat(report.WorkspaceRoot is null ? [] : [report.WorkspaceRoot]))
+                    if (r.WillCreate && r.Canonical != null) Directory.CreateDirectory(r.Canonical);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ConfigSaveException("a folder could not be created, so nothing was saved: " + e.Message, e); }
 
             var next = Clone(_state.File);
             // Store canonical paths: a link retargeted later cannot move a root.
@@ -256,10 +269,11 @@ public sealed class OwnerConfigService
             }
             next.Revision++;
             next.SavedAt = DateTime.UtcNow; next.ValidatedAt = DateTime.UtcNow;
-            var before = _state.File;
             var changes = report.Changes.Select(c => new ConfigChange(c.Field, c.Before, CanonicalAfter(c, next))).ToList();
 
-            WriteAtomic(next);
+            bool backedUp;
+            try { backedUp = WriteAtomic(next); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ConfigSaveException("the configuration could not be written, so nothing was changed: " + e.Message, e); }
             try
             {
                 await _evidence.AppendAsync(EvidenceKind.Observed, "owner_config.changed", null,
@@ -267,7 +281,7 @@ public sealed class OwnerConfigService
             }
             catch
             {
-                RestorePrevious(before);          // the change is not on record, so it does not stand
+                RestorePrevious(backedUp);          // the change is not on record, so it does not stand
                 throw;
             }
             lock (_state) _state.File = next;
@@ -283,8 +297,7 @@ public sealed class OwnerConfigService
         try
         {
             var next = Clone(_state.File);
-            next.ProjectSources.Add(src);
-            next.Revision++; next.SavedAt = DateTime.UtcNow;
+            next.ProjectSources.Add(src);          // not a settings change: the revision and "last change" stay, so an open form is not made stale
             WriteAtomic(next);
             lock (_state) _state.File = next;
         }
@@ -320,15 +333,16 @@ public sealed class OwnerConfigService
 
     private string Path_ => _state.FilePath;
 
-    private void WriteAtomic(OwnerConfigFile f)
+    /// <returns>True when the previous file was copied to <c>.prev</c> by this write.</returns>
+    private bool WriteAtomic(OwnerConfigFile f)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path_)!);
-        if (File.Exists(Path_)) CopyPrivate(Path_, Path_ + ".prev");
+        var backedUp = false;
+        if (File.Exists(Path_)) { CopyPrivate(Path_, Path_ + ".prev"); backedUp = true; }
         var tmp = Path_ + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
-            using (var fs = new FileStream(tmp, new FileStreamOptions
-            { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite }))
+            using (var fs = new FileStream(tmp, PrivateWrite(FileMode.CreateNew)))
             {
                 JsonSerializer.Serialize(fs, f, OwnerConfigStore.Json);
                 fs.Flush(true);
@@ -336,18 +350,25 @@ public sealed class OwnerConfigService
             File.Move(tmp, Path_, overwrite: true);       // rename is atomic: a reader sees the old file or the new one, never half of it
         }
         finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* temp file; ignore */ } }
+        return backedUp;
     }
 
-    private void RestorePrevious(OwnerConfigFile before)
+    /// <summary>Puts back the file this save replaced, or removes the one it created. Only a backup made by this save is used.</summary>
+    private void RestorePrevious(bool backedUp)
     {
-        if (File.Exists(Path_ + ".prev")) File.Move(Path_ + ".prev", Path_, overwrite: true);
-        else if (before.Revision == 0) File.Delete(Path_);
+        if (backedUp) File.Move(Path_ + ".prev", Path_, overwrite: true);
+        else File.Delete(Path_);
     }
 
+    private static FileStreamOptions PrivateWrite(FileMode mode) => new()
+    { Mode = mode, Access = FileAccess.Write, Share = FileShare.None, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite };
+
+    /// <summary>Copies with mode 600 from the first byte (the mode is ignored on platforms without Unix permissions).</summary>
     private static void CopyPrivate(string from, string to)
     {
-        File.Copy(from, to, overwrite: true);
-        File.SetUnixFileMode(to, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        using var src = File.OpenRead(from);
+        using var dst = new FileStream(to, PrivateWrite(FileMode.Create));
+        src.CopyTo(dst);
     }
 
     private static OwnerConfigFile Clone(OwnerConfigFile f) => JsonSerializer.Deserialize<OwnerConfigFile>(JsonSerializer.Serialize(f, OwnerConfigStore.Json), OwnerConfigStore.Json)!;

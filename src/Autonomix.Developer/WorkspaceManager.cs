@@ -164,17 +164,21 @@ public sealed partial class WorkspaceManager
                 new { project.Id, project.Name, source, clone = canClone, branch, baseline, strategy = WorkspaceOptions.DisposableClone, createdClone = created, writeRoots }, ct);
             return new(true, "registered", steps, source, canClone, branch, baseline, true, project.Id);
         }
-        catch (Exception e) when (e is GitException or WorkItemException or IOException or UnauthorizedAccessException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        catch (Exception e)
         {
-            if (projectId != null)
+            if (projectId == null && created) TryRemoveOwnClone(clone, wsRoot, source);       // also when the request is cancelled
+            if (projectId != null && e is not OperationCanceledException)
             {
                 // The project exists and uses this clone, so the clone stays. Say exactly what is missing.
                 steps.Add(new("Record", "fail", "the project is registered, but its source record or evidence entry could not be written: " + e.Message + ". Check the data folder, then look at the project under Developer."));
                 return new(false, "registered-incomplete", steps, source, clone, branch, baseline, true, projectId);
             }
-            if (created) TryRemoveOwnClone(clone, wsRoot, source);
-            steps.Add(new("Registration", "fail", e.Message));
-            return new(false, "failed", steps, source, clone, branch, baseline, cloneExists, null);
+            if (e is GitException or WorkItemException or IOException or UnauthorizedAccessException)
+            {
+                steps.Add(new("Registration", "fail", e.Message));
+                return new(false, "failed", steps, source, clone, branch, baseline, cloneExists, null);
+            }
+            throw;
         }
     }
 

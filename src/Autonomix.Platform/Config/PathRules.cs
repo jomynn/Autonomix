@@ -51,6 +51,7 @@ public static class PathRules
         string canon;
         var exists = Directory.Exists(full);
         var create = false;
+        if (!exists && new DirectoryInfo(full).LinkTarget != null) { errors.Add("the path is a symbolic link that does not lead to a folder; give a real folder"); return Done(); }
         if (exists)
         {
             if (new DirectoryInfo(full).LinkTarget != null) { errors.Add("the folder is a symbolic link; give its real location"); return Done(); }
