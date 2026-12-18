@@ -57,8 +57,10 @@ public sealed record TokenAuth(TokenAuthState State, AccessToken? Token = null, 
 /// </summary>
 public sealed record RevokeResult(AccessToken Token, bool AlreadyRevoked, bool RecordWritten, string? RecordProblem);
 
-public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence, LiveRequests? live = null)
+public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, EvidenceService evidence, LiveRequests? live = null, TimeProvider? clock = null)
 {
+    private readonly TimeProvider _time = clock ?? TimeProvider.System;
+
     public const string SecretPrefix = "amx_pat_";
     public const int MaxActive = 10;
     public const int MaxDays = 90;
@@ -89,8 +91,15 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
     private async Task<CreatedAccessToken> InsertAsync(string name, string[] s, int expiresInDays, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        var now = DateTime.UtcNow;
-        var active = await db.Set<AccessToken>().CountAsync(t => t.RevokedAt == null && t.ExpiresAt > now, ct);
+        var now = TokenClock.Now(_time);
+        // Counted in .NET, not by comparing text in SQL: the expiry is stored as text and must be compared as an instant (see TokenClock). Each expiry is read on
+        // its own, so a damaged value (a blob, garbage) cannot stop other tokens from being created; such a row is not counted as active (it cannot be used).
+        var active = 0;
+        foreach (var tid in await db.Set<AccessToken>().AsNoTracking().Where(t => t.RevokedAt == null).Select(t => t.Id).ToListAsync(ct))
+        {
+            try { if (!TokenClock.Expired(await db.Set<AccessToken>().AsNoTracking().Where(t => t.Id == tid).Select(t => t.ExpiresAt).SingleAsync(ct), now)) active++; }
+            catch (Exception e) when (e is not OperationCanceledException) { /* unreadable: not active */ }
+        }
         if (active >= MaxActive) throw new AccessTokenException($"there are already {MaxActive} active tokens; revoke one first");
 
         var secret = SecretPrefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
@@ -161,7 +170,7 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
             var already = t.RevokedAt != null;
             if (!already)
             {
-                t.RevokedAt = DateTime.UtcNow;
+                t.RevokedAt = TokenClock.Now(_time);
                 try { await db.SaveChangesAsync(ct); }                // (2) the durable state, alone
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
@@ -213,10 +222,10 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
         }
         catch (Exception e) when (e is not OperationCanceledException) { return new(TokenAuthState.StateUnavailable, null, e.GetType().Name); }
 
-        var now = DateTime.UtcNow;
+        var now = TokenClock.Now(_time);
         if (t == null) return new(TokenAuthState.Unknown);
         if (_blocked.ContainsKey(t.Id) || t.RevokedAt != null) return new(TokenAuthState.Revoked);
-        if (t.ExpiresAt <= now) return new(TokenAuthState.Expired);
+        if (TokenClock.Expired(t.ExpiresAt, now)) return new(TokenAuthState.Expired);
         if (t.LastUsedAt == null || now - t.LastUsedAt > TouchEvery)
         {
             t.LastUsedAt = now;

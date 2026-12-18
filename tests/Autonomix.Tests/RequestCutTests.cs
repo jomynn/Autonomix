@@ -269,25 +269,7 @@ public class RequestCutTests : IClassFixture<CutFixture>
         Assert.True(await WaitAsync(() => Svc<LiveRequests>().CountFor(id) == 0));
     }
 
-    // ---- expiry ---------------------------------------------------------------------------------------------------------
-
-    [Fact]
-    public async Task A_connection_open_when_its_token_expires_is_closed_and_an_Owner_connection_is_not()
-    {
-        var (id, secret) = await NewTokenAsync("expiring");
-        await using (var db = await Svc<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync())      // the token has a few seconds left when it connects
-        {
-            var t = await db.Set<AccessToken>().SingleAsync(x => x.Id == id);
-            t.ExpiresAt = DateTime.UtcNow.AddSeconds(4);
-            await db.SaveChangesAsync();
-        }
-        await using var live = await ConnectAsync(secret, HttpTransportType.WebSockets);
-        await using var owner = await ConnectAsync(_f.Token, HttpTransportType.WebSockets);
-        Assert.Equal(HubConnectionState.Connected, live.Conn.State);
-        Assert.True(await Task.WhenAny(live.Closed.Task, Task.Delay(10000)) == live.Closed.Task, "the connection outlived its token");
-        Assert.Equal(HubConnectionState.Connected, owner.Conn.State);
-        await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync(secret, HttpTransportType.WebSockets));
-    }
+    // Expiry (the boundary, the in-flight request, the timer) is in ExpiryClockTests, with a clock the test sets instead of sleeping.
 
     // ---- the registry ---------------------------------------------------------------------------------------------------
 

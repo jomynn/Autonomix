@@ -34,12 +34,13 @@ public sealed class EventsHub(HubConnections connections) : Hub
 /// </summary>
 public sealed class HubConnections
 {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string? TokenId, HubCallerContext Context)> _connections = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string? TokenId, DateTime ExpiresAt, HubCallerContext Context)> _connections = new();
     private readonly IServiceProvider _services;
     private AccessTokenService? _tokensCache;
 
     // Resolved on first use: the token service needs the evidence service, which needs the event publisher, which needs this class.
-    public HubConnections(IServiceProvider services) => _services = services;
+    private readonly TimeProvider _time;
+    public HubConnections(IServiceProvider services, TimeProvider time) { _services = services; _time = time; }
     private AccessTokenService _tokens => _tokensCache ??= _services.GetRequiredService<AccessTokenService>();
 
     /// <summary>Called once when the program is built: closes a token's connections the moment its revocation starts.</summary>
@@ -48,10 +49,10 @@ public sealed class HubConnections
     public void Add(HubCallerContext context)
     {
         // TryGetValue: with long polling the Items dictionary throws on a missing key instead of returning null (the Owner has no token).
-        string? tokenId = null;
-        if (context.GetHttpContext()?.Items is { } items && items.TryGetValue("accessToken", out var found)) tokenId = (found as AccessToken)?.Id;
-        _connections[context.ConnectionId] = (tokenId, context);
-        if (tokenId != null && _tokens.IsBlocked(tokenId)) context.Abort();      // revoked while it was connecting
+        string? tokenId = null; var expires = DateTime.MaxValue;
+        if (context.GetHttpContext()?.Items is { } items && items.TryGetValue("accessToken", out var found) && found is AccessToken pat) { tokenId = pat.Id; expires = pat.ExpiresAt; }
+        _connections[context.ConnectionId] = (tokenId, expires, context);
+        if (tokenId != null && (_tokens.IsBlocked(tokenId) || TokenClock.Expired(expires, TokenClock.Now(_time)))) context.Abort();      // revoked while it was connecting
     }
 
     public void Remove(string connectionId) => _connections.TryRemove(connectionId, out _);
@@ -66,7 +67,7 @@ public sealed class HubConnections
 
     /// <summary>Connections that may receive events now: the Owner's and those of tokens that are not being revoked.</summary>
     public IReadOnlyList<string> Deliverable() =>
-        _connections.Where(c => c.Value.TokenId == null || !_tokens.IsBlocked(c.Value.TokenId)).Select(c => c.Key).ToList();
+        _connections.Where(c => c.Value.TokenId == null || (!_tokens.IsBlocked(c.Value.TokenId) && !TokenClock.Expired(c.Value.ExpiresAt, TokenClock.Now(_time)))).Select(c => c.Key).ToList();
 }
 
 /// <summary>Pushes platform events to the Owner's browser and live access-token clients. Payloads come from services that already redact.</summary>

@@ -5,6 +5,14 @@ namespace Autonomix.Platform.AccessTokens;
 /// <summary>A request of a revoked or expired access token was cut. Derives from <see cref="OperationCanceledException"/> so callers treat it as a stop, never as a failure to retry.</summary>
 public sealed class TokenCutException() : OperationCanceledException("the access token was revoked or expired; the request was cut");
 
+/// <summary>The one rule for token expiry, used everywhere (admission, commit section, hub delivery, sweep, listing): at <c>now == ExpiresAt</c> the token is expired.</summary>
+public static class TokenClock
+{
+    public static DateTime Now(TimeProvider time) => time.GetUtcNow().UtcDateTime;
+    /// <summary>Compared as instants in .NET, never as text: the stored text can have any number of fractional digits.</summary>
+    public static bool Expired(DateTime expiresAt, DateTime now) => expiresAt.Ticks <= now.Ticks;
+}
+
 /// <summary>
 /// One request that was let in with an access token. A WebSocket or SSE connection is one long request. <see cref="Cut"/> aborts it and waits
 /// until a database save of this request that is already running has finished; after that no save of this request can start.
@@ -13,12 +21,13 @@ public sealed class LiveRequest : IDisposable
 {
     private readonly LiveRequests _owner;
     private readonly Action _abort;
+    private readonly TimeProvider _time;
     private readonly SemaphoreSlim _commit = new(1, 1);
     private volatile bool _cut;
     internal readonly long Key;
 
-    internal LiveRequest(LiveRequests owner, long key, string tokenId, DateTime expiresAt, Action abort)
-    { _owner = owner; Key = key; TokenId = tokenId; ExpiresAt = expiresAt; _abort = abort; }
+    internal LiveRequest(LiveRequests owner, TimeProvider time, long key, string tokenId, DateTime expiresAt, Action abort)
+    { _owner = owner; _time = time; Key = key; TokenId = tokenId; ExpiresAt = expiresAt; _abort = abort; }
 
     public string TokenId { get; }
     public DateTime ExpiresAt { get; }
@@ -37,12 +46,19 @@ public sealed class LiveRequest : IDisposable
     internal async Task EnterCommitAsync(CancellationToken ct)
     {
         await _commit.WaitAsync(ct);
-        if (_cut) { _commit.Release(); throw new TokenCutException(); }
+        Check();
     }
 
     internal void EnterCommit()
     {
         _commit.Wait();
+        Check();
+    }
+
+    /// <summary>Inside the commit section: a cut request, or one whose token expired (at or after ExpiresAt), stores nothing and is aborted.</summary>
+    private void Check()
+    {
+        if (!_cut && TokenClock.Expired(ExpiresAt, TokenClock.Now(_time))) { _cut = true; try { _abort(); } catch { } }
         if (_cut) { _commit.Release(); throw new TokenCutException(); }
     }
 
@@ -59,12 +75,17 @@ public sealed class LiveRequest : IDisposable
 public sealed class LiveRequests : IDisposable
 {
     private readonly ConcurrentDictionary<long, LiveRequest> _all = new();
-    private readonly Timer _expiry;
+    private readonly ITimer _expiry;
+    private readonly TimeProvider _time;
     private long _next;
 
     private static readonly AsyncLocal<LiveRequest?> CurrentRequest = new();
 
-    public LiveRequests() => _expiry = new Timer(_ => _ = SweepAsync(), null, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
+    public LiveRequests(TimeProvider? time = null)
+    {
+        _time = time ?? TimeProvider.System;
+        _expiry = _time.CreateTimer(_ => _ = SweepAsync(), null, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
+    }
 
     /// <summary>The access-token request the running code belongs to, or null (the Owner, a background run, startup).</summary>
     public static LiveRequest? Current { get => CurrentRequest.Value; set => CurrentRequest.Value = value; }
@@ -74,7 +95,7 @@ public sealed class LiveRequests : IDisposable
 
     public LiveRequest Register(string tokenId, DateTime expiresAt, Action abort)
     {
-        var r = new LiveRequest(this, Interlocked.Increment(ref _next), tokenId, expiresAt, abort);
+        var r = new LiveRequest(this, _time, Interlocked.Increment(ref _next), tokenId, expiresAt, abort);
         _all[r.Key] = r;
         return r;
     }
@@ -88,12 +109,13 @@ public sealed class LiveRequests : IDisposable
         await Task.WhenAll(mine.Select(async r => { try { await r.CutAsync(); } catch { } }));
     }
 
-    private async Task SweepAsync()
+    /// <summary>Cuts the requests of every token that has expired by now. Runs from the timer; public so a test can run it at a chosen time.</summary>
+    public async Task SweepAsync()
     {
         try
         {
-            var now = DateTime.UtcNow;
-            var due = _all.Values.Where(r => !r.IsCut && r.ExpiresAt <= now).ToList();
+            var now = TokenClock.Now(_time);
+            var due = _all.Values.Where(r => !r.IsCut && TokenClock.Expired(r.ExpiresAt, now)).ToList();
             foreach (var r in due) await r.CutAsync();
         }
         catch { /* the next tick tries again */ }
