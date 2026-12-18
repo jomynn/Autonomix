@@ -15,6 +15,9 @@ public static class Security
     private static readonly string[] LoopbackNames = ["127.0.0.1", "localhost", "[::1]"];
     private static readonly int[] DevPorts = [5173];
 
+    /// <summary>Test hook: runs right before the last check ahead of the handler, so a test can move the clock or start a revoke at that point. Null in the program.</summary>
+    public static Func<HttpContext, Task>? BeforeNext { get; set; }
+
     public static void Use(WebApplication app)
     {
         var token = app.Services.GetRequiredService<OwnerToken>();
@@ -70,6 +73,10 @@ public static class Security
                                 new { tokenId = pat.Id, pat.Name, pat.Prefix, method = ctx.Request.Method, path = path.Value }, ctx.RequestAborted);
                         ctx.Items["actor"] = "token:" + pat.Name;
                         ctx.Items["accessToken"] = pat;
+                        // The last application check before the handler: same rule as everywhere (block, and expiry through the injected clock).
+                        var time = ctx.RequestServices.GetRequiredService<TimeProvider>();
+                        if (BeforeNext != null) await BeforeNext(ctx);
+                        if (service.IsBlocked(pat.Id) || TokenClock.Expired(pat.ExpiresAt, TokenClock.Now(time))) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
                         await next();
                     }
                     catch (TokenCutException) { ctx.Abort(); }

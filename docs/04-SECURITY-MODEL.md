@@ -277,3 +277,9 @@ Accepting a work item needs a passed audit of the exact diff in the worktree. Th
 | Evidence | `owner_config.changed` (before and after values, revision) and `project_registered_from_source`. Only paths and commit ids are recorded; evidence goes through the existing redactor. |
 
 Not changed: agents, Reviewer read-only, Test Agent, no push/merge/deploy, verified-only unlock, NEXORA Map read-only.
+
+## Where a revoked or expired token stops (added 2026-12-18, Owner decision, M1 round 7)
+
+A token is checked, with one rule (`TokenClock.Expired` through the injected `TimeProvider`: expired when now >= ExpiresAt; and "blocked" once a revoke has started), at these points: when a request is admitted; again just before the handler runs; inside every save (the commit section); and, for events, **for each connection immediately before the event is handed to SignalR**. Open connections and requests in progress are cut when the revoke starts and when the expiry timer runs.
+
+**Stated limit.** The last application check is not the transport. An event that has already been handed to SignalR for a connection may still arrive on it; a side effect already started outside a save (a file written, a git command) is not undone. **Owner decision: a window that remains between the last application check and the transport is a documented limit, not a merge blocker.** Owner connections are never cut.

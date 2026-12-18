@@ -66,14 +66,32 @@ public sealed class HubConnections
     }
 
     /// <summary>Connections that may receive events now: the Owner's and those of tokens that are not being revoked.</summary>
-    public IReadOnlyList<string> Deliverable() =>
-        _connections.Where(c => c.Value.TokenId == null || (!_tokens.IsBlocked(c.Value.TokenId) && !TokenClock.Expired(c.Value.ExpiresAt, TokenClock.Now(_time)))).Select(c => c.Key).ToList();
+    public IReadOnlyList<string> Deliverable() => _connections.Keys.Where(Deliverable).ToList();
+
+    /// <summary>The check made immediately before an event is handed to SignalR for one connection.</summary>
+    public bool Deliverable(string connectionId) =>
+        _connections.TryGetValue(connectionId, out var c) && (c.TokenId == null || (!_tokens.IsBlocked(c.TokenId) && !TokenClock.Expired(c.ExpiresAt, TokenClock.Now(_time))));
 }
 
 /// <summary>Pushes platform events to the Owner's browser and live access-token clients. Payloads come from services that already redact.</summary>
 public sealed class HubEventPublisher(IHubContext<EventsHub> hub, HubConnections connections) : IEventPublisher
 {
-    public Task PublishAsync(string name, object payload) => hub.Clients.Clients(connections.Deliverable()).SendAsync(name, payload);
+    /// <summary>Test hook: runs for each connection right before its check and hand-off. Null in the program.</summary>
+    public static Func<string, Task>? BeforeHandOff { get; set; }
+
+    /// <summary>
+    /// One hand-off per connection, each preceded by its own block and expiry check. Anything already handed to SignalR may still arrive:
+    /// that window (between the last application check and the transport) is the documented limit.
+    /// </summary>
+    public async Task PublishAsync(string name, object payload)
+    {
+        foreach (var id in connections.Deliverable())
+        {
+            if (BeforeHandOff != null) await BeforeHandOff(id);
+            if (!connections.Deliverable(id)) continue;
+            try { await hub.Clients.Client(id).SendAsync(name, payload); } catch { /* one closed connection must not stop the others */ }
+        }
+    }
 }
 
 public static class ApiApp

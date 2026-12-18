@@ -8,6 +8,7 @@ using Autonomix.Platform.Agents;
 using Autonomix.Platform.Evidence;
 using Autonomix.Platform.Persistence;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -67,17 +68,19 @@ public sealed class ClockFixture : IAsyncLifetime
 public class ExpiryClockTests : IClassFixture<ClockFixture>
 {
     private readonly ClockFixture _f;
-    public ExpiryClockTests(ClockFixture f) => _f = f;
+    private readonly Xunit.Abstractions.ITestOutputHelper _out;
+    public ExpiryClockTests(ClockFixture f, Xunit.Abstractions.ITestOutputHelper output) { _f = f; _out = output; }
     private T Svc<T>() where T : notnull => _f.App.Services.GetRequiredService<T>();
     private static async Task<bool> WaitAsync(Func<bool> cond, int ms = 8000) { var until = DateTime.UtcNow.AddMilliseconds(ms); while (DateTime.UtcNow < until) { if (cond()) return true; await Task.Delay(25); } return cond(); }
 
     /// <summary>The limit of 10 active tokens is shared by every test of this fixture: start each test with none.</summary>
     private async Task CleanAsync()
     {
+        // Reset the clock FIRST: a token that a previous test moved into the "expired" state is active again under the reset clock and must be seen and deleted.
+        _f.Clock.Set(new DateTimeOffset(DateTime.UtcNow.Date.AddSeconds((long)DateTime.UtcNow.TimeOfDay.TotalSeconds), TimeSpan.Zero));
         using var owner = _f.Client();
         foreach (var t in (await owner.GetFromJsonAsync<JsonElement>("/api/access-tokens")).GetProperty("tokens").EnumerateArray().Where(x => x.GetProperty("status").GetString() == "active"))
             await owner.DeleteAsync("/api/access-tokens/" + t.GetProperty("id").GetString());
-        _f.Clock.Set(new DateTimeOffset(DateTime.UtcNow.Date.AddSeconds((long)DateTime.UtcNow.TimeOfDay.TotalSeconds), TimeSpan.Zero));
     }
 
     /// <summary>A token whose stored expiry is <paramref name="expires"/>, written as text with no fractional digits (as an older or foreign writer could).</summary>
@@ -415,5 +418,111 @@ public class ExpiryClockTests : IClassFixture<ClockFixture>
         await PublishAsync("after"); await Task.Delay(300);
         Assert.Equal(1, poll.Got);
         Assert.True(await WaitAsync(() => Svc<LiveRequests>().CountFor(id) == 0));
+    }
+
+    // ---- R7-01, R7-02 ------------------------------------------------------------------------------------------------------
+
+    /// <summary>R7-01: the last check before the handler uses the same rule as everywhere else. The hook moves the clock (or starts a revoke) at that exact point.</summary>
+    [Theory]
+    [InlineData("none")]
+    [InlineData("expiry-at-boundary")]
+    [InlineData("expiry-after")]
+    [InlineData("revoke")]
+    public async Task The_last_check_before_the_handler_refuses_a_token_that_expired_or_was_revoked_after_admission(string what)
+    {
+        await CleanAsync();
+        var t0 = _f.Clock.GetUtcNow(); var expiry = t0.AddSeconds(10);
+        var (id, secret) = await TokenAsync("last-check-" + what, expiry, "read", "tasks:create");
+        var ws = await SandboxAsync();
+        var agent = (await Svc<AgentService>().GetByNameAsync("Assistant"))!.Id;
+        _f.Clock.Set(expiry.AddTicks(-1));
+        var before = await CountsAsync();
+        var fired = 0;
+        Security.BeforeNext = async ctx =>
+        {
+            if (ctx.Request.Host.Port != _f.Port || !ctx.Request.Headers.Authorization.ToString().Contains(secret) || what == "none") return;
+            if (Interlocked.Increment(ref fired) != 1) return;
+            if (what == "expiry-at-boundary") _f.Clock.Set(expiry);
+            else if (what == "expiry-after") _f.Clock.Set(expiry.AddSeconds(5));
+            else { using var o = _f.Client(); await o.DeleteAsync("/api/access-tokens/" + id); }
+        };
+        try
+        {
+            using var http = _f.Client(secret);
+            HttpStatusCode? code = null;
+            try { code = (await http.PostAsJsonAsync("/api/tasks", new { agentId = agent, workspaceId = ws, prompt = "last check" })).StatusCode; } catch (HttpRequestException) { }
+            if (what == "none") { Assert.Equal(HttpStatusCode.OK, code); Assert.Equal((before.Tasks + 1, before.Records + 1), await CountsAsync()); }
+            else
+            {
+                Assert.Equal(1, fired);
+                Assert.True(code != HttpStatusCode.OK, $"the client was told it worked ({code})");
+                if (code != null) Assert.Equal(HttpStatusCode.Unauthorized, code);
+                Assert.Equal(before, await CountsAsync());
+                if (what.StartsWith("expiry"))
+                {
+                    // A read stores nothing, so only the check right before the handler can refuse it: it must, with the same rule.
+                    _f.Clock.Set(expiry.AddTicks(-1)); fired = 0;
+                    Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/status")).StatusCode);
+                    Assert.Equal(1, fired);
+                }
+            }
+        }
+        finally { Security.BeforeNext = null; }
+    }
+
+    /// <summary>R7-02: each hand-off to SignalR has its own check. The hook moves the clock (or revokes) after the list was made and before the first hand-off.</summary>
+    [Theory]
+    [InlineData("expiry")]
+    [InlineData("revoke")]
+    public async Task An_event_is_checked_for_each_connection_right_before_it_is_handed_over_and_the_Owner_still_gets_it(string what)
+    {
+        await CleanAsync();
+        var t0 = _f.Clock.GetUtcNow(); var expiry = t0.AddSeconds(10);
+        var (id, secret) = await TokenAsync("hand-off-" + what, expiry);
+        var (otherId, other) = await TokenAsync("hand-off-other-" + what, t0.AddDays(2));
+        _f.Clock.Set(expiry.AddTicks(-1));
+        await using var a = await ConnectAsync(secret, HttpTransportType.WebSockets);
+        await using var b = await ConnectAsync(secret, HttpTransportType.WebSockets);
+        await using var o = await ConnectAsync(other, HttpTransportType.WebSockets);
+        await using var owner = await ConnectAsync(_f.Token, HttpTransportType.WebSockets);
+        await PublishAsync("control");                                          // control: everyone gets it
+        Assert.True(await WaitAsync(() => a.Got == 1 && b.Got == 1 && o.Got == 1 && owner.Got == 1));
+
+        var mine = new[] { a.Conn.ConnectionId!, b.Conn.ConnectionId!, o.Conn.ConnectionId!, owner.Conn.ConnectionId! };
+        var fired = 0;
+        HubEventPublisher.BeforeHandOff = async cid =>
+        {
+            if (!mine.Contains(cid) || Interlocked.Increment(ref fired) != 1) return;
+            if (what == "expiry") _f.Clock.Set(expiry);
+            else { using var ow = _f.Client(); await ow.DeleteAsync("/api/access-tokens/" + id); }
+        };
+        try { await PublishAsync("moving"); }
+        finally { HubEventPublisher.BeforeHandOff = null; }
+        Assert.True(await WaitAsync(() => owner.Got == 2 && o.Got == 2));        // the Owner and the other valid token are unchanged
+        await Task.Delay(300);
+        Assert.Equal(1, a.Got); Assert.Equal(1, b.Got);                          // nothing handed over to the dead token, on either of its connections
+    }
+
+    /// <summary>R7-02 cost: per-connection sending against one call for the whole list, 50 connections. The measurement is written to the test output.</summary>
+    [Fact]
+    public async Task Sending_per_connection_to_50_connections_costs_little_more_than_one_call_for_all()
+    {
+        await CleanAsync();
+        var conns = new List<Live>();
+        try
+        {
+            for (var i = 0; i < 50; i++) conns.Add(await ConnectAsync(_f.Token, HttpTransportType.WebSockets));
+            var hub = Svc<Microsoft.AspNetCore.SignalR.IHubContext<EventsHub>>(); var cons = Svc<HubConnections>();
+            await PublishAsync("warm"); await hub.Clients.Clients(cons.Deliverable()).SendAsync("probe", new { m = "warm" });
+            const int rounds = 20;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < rounds; i++) await hub.Clients.Clients(cons.Deliverable()).SendAsync("probe", new { m = "one-call" });
+            var oneCall = sw.Elapsed.TotalMilliseconds / rounds; sw.Restart();
+            for (var i = 0; i < rounds; i++) await PublishAsync("per-connection");
+            var perConn = sw.Elapsed.TotalMilliseconds / rounds;
+            _out.WriteLine($"MEASURED 50 connections, {rounds} rounds: one call for the list {oneCall:F2} ms per event; per connection {perConn:F2} ms per event; difference {perConn - oneCall:F2} ms");
+            Assert.True(perConn < 250, $"per-connection sending took {perConn:F1} ms per event");
+        }
+        finally { foreach (var c in conns) await c.DisposeAsync(); }
     }
 }
