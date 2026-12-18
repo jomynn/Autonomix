@@ -165,11 +165,11 @@ public sealed partial class WikiService
             }
             page.Title = title; page.Summary = summary; page.Content = content; page.Sha = sha; page.Chars = chars;
             page.UpdatedBy = by; page.UpdatedAt = now;
-            await db.SaveChangesAsync(ct);
-            await PruneAsync(db, page.Id, ct);
-
-            await _evidence.AppendAsync(EvidenceKind.Observed, "wiki_page_written", taskId,
+            // The page, its revision and the record are one save: the agent never reads memory that has no record. Pruning old revisions
+            // follows; if it fails the extra revisions stay, which the next write prunes.
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "wiki_page_written", taskId,
                 new { agentId, path, page.Version, sha, chars, by, redacted }, ct);
+            await PruneAsync(db, page.Id, ct);
             return new WikiWriteResult(page, redacted, others + chars);
         }
         finally { _write.Release(); }
@@ -186,8 +186,7 @@ public sealed partial class WikiService
             if (page == null) return false;
             db.Remove(page);
             db.RemoveRange(db.Set<WikiRevision>().Where(r => r.PageId == pageId));
-            await db.SaveChangesAsync(ct);
-            await _evidence.AppendAsync(EvidenceKind.Observed, "wiki_page_deleted", null,
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "wiki_page_deleted", null,
                 new { page.AgentId, page.Path, page.Version, page.Sha, by }, ct);
             return true;
         }

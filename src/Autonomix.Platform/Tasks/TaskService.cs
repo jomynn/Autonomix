@@ -66,9 +66,9 @@ public sealed class TaskService
         task.SetWriteRoots(roots);
         db.Tasks.Add(task);
         db.Messages.Add(new Message { SessionId = session.Id, TaskId = task.Id, Role = "user", Content = r.Prompt });
-        await db.SaveChangesAsync(ct);
-
-        await _evidence.AppendAsync(EvidenceKind.Observed, "task_created", task.Id,
+        // The task, its session and message and the record are one save. A task stored without its record would be queued again at the
+        // next start and run unrecorded.
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "task_created", task.Id,
             new { task.Id, agent = agent.Name, role = agent.Role, workspace = ws.Name, ws.ReadOnly, task.Kind, writeRoots = roots, promptChars = r.Prompt.Length }, ct);
         await _events.PublishAsync("task", new { task.Id, task.SessionId, status = task.Status.ToString() });
         _queue.Enqueue(task.Id);
@@ -78,13 +78,13 @@ public sealed class TaskService
     public async Task<bool> CancelAsync(string taskId, CancellationToken ct = default)
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
-        // A queued task is cancelled in the database; the worker skips anything that is no longer queued.
-        var n = await db.Tasks.Where(t => t.Id == taskId && t.Status == AgentTaskStatus.Queued)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, AgentTaskStatus.Cancelled)
-                .SetProperty(t => t.FinishedAt, DateTime.UtcNow), ct);
-        if (n > 0)
+        // A queued task is cancelled in the database; the worker skips anything that is no longer queued. The change and its record are one save.
+        var queued = await db.Tasks.FirstOrDefaultAsync(t => t.Id == taskId && t.Status == AgentTaskStatus.Queued, ct);
+        if (queued != null)
         {
-            await _evidence.AppendAsync(EvidenceKind.Observed, "task_cancelled_before_start", taskId, new { }, ct);
+            queued.Status = AgentTaskStatus.Cancelled;
+            queued.FinishedAt = DateTime.UtcNow;
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "task_cancelled_before_start", taskId, new { }, ct);
             await _events.PublishAsync("task", new { Id = taskId, status = nameof(AgentTaskStatus.Cancelled) });
             return true;
         }

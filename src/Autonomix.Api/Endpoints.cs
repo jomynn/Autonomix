@@ -76,6 +76,7 @@ public static class Endpoints
             var (status, msg) = e switch
             {
                 Autonomix.Platform.AccessTokens.AccessTokenException or AgentValidationException or TaskValidationException or WorkItemException or Autonomix.Developer.TaskGraph.TaskGraphException or McpException or WikiException or Autonomix.Platform.Gateway.McpGatewayException or Autonomix.Platform.Providers.ProviderKeyStoreException or Autonomix.Platform.Kickoff.DocReviewException or Autonomix.Platform.Schedules.ScheduleException or ArgumentException => (400, e.Message),
+                Autonomix.Platform.Evidence.ChangeNotStoredException => (500, e.Message),   // the message tells the Owner it is NOT stored
                 UnauthorizedAccessException => (403, e.Message),
                 FileNotFoundException or DirectoryNotFoundException => (404, "not found"),
                 _ => (500, "internal error"),
@@ -176,17 +177,26 @@ public static class Endpoints
 
         // schedules (Owner only: agents cannot create or change them)
         // ---- access tokens and provider keys: Owner token only (Security.RequiredScope never grants these paths to a token)
-        api.MapGet("/access-tokens", async (Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) =>
+        api.MapGet("/access-tokens", async (Autonomix.Platform.AccessTokens.AccessTokenService s, TimeProvider time, CancellationToken ct) =>
             new { scopes = Autonomix.Platform.AccessTokens.AccessScopes.All, maxActive = Autonomix.Platform.AccessTokens.AccessTokenService.MaxActive,
-                  maxDays = Autonomix.Platform.AccessTokens.AccessTokenService.MaxDays, tokens = (await s.ListAsync(ct)).Select(TokenView) });
-        api.MapPost("/access-tokens", async (AccessTokenDto d, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) =>
+                  maxDays = Autonomix.Platform.AccessTokens.AccessTokenService.MaxDays, tokens = (await s.ListAsync(ct)).Select(t => TokenView(t, time)) });
+        api.MapPost("/access-tokens", async (AccessTokenDto d, Autonomix.Platform.AccessTokens.AccessTokenService s, TimeProvider time, CancellationToken ct) =>
         {
             var c = await s.CreateAsync(d.Name, d.Scopes ?? [], d.ExpiresInDays, ct);
-            return new { token = TokenView(c.Token), secret = c.Secret };
+            return new { token = TokenView(c.Token, time), secret = c.Secret };
         });
         // Every use of an access token, every MCP gateway call and every pre-merge audit, newest first.
         api.MapGet("/access-tokens/activity", async (EvidenceService ev, int? take, CancellationToken ct) => await ev.ListActivityAsync(take ?? 200, ct));
-        api.MapDelete("/access-tokens/{id}", async (string id, Autonomix.Platform.AccessTokens.AccessTokenService s, CancellationToken ct) => TokenView(await s.RevokeAsync(id, ct)));
+        api.MapDelete("/access-tokens/{id}", async (string id, Autonomix.Platform.AccessTokens.AccessTokenService s, TimeProvider time, CancellationToken ct) =>
+        {
+            var r = await s.RevokeAsync(id, ct);
+            if (r.RecordWritten) return Results.Ok(TokenView(r.Token, time));
+            // REVOKED, durable; only the evidence record is missing. Said plainly, with the token's own fields as before.
+            var fields = System.Text.Json.JsonSerializer.SerializeToElement(TokenView(r.Token, time), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var body = fields.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone());
+            body["evidenceRecorded"] = false; body["warning"] = r.RecordProblem;
+            return Results.Ok(body);
+        });
 
         api.MapGet("/provider-keys", (IOptions<AutonomixOptions> o, IProviderKeyStore keys) =>
         {
@@ -417,10 +427,10 @@ public static class Endpoints
 
     private static RunBy Asker(HttpContext http) => http.Items.ContainsKey("accessToken") ? RunBy.Token : RunBy.Owner;
 
-    private static object TokenView(Autonomix.Platform.AccessTokens.AccessToken t) => new
+    private static object TokenView(Autonomix.Platform.AccessTokens.AccessToken t, TimeProvider time) => new
     {
         t.Id, t.Name, t.Prefix, scopes = t.GetScopes(), t.CreatedAt, t.ExpiresAt, t.LastUsedAt, t.RevokedAt,
-        status = t.RevokedAt != null ? "revoked" : t.ExpiresAt <= DateTime.UtcNow ? "expired" : "active",
+        status = t.RevokedAt != null ? "revoked" : Autonomix.Platform.AccessTokens.TokenClock.Expired(t.ExpiresAt, Autonomix.Platform.AccessTokens.TokenClock.Now(time)) ? "expired" : "active",
     };
     private static object TeamView(Team t) => new { t.Id, t.Name, t.Description, t.DeveloperAgentId, reviewerAgentIds = t.GetReviewerIds(), t.CreatedAt };
 

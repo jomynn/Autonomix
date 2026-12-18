@@ -143,12 +143,12 @@ public class SchemaSafetyTests
             var e = await RunAsync(dir, SchemaSteps.All, killed);
 
             Assert.NotNull(e);
-            Assert.Empty(SchemaProbe.Tables(file));               // not 25 tables at version 0
+            Assert.Empty(SchemaProbe.Tables(file));               // not 26 tables at version 0
             Assert.Equal(0, SchemaProbe.UserVersion(file));
 
             Assert.Null(await RunAsync(dir, SchemaSteps.All));    // the next start creates it normally
             Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
-            Assert.Equal(25, SchemaProbe.Tables(file).Count);
+            Assert.Equal(26, SchemaProbe.Tables(file).Count);   // 25 and EvidenceTail (version 3)
             Assert.Empty(Copies(dir));                            // it was never treated as a legacy database
         }
         finally { Cleanup(dir); }

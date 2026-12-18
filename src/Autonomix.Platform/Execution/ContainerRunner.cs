@@ -45,6 +45,49 @@ public sealed partial class ContainerRunner
 
     public string RunsRoot => Path.Combine(_opts.DataDir, "runs");
 
+    public const string LabelKey = "autonomix.data";
+
+    /// <summary>Names one data folder: a hash of its canonical path, so a container can be tied to the folder that started it and to no other.</summary>
+    public static string LabelValue(string dataDir) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(PathGuard.Canonicalize(Path.GetFullPath(dataDir))))).ToLowerInvariant()[..24];
+
+    public string Label => LabelKey + "=" + LabelValue(_opts.DataDir);
+
+    /// <summary>
+    /// Called once at start-up, under the instance lock, so no run of this folder is live: removes the containers this data folder
+    /// started and left behind (a stop with SIGKILL or a crash during a verification), and the run folders of those runs. A container
+    /// is removed only when its label names this folder, read again from the container itself; never by its name alone, and never one
+    /// that another data folder or another program started. Returns the ids removed. Docker being absent is not an error.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> RemoveLeftoversAsync(CancellationToken ct)
+    {
+        var removed = new List<string>();
+        var env = SafeProcess.MinimalEnv("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG");
+        try
+        {
+            var list = await SafeProcess.RunAsync("docker", ["ps", "-a", "-q", "--no-trunc", "--filter", "label=" + Label], Path.GetTempPath(), env, TimeSpan.FromSeconds(20), ct);
+            if (list.ExitCode == 0)
+                foreach (var id in list.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(id, "^[0-9a-f]{64}$")) continue;
+                    var has = await SafeProcess.RunAsync("docker", ["inspect", "--format", "{{index .Config.Labels \"" + LabelKey + "\"}}", id], Path.GetTempPath(), env, TimeSpan.FromSeconds(20), ct);
+                    if (has.ExitCode != 0 || has.Stdout.Trim() != LabelValue(_opts.DataDir)) continue;
+                    var rm = await SafeProcess.RunAsync("docker", ["rm", "-f", id], Path.GetTempPath(), env, TimeSpan.FromSeconds(30), ct);
+                    if (rm.ExitCode == 0) removed.Add(id);
+                }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { /* no Docker: nothing of ours can be running */ }
+        try
+        {
+            if (Directory.Exists(RunsRoot))
+                foreach (var d in new DirectoryInfo(RunsRoot).EnumerateDirectories())
+                    if (!d.Attributes.HasFlag(FileAttributes.ReparsePoint)) try { d.Delete(true); } catch { }
+        }
+        catch { /* best effort */ }
+        return removed;
+    }
+
     public RunProfile? Find(string id) => _opts.RunProfiles.FirstOrDefault(p => p.Id == id);
 
     public static void ValidateProfile(RunProfile p)
@@ -83,7 +126,7 @@ public sealed partial class ContainerRunner
         try
         {
             var (sha, files) = Snapshot(workspaceRoot, snap, ct);
-            var args = BuildArgs(profile, name, snap);
+            var args = BuildArgs(profile, name, snap, Label);
             var cmdLine = "docker " + string.Join(' ', args.Where(a => a != name));
 
             var r = await SafeProcess.RunAsync("docker", args, runDir, env, TimeSpan.FromSeconds(profile.TimeoutSeconds + 5), ct,
@@ -110,7 +153,7 @@ public sealed partial class ContainerRunner
         }
     }
 
-    public static List<string> BuildArgs(RunProfile p, string containerName, string snapshotDir)
+    public static List<string> BuildArgs(RunProfile p, string containerName, string snapshotDir, string? label = null)
     {
         var a = new List<string>
         {
@@ -131,6 +174,7 @@ public sealed partial class ContainerRunner
             "--workdir", "/workspace",
             "-e", "HOME=/tmp",
         };
+        if (label != null) { a.Insert(2, "--label"); a.Insert(3, label); }
         foreach (var (k, v) in p.Env.OrderBy(x => x.Key, StringComparer.Ordinal)) { a.Add("-e"); a.Add($"{k}={v}"); }
         a.Add(p.Image);
         a.AddRange(p.Command);
@@ -152,28 +196,41 @@ public sealed partial class ContainerRunner
         using var h = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long total = 0; var count = 0;
 
-        void Walk(string src, string dst, string rel)
+        // Folders and files are reached through the workspace root one opened folder at a time (SafeFs), so a folder swapped for a link while
+        // the copy runs cannot pull files from outside the workspace into the snapshot.
+        const UnixFileMode DirMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+
+        List<SafeFs.Entry> Entries(string rel) =>
+            SafeFs.Supported ? SafeFs.List(root, rel)
+            : new DirectoryInfo(Path.Combine(root, rel)).EnumerateFileSystemInfos()
+                .Select(e => new SafeFs.Entry(e.Name, e is DirectoryInfo, e.LinkTarget != null, e is FileInfo fi ? fi.Length : 0)).ToList();
+
+        void Walk(string dst, string rel)
         {
-            var dirInfo = new DirectoryInfo(src);
-            foreach (var e in dirInfo.EnumerateFileSystemInfos().OrderBy(x => x.Name, StringComparer.Ordinal))
+            foreach (var e in Entries(rel).OrderBy(x => x.Name, StringComparer.Ordinal))
             {
                 ct.ThrowIfCancellationRequested();
-                if (e.LinkTarget != null || PathGuard.IsGitName(e.Name) || PathGuard.IsSecretName(e.Name) || e.Name.StartsWith(".ax-")) continue;
+                if (e.IsLink || PathGuard.IsGitName(e.Name) || PathGuard.IsSecretName(e.Name) || e.Name.StartsWith(".ax-")) continue;
                 var r = rel.Length == 0 ? e.Name : rel + "/" + e.Name;
                 var target = Path.Combine(dst, e.Name);
-                if (e is DirectoryInfo d)
+                if (e.IsDirectory)
                 {
                     Directory.CreateDirectory(target);
-                    File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-                    Walk(d.FullName, target, r);
+                    File.SetUnixFileMode(target, DirMode);
+                    Walk(target, r);
                 }
-                else if (e is FileInfo f)
+                else
                 {
-                    if (f.Length > MaxFileBytes) throw new ContainerException($"file too large for a run snapshot: {r}");
-                    total += f.Length;
+                    if (e.Length > MaxFileBytes) throw new ContainerException($"file too large for a run snapshot: {r}");
+                    total += e.Length;
                     if (++count > MaxFiles || total > MaxSnapshotBytes) throw new ContainerException("workspace is too large for a run snapshot");
-                    File.Copy(f.FullName, target);
-                    var exec = (File.GetUnixFileMode(f.FullName) & UnixFileMode.UserExecute) != 0;
+                    bool exec;
+                    using (var from = SafeFs.Supported ? SafeFs.OpenRead(root, r) : File.OpenRead(Path.Combine(root, r)))
+                    {
+                        exec = (File.GetUnixFileMode(from.SafeFileHandle) & UnixFileMode.UserExecute) != 0;
+                        using var to = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        from.CopyTo(to);
+                    }
                     File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead
                         | (exec ? UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute : 0));
                     h.AppendData(Encoding.UTF8.GetBytes(r + "\0"));
@@ -182,7 +239,7 @@ public sealed partial class ContainerRunner
                 }
             }
         }
-        Walk(root, dest, "");
+        Walk(dest, "");
         File.SetUnixFileMode(dest, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         return (Convert.ToHexString(h.GetHashAndReset()).ToLowerInvariant(), count);
     }

@@ -23,6 +23,6 @@ export function chainNote(c: ChainReply): ChainNote {
     return { level: "bad", text: (c.reason ?? "the evidence check failed") + tail };
   }
   const s = c.checkpoint?.status;
-  if (s === "baseline" || s === "writeFailed") return { level: "note", text: c.checkpoint!.message };
+  if (s === "baseline" || s === "writeFailed" || s === "behind") return { level: "note", text: c.checkpoint!.message };
   return { level: "ok", text: `intact · ${c.records} records` };
 }

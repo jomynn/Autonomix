@@ -148,6 +148,18 @@ public sealed class EvidenceRecord : IEntity
     public string Hash { get; set; } = "";
 }
 
+/// <summary>
+/// The end of the evidence log as the DATABASE knows it: one row (Id 1), updated in the same transaction as every evidence record, so the record
+/// and this row exist together or not at all. It cannot fall behind the log by a crash. The checkpoint and high-water files outside the database
+/// follow it and may lag, never lead. Deleting the newest record leaves this row naming a record that is gone.
+/// </summary>
+public sealed class EvidenceTail : IEntity
+{
+    public int Id { get; set; } = 1;
+    public long LastId { get; set; }
+    public string LastHash { get; set; } = "";
+}
+
 public static class JsonOpts
 {
     public static readonly JsonSerializerOptions Default = new(JsonSerializerDefaults.Web)

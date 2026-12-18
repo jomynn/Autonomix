@@ -320,7 +320,7 @@ public class EvidenceCheckpointTests
                 Assert.True((await Ev(app).VerifyChainAsync()).Ok);
             }
             SqliteConnection.ClearAllPools();
-            Assert.Equal(2, SchemaProbe.UserVersion(file));
+            Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
             var cp = Cp(dir);
             Assert.True(cp.GetProperty("baseline").GetBoolean());
             Assert.Equal(15, cp.GetProperty("id").GetInt64());
@@ -329,7 +329,7 @@ public class EvidenceCheckpointTests
             await using (var again = await StartAsync(dir)) { }   // upgrading again: nothing is made twice
             SqliteConnection.ClearAllPools();
             Assert.Equal(bytes, File.ReadAllBytes(CpFile(dir)));
-            Assert.Equal(2, SchemaProbe.UserVersion(file));
+            Assert.Equal(SchemaVersion.Current, SchemaProbe.UserVersion(file));
         }
         finally { Cleanup(dir); }
     }

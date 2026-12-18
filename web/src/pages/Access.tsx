@@ -82,7 +82,7 @@ function Tokens() {
               <td className="dim">{when(t.createdAt)}</td><td className="dim">{when(t.expiresAt)}</td><td className="dim">{t.lastUsedAt ? when(t.lastUsedAt) : "never"}</td>
               <td><span className={"pill " + (t.status === "active" ? "ok" : "bad")}>{t.status}</span></td>
               <td>{t.status === "active" && <button className="btn ghost" disabled={act.busy} onClick={() => {
-                if (confirm(`Revoke "${t.name}"? Scripts using it stop working at once.`)) act.run(async () => { await del("/access-tokens/" + t.id); await data.reload(); });
+                if (confirm(`Revoke "${t.name}"? Scripts using it stop working at once.`)) act.run(async () => { const r = await del("/access-tokens/" + t.id); await data.reload(); if (r && r.evidenceRecorded === false) alert(r.warning ?? "The token is revoked, but the evidence record could not be written."); });
               }}>Revoke</button>}</td>
             </tr>))}</tbody>
         </table>

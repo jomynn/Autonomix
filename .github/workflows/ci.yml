@@ -25,6 +25,11 @@ jobs:
         run: python3 scripts/privacy_scan.py --self-test
       - name: Scan the tracked files
         run: python3 scripts/privacy_scan.py
+      # Every action pinned to a commit SHA, read-only permissions, no pull_request_target, no secrets but GITHUB_TOKEN.
+      - name: Workflow check proves it finds each kind
+        run: python3 scripts/check_pinned_actions.py --self-test
+      - name: Check the workflows
+        run: python3 scripts/check_pinned_actions.py
 
   web:
     runs-on: ubuntu-24.04

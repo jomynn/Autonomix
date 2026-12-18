@@ -21,12 +21,12 @@ public sealed class NullEventPublisher : IEventPublisher
 public sealed record ChainProblem(long Id, string Reason);
 
 /// <summary>
-/// How the log compares with its checkpoint. Status is "ok", "baseline" (ok, but earlier removals cannot be ruled out), "writeFailed"
+/// How the log compares with its checkpoint. Status is "ok", "behind" (ok: stopped between the commit and the checkpoint write; the database tail covers it), "baseline" (ok, but earlier removals cannot be ruled out), "writeFailed"
 /// (ok, the checkpoint is behind), "none" (a database not yet upgraded), or "failed", "missing", "unreadable", which are not ok.
 /// </summary>
 public sealed record CheckpointCheck(string Status, string Message, long? Id = null, long? Count = null, DateTime? At = null)
 {
-    public bool Ok => Status is "ok" or "baseline" or "writeFailed" or "none";
+    public bool Ok => Status is "ok" or "baseline" or "writeFailed" or "behind" or "none";
 }
 
 /// <param name="Ok">False if the chain has any problem or the checkpoint is failed, missing or unreadable.</param>
@@ -94,8 +94,21 @@ public sealed class EvidenceService
                 }
             }
 
-            // Ids stay above the log, the checkpoint and everything issued since a failure: an id is never handed out twice.
-            var id = Math.Max(Math.Max(last?.Id ?? 0, data0?.Id ?? 0), data0?.Failure?.HighestIssuedId ?? 0) + 1;
+            // Ids stay above the log, the checkpoint, the high-water file and everything issued since a failure: an id is never handed out twice.
+            // If the checkpoint cannot be used and the high-water file cannot either, the highest id ever issued is not known (the newest rows
+            // may have been deleted): refuse, rather than guess from the rows that are left. Nothing is reset, recreated or deleted.
+            var hw = _checkpoint.ReadHighWater();
+            if (cp.State != CheckpointFileState.Ok && hw.State != HighWaterState.Ok && (cp.State == CheckpointFileState.Unreadable || await SchemaVersionAsync(db, ct) >= 2))
+                throw new EvidenceIdUnavailableException(
+                    $"No evidence record was written: the evidence checkpoint is {(cp.State == CheckpointFileState.Missing ? "missing" : "unreadable")} and the high-water file " +
+                    $"({HighWaterFile.Name}) is {(hw.State == HighWaterState.Missing ? "missing" : "unreadable")}, so the highest evidence id ever issued cannot be established " +
+                    "and an id could be used twice. Nothing was changed. Recovery: stop the app, restore evidence.checkpoint from the last export " +
+                    "(check it first with --verify-checkpoint), then start the app.");
+            // The database's own tail row (EvidenceTail) is read inside the same unit of work and written with the record: the record and the tail commit
+            // together or not at all. Missing, it is not recreated here (that would hide a removal): evidence is refused and the Owner is told.
+            var tail = await db.EvidenceTail.FirstOrDefaultAsync(x => x.Id == 1, ct)
+                ?? throw new EvidenceIdUnavailableException("No evidence record was written: the database's evidence tail row (EvidenceTail) is missing, so the end of the log cannot be established and nothing is assumed. Nothing was changed. Restore the database from a copy made by this version, or ask for help; the row is never recreated automatically.");
+            var id = Math.Max(Math.Max(Math.Max(Math.Max(last?.Id ?? 0, data0?.Id ?? 0), data0?.Failure?.HighestIssuedId ?? 0), hw.State == HighWaterState.Ok ? hw.Id : 0), tail.LastId) + 1;
             var rec = new EvidenceRecord
             {
                 Id = id,
@@ -108,9 +121,11 @@ public sealed class EvidenceService
             };
             rec.Hash = ComputeHash(rec);
             db.Evidence.Add(rec);
+            tail.LastId = rec.Id; tail.LastHash = rec.Hash;          // same SaveChanges, so the same transaction as the record
             _checkpoint.Fault?.Invoke("before-commit");
             await db.SaveChangesAsync(ct);
             _checkpoint.Fault?.Invoke("after-commit");
+            _checkpoint.Fault?.Invoke("before-checkpoint");
 
             // After the commit: the checkpoint follows the log, never leads it. A missing or unreadable file is not recreated or replaced.
             if (data0 != null)
@@ -119,10 +134,79 @@ public sealed class EvidenceService
                     ? data0 with { Id = rec.Id, Hash = rec.Hash, Count = rec.Id, At = DateTime.UtcNow }
                     : data0 with { Failure = data0.Failure with { HighestIssuedId = rec.Id } });
             }
+            _checkpoint.Fault?.Invoke("before-highwater");
+            _checkpoint.WriteHighWater(rec.Id);
+            _checkpoint.Fault?.Invoke("after-persist");
             _ = _events.PublishAsync("evidence", new { rec.Id, rec.TaskId, kind = rec.Kind.ToString(), rec.Type, rec.At });
             return rec;
         }
         finally { _lock.Release(); }
+    }
+
+    /// <summary>
+    /// What a start does about a stop between a commit and the file writes (the tail is already in the database, the checkpoint or the high-water file
+    /// is behind). Under the instance lock, before anything else writes evidence. It moves the files FORWARD to the tail and only when everything
+    /// agrees: the tail names the newest record with the hash it was stored with, the checkpoint (if readable and not failed) names a record the log
+    /// still has with its hash, and every record after it links to the one before and has its own hash. It never lowers or replaces an unreadable
+    /// file, never recreates a missing checkpoint, never clears a failure; if anything disagrees it writes nothing and the check reports it.
+    /// Returns what it moved (0: nothing to do or nothing safe to do).
+    /// </summary>
+    public async Task<long> CatchUpAnchorsAsync(CancellationToken ct = default)
+    {
+        await _lock.WaitAsync(ct);
+        try
+        {
+            await using var db = await _factory.CreateDbContextAsync(ct);
+            if (await SchemaVersionAsync(db, ct) < 3) return 0;
+            var hw = _checkpoint.ReadHighWater();
+            var cp = _checkpoint.Read();
+            var tail = await db.EvidenceTail.AsNoTracking().FirstOrDefaultAsync(x => x.Id == 1, ct);
+            if (tail == null || tail.LastId <= 0) return 0;
+            var row = await db.Evidence.AsNoTracking().FirstOrDefaultAsync(x => x.Id == tail.LastId, ct);
+            var newest = await db.Evidence.AsNoTracking().MaxAsync(x => (long?)x.Id, ct) ?? 0;
+            if (row == null || row.Hash != tail.LastHash || row.Hash != ComputeHash(row) || newest != tail.LastId) return 0;   // the tail and the log disagree: write nothing
+
+            long moved = 0;
+            if (cp.State == CheckpointFileState.Ok && cp.Data!.Failure == null && cp.Data.Id < tail.LastId)
+            {
+                var anchorHash = cp.Data.Id == 0 ? "" : await db.Evidence.AsNoTracking().Where(x => x.Id == cp.Data.Id).Select(x => x.Hash).FirstOrDefaultAsync(ct);
+                if (anchorHash == cp.Data.Hash)
+                {
+                    var prev = anchorHash; var expected = cp.Data.Id + 1; var ok = true;
+                    await foreach (var r in db.Evidence.AsNoTracking().Where(x => x.Id > cp.Data.Id).OrderBy(x => x.Id).AsAsyncEnumerable().WithCancellation(ct))
+                    {
+                        if (r.Id != expected || r.PrevHash != prev || r.Hash != ComputeHash(r)) { ok = false; break; }
+                        prev = r.Hash; expected++;
+                    }
+                    if (ok && prev == tail.LastHash)
+                    {
+                        _checkpoint.Write(cp.Data with { Id = tail.LastId, Hash = tail.LastHash, Count = tail.LastId, At = DateTime.UtcNow });
+                        moved += tail.LastId - cp.Data.Id;
+                    }
+                }
+            }
+            if (hw.State is HighWaterState.Ok or HighWaterState.Missing && cp.State == CheckpointFileState.Ok && (hw.State == HighWaterState.Missing || hw.Id < tail.LastId))
+            {
+                _checkpoint.WriteHighWater(tail.LastId);
+                moved = Math.Max(moved, 1);
+            }
+            return moved;
+        }
+        finally { _lock.Release(); }
+    }
+
+    private sealed class TailProbe
+    {
+        public long? TailId { get; set; }
+        public string? TailHash { get; set; }
+        public long? Newest { get; set; }
+        public string? HashAtTail { get; set; }
+    }
+
+    private static async Task<long> SchemaVersionAsync(AutonomixDb db, CancellationToken ct)
+    {
+        try { return (await db.Database.SqlQuery<long>($"SELECT user_version AS Value FROM pragma_user_version").ToListAsync(ct)).Single(); }
+        catch (Exception e) when (e is not OperationCanceledException) { return SchemaVersion.Current; }
     }
 
     private static string MismatchReason(string? stored) => stored == null
@@ -201,6 +285,7 @@ public sealed class EvidenceService
 
     private async Task<CheckpointCheck> CompareWithCheckpointAsync(AutonomixDb db, CancellationToken ct)
     {
+        var hwBefore = _checkpoint.ReadHighWater();   // before the log is read, see below
         var read = _checkpoint.Read();
         long version;
         try { version = (await db.Database.SqlQuery<long>($"SELECT user_version AS Value FROM pragma_user_version").ToListAsync(ct)).Single(); }
@@ -226,8 +311,52 @@ public sealed class EvidenceService
             if (stored != cp.Hash)
                 return new("failed", $"The evidence log does not match its checkpoint: {MismatchReason(stored)}. Expected record #{cp.Id} with hash {Short(cp.Hash)}; found {Short(stored ?? "(no such record)")}. {Causes}", cp.Id, cp.Count, cp.At);
         }
+        // The database's own tail (EvidenceTail), checked against the log in ONE statement, so both come from the same snapshot of the database. The files
+        // were read before, so they can only be older than what is read here, never newer: a file ahead of the tail is a database that went back.
+        // Version 3 and later only. Read-only.
+        long behindBy = 0;
+        if (version >= 3)
+        {
+            TailProbe? t;
+            try
+            {
+                t = (await db.Database.SqlQuery<TailProbe>($"""
+                    SELECT t.LastId AS TailId, t.LastHash AS TailHash, (SELECT MAX(Id) FROM Evidence) AS Newest, (SELECT Hash FROM Evidence WHERE Id = t.LastId) AS HashAtTail
+                    FROM EvidenceTail t WHERE t.Id = 1
+                    """).ToListAsync(ct)).SingleOrDefault();
+            }
+            catch (Exception e) when (e is InvalidCastException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                return new("failed", $"The evidence tail in the database cannot be read ({e.Message}), so the end of the log cannot be checked. It is left as it is. {Causes}", cp.Id, cp.Count, cp.At);
+            }
+            if (t == null || t.TailId == null)
+                return new("failed", $"The evidence tail row is missing from the database, so the end of the log cannot be checked: it was deleted. It is not recreated automatically. {Causes}", cp.Id, cp.Count, cp.At);
+            var newestRow = t.Newest ?? 0;
+            if (newestRow < t.TailId)
+                return new("failed", $"The evidence log ends at record #{newestRow}, but the database's tail says record #{t.TailId} was stored: the newest records were removed. {Causes}", cp.Id, cp.Count, cp.At);
+            if (newestRow > t.TailId)
+                return new("failed", $"The evidence log holds records up to #{newestRow}, but the database's tail says #{t.TailId} was the last one stored: records were added outside the app. {Causes}", cp.Id, cp.Count, cp.At);
+            if (t.TailId > 0 && t.HashAtTail != t.TailHash)
+                return new("failed", $"Record #{t.TailId} differs from what the database's tail recorded when it was stored (it was rewritten). {Causes}", cp.Id, cp.Count, cp.At);
+            if (cp.Id > t.TailId)
+                return new("failed", $"The checkpoint names record #{cp.Id}, above the database's tail #{t.TailId}: the database went back to an older state. {Causes}", cp.Id, cp.Count, cp.At);
+            if (hwBefore.State == HighWaterState.Ok && hwBefore.Id > t.TailId)
+                return new("failed", $"{HighWaterFile.Name} names record #{hwBefore.Id}, above the database's tail #{t.TailId}: the database went back to an older state. {Causes}", cp.Id, cp.Count, cp.At);
+            behindBy = t.TailId.Value - cp.Id;
+        }
+        // The high-water file follows the log (written after each commit), so a readable id above the log's newest id means rows were removed that the
+        // checkpoint may not name (it can be one behind after a failed write). Read the file first, then the log: a record committed in between
+        // only makes the log newer, never the file. Read-only: nothing is written, latched or repaired.
+        if (hwBefore.State == HighWaterState.Ok)
+        {
+            var newest = await db.Evidence.AsNoTracking().MaxAsync(x => (long?)x.Id, ct) ?? 0;
+            if (hwBefore.Id > newest)
+                return new("failed", $"The evidence log ends at record #{newest}, but {HighWaterFile.Name} says records up to #{hwBefore.Id} were issued: the newest records were removed (or an older database copy was restored without moving {HighWaterFile.Name} aside). {Causes}", cp.Id, cp.Count, cp.At);
+        }
         if (_checkpoint.WriteFailed is { } wf)
             return new("writeFailed", $"The checkpoint could not be written the last time ({wf}). The record was stored; the checkpoint is behind the log, which is allowed. It catches up on the next write.", cp.Id, cp.Count, cp.At);
+        if (behindBy > 0)
+            return new("behind", $"The checkpoint is {behindBy} record(s) behind the database's tail: the app stopped between a commit and the checkpoint write. The records are stored and covered by the tail. The checkpoint catches up at the next start or write; it is never moved back.", cp.Id, cp.Count, cp.At);
         if (cp.Baseline)
             return new("baseline", "The log matches its checkpoint. The checkpoint was first taken when this database was upgraded, so records removed before then cannot be ruled out.", cp.Id, cp.Count, cp.At);
         return new("ok", "The log matches its checkpoint.", cp.Id, cp.Count, cp.At);

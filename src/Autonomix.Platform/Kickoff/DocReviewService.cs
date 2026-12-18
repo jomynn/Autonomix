@@ -85,10 +85,9 @@ public sealed class DocReviewService
             db.Add(r);
             foreach (var d in normalised)
                 db.Add(new DocReviewDocument { ReviewId = r.Id, Name = d.Name, Version = 1, Content = d.Content, Source = DocSource.Imported });
-            await db.SaveChangesAsync(ct);
+            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "docreview.created", null,
+                new { reviewId = r.Id, imported = normalised.Count, briefChars = brief.Length, drafter, reviewer, maxRounds }, ct);
         }
-        await _evidence.AppendAsync(EvidenceKind.Observed, "docreview.created", null,
-            new { reviewId = r.Id, imported = normalised.Count, briefChars = brief.Length, drafter, reviewer, maxRounds }, ct);
         await EnqueueAsync(r.Id);
         return r;
     }
@@ -138,16 +137,19 @@ public sealed class DocReviewService
 
     public async Task<DocReview> ApproveAsync(string id, CancellationToken ct = default)
     {
-        var r = await TransitionAsync(id, r => r.Status == DocReviewStatus.Ready, "only a review that is ready can be approved",
-            r => { r.Status = DocReviewStatus.Approved; r.ApprovedAt = DateTime.UtcNow; }, false, ct);
+        // The Owner's approval and its record are one save: a review is never "Approved" without the record of it.
         await using var db = await _db.CreateDbContextAsync(ct);
+        var r = await db.Set<DocReview>().FindAsync([id], ct) ?? throw new FileNotFoundException();
+        if (r.Status != DocReviewStatus.Ready) throw new DocReviewException("only a review that is ready can be approved");
         var qs = await db.Set<DocReviewQuestion>().Where(q => q.ReviewId == id && q.Round == r.Round).ToListAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "docreview.approved", null, new
+        r.Status = DocReviewStatus.Approved; r.ApprovedAt = DateTime.UtcNow; r.UpdatedAt = DateTime.UtcNow;
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "docreview.approved", null, new
         {
             reviewId = id, rounds = r.Round, answered = qs.Count(q => q.Status == QuestionStatus.Answered),
             ownerAnswered = qs.Count(q => q.Status == QuestionStatus.OwnerDecision && q.OwnerAnswer != null),
             open = qs.Count(q => q.Status == QuestionStatus.DrafterGap || q.Status == QuestionStatus.OwnerDecision && q.OwnerAnswer == null),
         }, ct);
+        await PublishAsync(r);
         return r;
     }
 

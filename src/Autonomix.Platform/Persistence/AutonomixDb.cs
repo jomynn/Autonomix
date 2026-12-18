@@ -58,6 +58,29 @@ public sealed class AutonomixDb : DbContext
     public DbSet<AgentTask> Tasks => Set<AgentTask>();
     public DbSet<Approval> Approvals => Set<Approval>();
     public DbSet<EvidenceRecord> Evidence => Set<EvidenceRecord>();
+    public DbSet<EvidenceTail> EvidenceTail => Set<EvidenceTail>();
+
+    /// <summary>
+    /// Every save made while serving an access-token request passes its commit section: a request that was cut (token revoked or expired) saves nothing,
+    /// and a save already running finishes before the revocation is acknowledged. Saves outside such a request (the Owner, background runs) are untouched.
+    /// </summary>
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var live = AccessTokens.LiveRequests.Current;
+        if (live == null) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        await live.EnterCommitAsync(cancellationToken);
+        try { return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+        finally { live.ExitCommit(); }
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        var live = AccessTokens.LiveRequests.Current;
+        if (live == null) return base.SaveChanges(acceptAllChangesOnSuccess);
+        live.EnterCommit();
+        try { return base.SaveChanges(acceptAllChangesOnSuccess); }
+        finally { live.ExitCommit(); }
+    }
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -73,6 +96,7 @@ public sealed class AutonomixDb : DbContext
             e.Property(x => x.Id).ValueGeneratedNever();
             e.HasIndex(x => x.TaskId);
         });
+        b.Entity<EvidenceTail>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<Message>().HasIndex(x => new { x.SessionId, x.Id });
         b.Entity<AgentTask>().HasIndex(x => x.Status);
         b.Entity<AgentTask>().HasIndex(x => x.SessionId);
@@ -141,6 +165,15 @@ public static class DbBootstrap
 
         var (found, tables) = SchemaVersion.Inspect(file);
         if (found > current) throw new SchemaTooNewException(file, found, current);
+        // Before anything is created, copied or changed: a restored older copy next to the newer evidence.highwater must not be upgraded.
+        if (tables > 0 && found < 3 && steps.Any(s => s.To == 3))
+        {
+            try { Autonomix.Platform.Evidence.CheckpointBaseline.RefuseIfHighWaterIsAhead(file); }
+            catch (Autonomix.Platform.Evidence.HighWaterAheadException e)
+            {
+                throw new SchemaUpgradeException($"The upgrade of {file} was not started. {e.Message}", e);
+            }
+        }
         DeleteStalePartialCopies(file);
 
         if (tables == 0)
@@ -158,6 +191,12 @@ public static class DbBootstrap
                     cmd.Transaction = tx;
                     cmd.CommandText = stmt;
                     await cmd.ExecuteNonQueryAsync(ct);
+                }
+                await using (var tail = conn.CreateCommand())
+                {
+                    tail.Transaction = tx;
+                    tail.CommandText = "INSERT INTO \"EvidenceTail\" (\"Id\", \"LastId\", \"LastHash\") VALUES (1, 0, '')";   // an empty log
+                    await tail.ExecuteNonQueryAsync(ct);
                 }
                 Autonomix.Platform.Evidence.CheckpointBaseline.ForNewDatabase(Path.GetDirectoryName(Path.GetFullPath(file))!);   // the file first, then the version
                 options?.BeforeCreateCommit?.Invoke();
@@ -184,6 +223,7 @@ public static class DbBootstrap
             {
                 if (conn.State != System.Data.ConnectionState.Open) await conn.OpenAsync(ct);
                 attempt = await BackupAsync(conn, from, options, ct);   // VACUUM cannot run inside a transaction
+                KeepEvidenceFilesBeside(file, attempt);                   // the checkpoint and high-water file that match this copy
                 await using var tx = await conn.BeginTransactionAsync(ct);
                 try
                 {
@@ -207,7 +247,9 @@ public static class DbBootstrap
                     (attempt == null ? "." : $"; the copy made before the step is {attempt}."), e);
             }
             // The step is done: its copy becomes a permanent one. A copy from a step that failed keeps the ".attempt" name and is replaced, never added to.
-            File.Move(attempt, $"{file}.before-upgrade-v{from}-{DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture)}");
+            var final = $"{file}.before-upgrade-v{from}-{DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", System.Globalization.CultureInfo.InvariantCulture)}";
+            File.Move(attempt, final);
+            if (Directory.Exists(attempt + ".evidence")) Directory.Move(attempt + ".evidence", final + ".evidence");
         }
     }
 
@@ -216,6 +258,26 @@ public static class DbBootstrap
         var dir = Path.GetDirectoryName(file);
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
         foreach (var f in Directory.GetFiles(dir, Path.GetFileName(file) + ".partial-*")) { try { File.Delete(f); } catch (IOException) { } }
+    }
+
+    /// <summary>
+    /// Copies <c>evidence.checkpoint</c> and <c>evidence.highwater</c> (as they are, readable or not) into a folder next to the copy, named like it plus
+    /// ".evidence". A restored copy needs the checkpoint that matched its log: from schema version 2 on a missing checkpoint is never recreated, so
+    /// "move it aside" would leave the restored database failing for good. A folder, so the file counts of the copies stay as they were. Replaced on each
+    /// attempt, like the copy. Nothing is deleted.
+    /// </summary>
+    private static void KeepEvidenceFilesBeside(string dbFile, string attempt)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(dbFile))!;
+        var target = attempt + ".evidence";
+        if (Directory.Exists(target)) Directory.Delete(target, true);
+        foreach (var name in new[] { Autonomix.Platform.Evidence.CheckpointFile.Name, Autonomix.Platform.Evidence.HighWaterFile.Name })
+        {
+            var src = Path.Combine(dir, name);
+            if (!File.Exists(src)) continue;
+            Directory.CreateDirectory(target);
+            File.Copy(src, Path.Combine(target, name), overwrite: true);
+        }
     }
 
     /// <summary>

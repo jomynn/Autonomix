@@ -77,15 +77,15 @@ public class TaskGraphStoreTests
         }
         Assert.True((await h.Get<EvidenceService>().VerifyChainAsync()).Ok);
 
-        // One copy before each step (to version 1, then to version 2). Rollback by restore uses the first, the old database.
+        // One copy before each step (to version 1, then 2, then 3). Rollback by restore uses the first, the old database.
         var backups = Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(2, backups.Count);
+        Assert.Equal(3, backups.Count);
         Assert.Empty((await TablesAsync(backups[0])).Intersect(Tables));
         Assert.Empty((await WorkItemColumnsAsync(backups[0])).Intersect(Columns));
         Assert.Equal(["keep me"], await NamesAsync(backups[0], "SELECT Title FROM WorkItem"));
 
         await DbBootstrap.EnsureCreatedAsync(h.Get<IDbContextFactory<AutonomixDb>>());
-        Assert.Equal(2, Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Length);   // nothing more to do
+        Assert.Equal(3, Directory.GetFiles(h.DataDir, "autonomix.db.before-upgrade-*").Length);   // nothing more to do
     }
 
     [Fact]

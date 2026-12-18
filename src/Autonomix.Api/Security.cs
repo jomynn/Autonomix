@@ -15,6 +15,9 @@ public static class Security
     private static readonly string[] LoopbackNames = ["127.0.0.1", "localhost", "[::1]"];
     private static readonly int[] DevPorts = [5173];
 
+    /// <summary>Test hook: runs right before the last check ahead of the handler, so a test can move the clock or start a revoke at that point. Null in the program.</summary>
+    public static Func<HttpContext, Task>? BeforeNext { get; set; }
+
     public static void Use(WebApplication app)
     {
         var token = app.Services.GetRequiredService<OwnerToken>();
@@ -45,16 +48,40 @@ public static class Security
                 if (!token.Matches(presented))
                 {
                     if (!presented.StartsWith(AccessTokenService.SecretPrefix, StringComparison.Ordinal)) { await Deny(ctx, 401, "owner token required"); return; }
-                    var pat = await ctx.RequestServices.GetRequiredService<AccessTokenService>().ValidateAsync(presented, ctx.RequestAborted);
-                    if (pat == null) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
-                    var need = RequiredScope(ctx.Request.Method, path);
-                    if (need == null) { await Deny(ctx, 403, "this action needs the Owner token; access tokens cannot do it"); return; }
-                    if (!pat.GetScopes().Contains(need)) { await Deny(ctx, 403, $"access token lacks the '{need}' scope"); return; }
-                    if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && !path.StartsWithSegments("/hub"))
-                        await ctx.RequestServices.GetRequiredService<EvidenceService>().AppendAsync(EvidenceKind.Observed, "access_token.used", null,
-                            new { tokenId = pat.Id, pat.Name, pat.Prefix, method = ctx.Request.Method, path = path.Value }, ctx.RequestAborted);
-                    ctx.Items["actor"] = "token:" + pat.Name;
-                    ctx.Items["accessToken"] = pat;
+                    var auth = await ctx.RequestServices.GetRequiredService<AccessTokenService>().AuthenticateAsync(presented, ctx.RequestAborted);
+                    if (auth.State == TokenAuthState.StateUnavailable)
+                    {
+                        // The stored state of this token cannot be read or trusted: refused (never "nothing is revoked"). Only the error type is logged, never the token.
+                        ctx.RequestServices.GetRequiredService<ILogger<AccessTokenService>>().LogWarning("an access token was refused because its stored state could not be read ({Problem})", auth.Problem);
+                        await Deny(ctx, 503, "the stored state of this access token cannot be read, so it is refused"); return;
+                    }
+                    var pat = auth.Token;
+                    if (auth.State != TokenAuthState.Valid || pat == null) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
+                    // Register this request first, THEN check again that the token is not blocked: a revoke that starts after the registration cuts this
+                    // request, one that started before it is seen by the check. Either way the request does not outlive the revoke. Removed when it ends.
+                    var service = ctx.RequestServices.GetRequiredService<AccessTokenService>();
+                    var live = ctx.RequestServices.GetRequiredService<LiveRequests>().Register(pat.Id, pat.ExpiresAt, ctx.Abort);
+                    try
+                    {
+                        if (service.IsBlocked(pat.Id)) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
+                        LiveRequests.Current = live;
+                        var need = RequiredScope(ctx.Request.Method, path);
+                        if (need == null) { await Deny(ctx, 403, "this action needs the Owner token; access tokens cannot do it"); return; }
+                        if (!pat.GetScopes().Contains(need)) { await Deny(ctx, 403, $"access token lacks the '{need}' scope"); return; }
+                        if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && !path.StartsWithSegments("/hub"))
+                            await ctx.RequestServices.GetRequiredService<EvidenceService>().AppendAsync(EvidenceKind.Observed, "access_token.used", null,
+                                new { tokenId = pat.Id, pat.Name, pat.Prefix, method = ctx.Request.Method, path = path.Value }, ctx.RequestAborted);
+                        ctx.Items["actor"] = "token:" + pat.Name;
+                        ctx.Items["accessToken"] = pat;
+                        // The last application check before the handler: same rule as everywhere (block, and expiry through the injected clock).
+                        var time = ctx.RequestServices.GetRequiredService<TimeProvider>();
+                        if (BeforeNext != null) await BeforeNext(ctx);
+                        if (service.IsBlocked(pat.Id) || TokenClock.Expired(pat.ExpiresAt, TokenClock.Now(time))) { await Deny(ctx, 401, "access token is unknown, expired or revoked"); return; }
+                        await next();
+                    }
+                    catch (TokenCutException) { ctx.Abort(); }
+                    finally { LiveRequests.Current = null; live.Dispose(); }
+                    return;
                 }
             }
             await next();

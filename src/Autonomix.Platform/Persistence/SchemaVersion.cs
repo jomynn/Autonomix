@@ -19,7 +19,7 @@ public sealed record SchemaStep(int To, string Name, Action<DbConnection, DbTran
 public static class SchemaVersion
 {
     /// <summary>The version this build writes and understands. A database without one is the legacy version, 0.</summary>
-    public const int Current = 2;
+    public const int Current = 3;
 
     /// <summary>
     /// A read-only connection that does not pool. Never immutable: the commands that use it run beside the live app, and "no -wal file
@@ -57,6 +57,7 @@ public static class SchemaSteps
     [
         new(1, "legacy to version 1: add what the version 1 schema has and the database lacks", FrozenSchema.ApplyV1),
         new(2, "version 2: evidence checkpoint baseline", Autonomix.Platform.Evidence.CheckpointBaseline.Apply),
+        new(3, "version 3: evidence tail in the database, written with every record", Autonomix.Platform.Evidence.EvidenceTailBaseline.Apply),
     ];
 }
 
