@@ -91,6 +91,7 @@ Found by the audit or while fixing it. None of these is fixed in M1-R5-FIX-02; t
 | R5-03 | `LastUsedAt` is written for a read token (the touch happens in the authentication path for every kind of token) | It is a timestamp; no security decision reads it |
 | R5-05 | A kill between the stored revocation and its evidence record leaves no record of the revocation (the token stays revoked; repeating the revoke writes the record) | The revocation itself is durable; only its record is late |
 | (none) | DbContext reuse after a failed save: some services keep using a context after `SaveChangesAsync` threw, with its tracked changes still pending | Not reproduced to cause wrong data; the failing path is rare |
+| (none) | After a token expires, the entry of a long-polling hub connection stays in `HubConnections` until SignalR's own connection timeout (the expiry sweep aborts the poll request, and the client's closing request is refused because the token is expired). It is never offered an event and its requests are refused; WebSocket connections are removed at once (tested; server-sent events were not tested for expiry) | Found by `ExpiryClockTests`; no data or event reaches it | 
 | (none) | The text "app stopped" is shown while the app is only busy | Wording of a message; no behaviour depends on it |
 
 ## 5. Decisions for the Owner

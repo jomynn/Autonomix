@@ -209,4 +209,211 @@ public class ExpiryClockTests : IClassFixture<ClockFixture>
         using var http = _f.Client(secret);
         Assert.Equal(HttpStatusCode.OK, (await http.PostAsJsonAsync("/api/tasks", new { agentId = agent, workspaceId = ws, prompt = "just in time" })).StatusCode);   // control: one tick short still works
     }
+
+    // ---- R6-01 items 8, 10, 11, 12 ---------------------------------------------------------------------------------------
+
+    private sealed class Live : IAsyncDisposable
+    {
+        public HubConnection Conn = null!;
+        public int Got;
+        public readonly TaskCompletionSource Closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async ValueTask DisposeAsync() { try { await Conn.DisposeAsync(); } catch { } }
+    }
+
+    private async Task<Live> ConnectAsync(string bearer, HttpTransportType transport)
+    {
+        var l = new Live();
+        l.Conn = new HubConnectionBuilder().WithUrl(_f.Base + "/hub", o => { o.Transports = transport; o.AccessTokenProvider = () => Task.FromResult<string?>(bearer); }).Build();
+        l.Conn.On<JsonElement>("probe", _ => Interlocked.Increment(ref l.Got));
+        l.Conn.Closed += _ => { l.Closed.TrySetResult(); return Task.CompletedTask; };
+        await l.Conn.StartAsync();
+        return l;
+    }
+
+    private Task PublishAsync(string m) => Svc<IEventPublisher>().PublishAsync("probe", new { m });
+    private static async Task<bool> ClosedAsync(Live l) => await Task.WhenAny(l.Closed.Task, Task.Delay(8000)) == l.Closed.Task;
+
+    private async Task<(int Tasks, int Records)> CountsAsync()
+    {
+        await using var db = await Svc<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
+        return (await db.Tasks.CountAsync(), await db.Evidence.CountAsync(e => e.Type == "task_created"));
+    }
+
+    private async Task<string> SandboxAsync()
+    {
+        using var owner = _f.Client();
+        return JsonDocument.Parse(await (await owner.PostAsJsonAsync("/api/workspaces", new { name = "clk " + Guid.NewGuid().ToString("N")[..6] })).Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
+    }
+
+    private async Task<int> RevokedRecordsAsync(string id)
+    {
+        await using var db = await Svc<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
+        return (await db.Evidence.AsNoTracking().Where(e => e.Type == AccessTokenService.RevokedType).Select(e => e.DataJson).ToListAsync()).Count(d => d.Contains(id));
+    }
+
+    // item 8
+    [Theory]
+    [InlineData(HttpTransportType.WebSockets)]
+    [InlineData(HttpTransportType.LongPolling)]
+    public async Task A_new_hub_connection_with_an_expired_token_is_refused_at_the_exact_boundary_and_after_it(HttpTransportType transport)
+    {
+        await CleanAsync();
+        var t0 = _f.Clock.GetUtcNow(); var expiry = t0.AddSeconds(10);
+        var (id, secret) = await TokenAsync("new-conn-" + transport, expiry);
+        _f.Clock.Set(expiry.AddTicks(-1));
+        await using (var ok = await ConnectAsync(secret, transport)) Assert.Equal(HubConnectionState.Connected, ok.Conn.State);   // control: one tick short connects
+
+        _f.Clock.Set(expiry);                                                          // the exact boundary
+        await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync(secret, transport));
+        _f.Clock.Set(expiry.AddTicks(1));
+        await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync(secret, transport));
+        _f.Clock.Set(expiry.AddHours(1));
+        await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync(secret, transport));
+        Assert.True(await WaitAsync(() => Svc<LiveRequests>().CountFor(id) == 0));
+    }
+
+    // item 10
+    [Fact]
+    public async Task When_one_token_expires_a_second_valid_token_and_the_Owner_keep_their_connections_requests_and_events()
+    {
+        await CleanAsync();
+        var t0 = _f.Clock.GetUtcNow(); var expiry = t0.AddSeconds(10);
+        var (idA, secretA) = await TokenAsync("expiring-a", expiry);
+        var (idB, secretB) = await TokenAsync("valid-b", t0.AddDays(2));
+        await using var a = await ConnectAsync(secretA, HttpTransportType.WebSockets);
+        await using var b = await ConnectAsync(secretB, HttpTransportType.WebSockets);
+        await using var bPoll = await ConnectAsync(secretB, HttpTransportType.LongPolling);
+        await using var owner = await ConnectAsync(_f.Token, HttpTransportType.WebSockets);
+        using var httpB = _f.Client(secretB); using var httpOwner = _f.Client();
+        await PublishAsync("before");
+        Assert.True(await WaitAsync(() => a.Got == 1 && b.Got == 1 && bPoll.Got == 1 && owner.Got == 1));
+
+        _f.Clock.Set(expiry);
+        _f.Clock.Tick();
+        Assert.True(await ClosedAsync(a), "the expired token's connection was not closed");
+        await PublishAsync("after");
+        Assert.True(await WaitAsync(() => b.Got == 2 && bPoll.Got == 2 && owner.Got == 2));
+        Assert.Equal(1, a.Got);
+        Assert.Equal(HubConnectionState.Connected, b.Conn.State); Assert.Equal(HubConnectionState.Connected, bPoll.Conn.State); Assert.Equal(HubConnectionState.Connected, owner.Conn.State);
+        Assert.Equal(HttpStatusCode.OK, (await httpB.GetAsync("/api/status")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await httpOwner.GetAsync("/api/status")).StatusCode);
+        await using var again = await ConnectAsync(secretB, HttpTransportType.WebSockets);   // and B can still open a new connection
+        Assert.Equal(HubConnectionState.Connected, again.Conn.State);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Client(secretA).GetAsync("/api/status")).StatusCode);
+        Assert.True(Svc<LiveRequests>().CountFor(idA) == 0 || await WaitAsync(() => Svc<LiveRequests>().CountFor(idA) == 0));
+        Assert.True(Svc<LiveRequests>().CountFor(idB) >= 1);
+    }
+
+    // item 11
+    [Theory]
+    [InlineData(false)]   // revoked before the expiry
+    [InlineData(true)]    // revoked after the expiry (nothing swept yet)
+    public async Task Expiry_and_revocation_together_store_nothing_and_send_nothing_and_the_revoke_result_and_record_are_right(bool revokeAfterExpiry)
+    {
+        await CleanAsync();
+        var t0 = _f.Clock.GetUtcNow(); var expiry = t0.AddSeconds(10);
+        var (id, secret) = await TokenAsync("both-" + revokeAfterExpiry, expiry, "read", "tasks:create");
+        var ws = await SandboxAsync();
+        var agent = (await Svc<AgentService>().GetByNameAsync("Assistant"))!.Id;
+        await using var live = await ConnectAsync(secret, HttpTransportType.WebSockets);
+        await PublishAsync("before"); Assert.True(await WaitAsync(() => live.Got == 1));
+        var before = await CountsAsync();
+
+        _f.Clock.Set(expiry.AddTicks(-1));
+        using var hold = new Hold(Svc<EvidenceCheckpointStore>(), 1);                  // a request admitted, held right before its save
+        using var http = _f.Client(secret);
+        var call = http.PostAsJsonAsync("/api/tasks", new { agentId = agent, workspaceId = ws, prompt = "both" });
+        Assert.True(await Task.Run(() => hold.Reached.Wait(10000)));
+
+        if (revokeAfterExpiry) _f.Clock.Set(expiry.AddSeconds(1));                     // expired first, nothing swept
+        using var owner = _f.Client();
+        var res = await owner.DeleteAsync("/api/access-tokens/" + id);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);                               // the revoke result is still correct
+        var body = JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("revoked", body.GetProperty("status").GetString());
+        Assert.False(body.TryGetProperty("evidenceRecorded", out var rec) && !rec.GetBoolean(), "the revocation record was not written");
+        Assert.Equal(1, await RevokedRecordsAsync(id));                                // the record is written, once
+        if (!revokeAfterExpiry) _f.Clock.Set(expiry.AddSeconds(1));                    // and then it expires
+
+        hold.Release.Set();
+        var failed = false; HttpStatusCode? code = null;
+        try { code = (await call).StatusCode; } catch (HttpRequestException) { failed = true; }
+        Assert.True(failed || code != HttpStatusCode.OK, $"the client was told it worked ({code})");
+        Assert.Equal(before, await CountsAsync());                                     // nothing stored
+        Assert.True(await ClosedAsync(live));
+        _f.Clock.Tick(); await PublishAsync("after");
+        await Task.Delay(300);
+        Assert.Equal(1, live.Got);                                                     // no event after either
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync("/api/access-tokens/" + id)).StatusCode);   // repeating is still correct
+        Assert.Equal(1, await RevokedRecordsAsync(id));
+        Assert.True((await Svc<EvidenceService>().VerifyChainAsync()).Ok);
+    }
+
+    // item 12
+    [Fact]
+    public async Task Connections_opening_and_closing_around_the_boundary_and_concurrent_saves_at_the_boundary_store_nothing_and_leave_the_registries_empty()
+    {
+        await CleanAsync();
+        await WaitAsync(() => Svc<LiveRequests>().Count == 0 && Svc<HubConnections>().Deliverable().Count == 0);   // start from empty
+        var t0 = _f.Clock.GetUtcNow(); var expiry = t0.AddSeconds(10);
+        var (id, secret) = await TokenAsync("boundary-race", expiry, "read", "tasks:create");
+        var ws = await SandboxAsync();
+        var agent = (await Svc<AgentService>().GetByNameAsync("Assistant"))!.Id;
+        var payload = new { agentId = agent, workspaceId = ws, prompt = "boundary" };
+
+        // control, before the boundary: concurrent saves are stored in full (tasks and records together)
+        _f.Clock.Set(expiry.AddTicks(-1000));
+        var c0 = await CountsAsync();
+        var okCalls = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ => { using var h = _f.Client(secret); return (await h.PostAsJsonAsync("/api/tasks", payload)).StatusCode; }));
+        Assert.All(okCalls, c => Assert.Equal(HttpStatusCode.OK, c));
+        var c1 = await CountsAsync();
+        Assert.Equal((c0.Tasks + 6, c0.Records + 6), c1);
+
+        // connections open and close around the boundary
+        var conns = new List<Live>();
+        for (var i = 0; i < 4; i++) conns.Add(await ConnectAsync(secret, HttpTransportType.WebSockets));   // WebSockets only: see the long-polling test below
+        await conns[0].DisposeAsync(); await conns[1].DisposeAsync();                  // two close before the boundary
+        _f.Clock.Set(expiry.AddTicks(-1));
+        conns.Add(await ConnectAsync(secret, HttpTransportType.WebSockets));           // one opens one tick before it
+
+        // twelve requests are admitted one tick before the boundary and stall before their first save
+        using var hold = new Hold(Svc<EvidenceCheckpointStore>(), 0);
+        var calls = Enumerable.Range(0, 12).Select(async _ => { using var h = _f.Client(secret); try { return (HttpStatusCode?)(await h.PostAsJsonAsync("/api/tasks", payload)).StatusCode; } catch (HttpRequestException) { return null; } }).ToList();
+        Assert.True(await Task.Run(() => hold.Reached.Wait(10000)));
+        await WaitAsync(() => Svc<LiveRequests>().CountFor(id) >= 12 + 3);             // all admitted (and the 3 live connections)
+        _f.Clock.Set(expiry);                                                          // the boundary: they now try to save
+        hold.Release.Set();
+        var results = await Task.WhenAll(calls);
+        Assert.All(results, r => Assert.True(r == null || r != HttpStatusCode.OK, $"a request was told it worked ({r})"));
+        Assert.Equal(c1, await CountsAsync());                                         // nothing stored at or after ExpiresAt
+
+        _f.Clock.Tick();
+        foreach (var c in conns.Skip(2)) Assert.True(await ClosedAsync(c));
+        await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync(secret, HttpTransportType.WebSockets));   // new ones are refused at the boundary
+        _f.Clock.Set(expiry.AddTicks(1));
+        foreach (var c in conns) await c.DisposeAsync();
+        Assert.Equal(c1, await CountsAsync());
+        Assert.True(await WaitAsync(() => Svc<LiveRequests>().Count == 0), "the live-request registry is not empty");
+        Assert.True(await WaitAsync(() => Svc<HubConnections>().CountFor(id) == 0 && Svc<HubConnections>().Deliverable().Count == 0), $"the hub connection list is not empty: token {Svc<HubConnections>().CountFor(id)}, deliverable {Svc<HubConnections>().Deliverable().Count}");
+        Assert.True((await Svc<EvidenceService>().VerifyChainAsync()).Ok);
+    }
+
+    [Fact]
+    public async Task A_long_polling_connection_of_an_expired_token_receives_nothing_is_closed_and_is_never_offered_an_event()
+    {
+        // Known, Low (docs/21): the expiry sweep aborts the poll request, but SignalR drops the long-polling connection's entry in HubConnections
+        // only after its own connection timeout, because the client's closing DELETE is refused (expired). The entry is never deliverable; this test
+        // checks that, not that the entry is gone.
+        await CleanAsync();
+        var t0 = _f.Clock.GetUtcNow(); var expiry = t0.AddSeconds(10);
+        var (id, secret) = await TokenAsync("poll-expiry", expiry);
+        await using var poll = await ConnectAsync(secret, HttpTransportType.LongPolling);
+        await PublishAsync("before"); Assert.True(await WaitAsync(() => poll.Got == 1));
+        _f.Clock.Set(expiry);
+        Assert.DoesNotContain(Svc<HubConnections>().Deliverable(), c => c == poll.Conn.ConnectionId);
+        _f.Clock.Tick();
+        await PublishAsync("after"); await Task.Delay(300);
+        Assert.Equal(1, poll.Got);
+        Assert.True(await WaitAsync(() => Svc<LiveRequests>().CountFor(id) == 0));
+    }
 }
