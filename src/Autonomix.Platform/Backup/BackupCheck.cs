@@ -38,6 +38,7 @@ public static class BackupCheck
         catch (Exception e) when (e is JsonException or InvalidDataException) { return Bad(null, $"{BackupManifest.FileName} cannot be read: {e.Message}"); }
 
         var problems = new List<string>();
+        if (m.Files.Contains(null!)) return Bad(null, $"{BackupManifest.FileName} holds an empty entry.");      // not refused by the reader
         if (!m.Files.Select(f => f.Name).Order(StringComparer.Ordinal).SequenceEqual(BackupManifest.Contents.Order(StringComparer.Ordinal)))
             problems.Add($"{BackupManifest.FileName} does not list exactly the files a backup holds.");
         problems.AddRange(BackupManifest.Contents.Where(f => !present.Contains(f)).Select(f => $"{f} is missing."));

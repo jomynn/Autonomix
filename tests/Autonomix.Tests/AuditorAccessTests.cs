@@ -165,6 +165,28 @@ public class AuditorAccessTests : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public async Task A_token_name_that_looks_like_a_credential_is_masked_the_same_in_both_places()
+    {
+        using var owner = _f.Client();
+        var made = await _f.App.Services.GetRequiredService<AccessTokenService>().CreateAsync("ci token=abcdef123456", ["work-items:run"], 1);
+        _made.Add(made.Token.Id);
+        try
+        {
+            using var runner = _f.Client(auth: false);
+            runner.DefaultRequestHeaders.Authorization = new("Bearer", made.Secret);
+            var item = await ItemAsync(owner, "masked name");
+            await ChangeAsync(item, w => w.Status = WorkItemStatus.ReadyForOwner);
+            Assert.True((await runner.PostAsync($"/api/work-items/{item}/audit", null)).IsSuccessStatusCode);
+            var stored = JsonSerializer.Deserialize<AuditReport>((await Work.GetAsync(item))!.AuditJson!, JsonOpts.Default)!;
+            var one = await owner.GetFromJsonAsync<JsonElement>($"/api/audits/{item}");
+            // A difference would make every export of the node fail its own check.
+            Assert.Equal(one.GetProperty("history")[0].GetProperty("requestedBy").GetString(), stored.RequestedBy);
+            Assert.DoesNotContain("abcdef123456", stored.RequestedBy);
+        }
+        finally { await RevokeAllAsync(); }
+    }
+
+    [Fact]
     public async Task Audits_from_before_these_fields_are_shown_as_not_recorded_and_no_prompt_or_path_is_given()
     {
         using var owner = _f.Client();

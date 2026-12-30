@@ -69,7 +69,7 @@ scripts/run.sh
 | `McpGateway.MaxOutputChars` | `8000` | Gateway answers are cut here. |
 | `McpGateway.MaxPublished` | `20` | Most agents that can be published. |
 | `Backup.EveryHours` | `0` | Make a backup when the newest one is this many hours old. `0`: only when you ask. See [Backup and restore](#backup-and-restore). |
-| `Backup.Folder` | empty | Where backups are written, a full path, best on another disk. Empty: `backups` in the data folder. |
+| `Backup.Folder` | empty | Where backups are written, a full path, best on another disk and never inside a repository. Empty: `backups` in the data folder. |
 | `Review.RequireLocalModel` | `true` | An agent with the Reviewer role runs on a local model only, fallbacks included. `false` lets it use a cloud provider, which still needs `AllowCloud`. |
 | `Audit.Required` | `true` | Accepting a work item needs a passed local audit of its current diff. See [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md). |
 | `Audit.Model` | empty | Model for the audit's security review. Empty: `Ollama.DefaultModel`. Must be local, fallbacks included; no setting lifts that. |

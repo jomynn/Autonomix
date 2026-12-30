@@ -11,7 +11,7 @@ Nothing is exported (`409` with the reason) while
 
 - the evidence check fails, or the checkpoint cannot be used or is behind the log;
 - a stored result (verification, review, audit, decision, completion) does not match its evidence record;
-- a work item under the node cannot be read, or the range is larger than 50,000 records or 64 million characters.
+- a work item under the node, or a stored result of one, cannot be read, or the range is larger than 50,000 records or 64 million characters.
 
 ## Check one
 
@@ -49,4 +49,4 @@ The diff itself, prompts, test output and repository paths are not in it.
 - **Masked records.** Text that looks like a credential, the Owner token, an access token or an absolute path of this machine is masked. The record then no longer gives its hash: it is marked `withheld`, the command names it, and the bundle does not pass. The records before it are no longer tied to the checkpoint either. Masking works by pattern and by the folders the app knows, so read a bundle before you give it to someone.
 - The chain shows that records were not changed after they were written. It does not show that what an agent or a model said is true. A review and a model's audit verdict are claims.
 - Fields that no record holds (title, node name, summaries of audit checks, changed file lists, exit code) are covered only by `contentSha256`.
-- `nodeRecords` is the exporter's statement of what belongs to the node.
+- `nodeRecords` and the list of work items are the exporter's statement of what belongs to the node. The checks show that what is listed is recorded, not that nothing was left out of the lists.

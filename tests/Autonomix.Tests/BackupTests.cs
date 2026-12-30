@@ -128,9 +128,47 @@ public class BackupTests
         Assert.True((await h.Get<EvidenceService>().VerifyChainAsync()).Ok);
     }
 
+    /// <summary>The race above is a matter of luck. Here a write starts exactly where it would do harm, and must wait.</summary>
+    [Theory]
+    [InlineData("held", true)]             // evidence is held back from the start, so the files cannot lag behind the copy
+    [InlineData("counted", false)]         // a write that makes no evidence cannot come between the count and the copy
+    [InlineData("database-copied", true)]
+    public async Task A_write_that_starts_in_the_middle_waits_until_the_copy_is_done(string stage, bool withEvidence)
+    {
+        using var h = await HostAsync();
+        var s = h.Get<BackupService>();
+        var store = h.Get<EvidenceCheckpointStore>();
+        Task? write = null;
+        using var reached = new ManualResetEventSlim();
+        var early = false;
+        s.Fault = at =>
+        {
+            if (at != stage) return;
+            store.Fault = x => { if (x == "before-commit") reached.Set(); };
+            write = Task.Run(async () =>
+            {
+                if (withEvidence) { await h.Get<EvidenceService>().AppendAsync(EvidenceKind.Observed, "late", null, new { }); return; }
+                await using var db = await h.Get<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync();
+                db.Messages.Add(new Message { SessionId = "s", TaskId = "t", Role = "user", Content = "late" });
+                await db.SaveChangesAsync();
+                reached.Set();
+            });
+            early = reached.Wait(700);
+        };
+        var made = await s.MakeAsync("owner");
+        await write!.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.False(early, "the write went through while the backup was being taken");
+        Assert.True(reached.IsSet);
+        var r = await BackupCheck.RunAsync(PathOf(h, made));
+        Assert.True(r.Verdict == BackupVerdict.Passed, string.Join("; ", r.Problems));
+        Assert.Equal((5L, 0L), (r.Manifest!.Evidence.LastId, r.Manifest.Rows["Messages"]));
+    }
+
     // ---------- interrupted ----------
 
     [Theory]
+    [InlineData("held")]
+    [InlineData("counted")]
     [InlineData("database-copied")]
     [InlineData("files-copied")]
     [InlineData("before-manifest")]
@@ -210,7 +248,7 @@ public class BackupTests
         foreach (var f in new[] { "autonomix.db", "evidence.checkpoint", "evidence.highwater", "manifest.json" }) { d.Add("missing:" + f, false); d.Add("flip:" + f, false); d.Add("cut:" + f, false); d.Add("empty:" + f, false); }
         foreach (var reseal in new[] { false, true })
             foreach (var x in new[] { "row removed", "row added", "record removed", "record edited", "newest record removed", "table removed", "table added", "tail removed", "older checkpoint", "checkpoint failed", "higher mark" }) d.Add(x, reseal);
-        foreach (var x in new[] { "count edited", "tail edited", "version edited", "file dropped from the manifest", "extra file", "problem noted" }) d.Add(x, true);
+        foreach (var x in new[] { "count edited", "tail edited", "version edited", "file dropped from the manifest", "empty entry", "extra file", "problem noted" }) d.Add(x, true);
         return d;
     }
 
@@ -250,11 +288,12 @@ public class BackupTests
                     case "tail edited": Manifest(m => m["evidence"]!["lastId"] = 4); break;
                     case "version edited": Manifest(m => m["schemaVersion"] = 2); break;
                     case "file dropped from the manifest": Manifest(m => m["files"]!.AsArray().RemoveAt(1)); break;
+                    case "empty entry": Manifest(m => m["files"]!.AsArray().Add(null)); break;
                     case "extra file": File.WriteAllText(At("owner-token"), "x"); break;
                     case "problem noted": Manifest(m => m["problem"] = "the source was damaged"); break;
                     default: throw new ArgumentException(what);
                 }
-            if (reseal && !what.StartsWith("file dropped")) Reseal(dir);
+            if (reseal && what is not ("file dropped from the manifest" or "empty entry")) Reseal(dir);
             var r = await BackupCheck.RunAsync(dir);
             Assert.True(r.Verdict == BackupVerdict.Failed, $"{r.Verdict}: {string.Join("; ", r.Problems)}");
             Assert.NotEmpty(r.Problems);

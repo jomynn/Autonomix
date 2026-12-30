@@ -25,6 +25,16 @@ public sealed class AuditBundleService(MapService map, TaskGraphStore store, Evi
     /// <param name="isSecret">Tells whether a value is the Owner token, which only the API layer knows.</param>
     public async Task<AuditBundle> ExportAsync(string nodeId, Func<string, bool>? isSecret = null, CancellationToken ct = default)
     {
+        // One at a time: each reads the whole log and keeps its bundle in memory, and an auditor's token may ask as often as it likes.
+        await _one.WaitAsync(ct);
+        try { return await BuildAsync(nodeId, isSecret, ct); }
+        finally { _one.Release(); }
+    }
+
+    private readonly SemaphoreSlim _one = new(1, 1);
+
+    private async Task<AuditBundle> BuildAsync(string nodeId, Func<string, bool>? isSecret, CancellationToken ct)
+    {
         var projectId = await map.ProjectOfAsync(nodeId, ct);
         var check = await evidence.VerifyChainAsync(ct);
         if (!check.Ok) throw new AuditBundleException("Nothing was exported, because the evidence check fails: " + check.Reason);
@@ -86,6 +96,16 @@ public sealed class AuditBundleService(MapService map, TaskGraphStore store, Evi
     }
 
     private static BundleWorkItem View(WorkItem w)
+    {
+        try { return Parts(w); }
+        catch (Exception e) when (e is JsonException or ArgumentNullException or NullReferenceException or InvalidOperationException)
+        {
+            // Damaged stored JSON, or JSON that lacks a part: there is no result to show, and none is made up.
+            throw new AuditBundleException($"Nothing was exported, because a stored result of work item {w.Id} cannot be read.");
+        }
+    }
+
+    private static BundleWorkItem Parts(WorkItem w)
     {
         var v = w.VerificationJson == null ? null : JsonSerializer.Deserialize<VerificationReport>(w.VerificationJson, JsonOpts.Default);
         var a = w.AuditJson == null ? null : JsonSerializer.Deserialize<AuditReport>(w.AuditJson, JsonOpts.Default);

@@ -68,6 +68,7 @@ public sealed class BackupService(IDbContextFactory<AutonomixDb> factory, Eviden
                 if (hold.Checkpoint.State != CheckpointFileState.Ok) throw new BackupException($"{CheckpointFile.Name} is {hold.Checkpoint.State.ToString().ToLowerInvariant()}, so a complete backup cannot be made. The evidence check says what to do.");
                 if (hold.HighWater.State != HighWaterState.Ok) throw new BackupException($"{HighWaterFile.Name} is {hold.HighWater.State.ToString().ToLowerInvariant()}, so a complete backup cannot be made. The evidence check says what to do.");
 
+                Fault?.Invoke("held");
                 string source;
                 await using (var db = await factory.CreateDbContextAsync(ct)) source = db.Database.GetConnectionString()!;
                 source = new SqliteConnectionStringBuilder(source) { Pooling = false }.ToString();
@@ -79,6 +80,7 @@ public sealed class BackupService(IDbContextFactory<AutonomixDb> factory, Eviden
                 version = (long)BackupCheck.Scalar(counting, "PRAGMA user_version", alone)!;
                 rows = BackupCheck.CountRows(counting, alone);
                 tail = BackupCheck.Tail(counting, alone) ?? throw new BackupException("the evidence tail is missing from the database, so a complete backup cannot be made. The evidence check says what to do.");
+                Fault?.Invoke("counted");
                 using (var copying = new SqliteConnection(source))
                 {
                     copying.Open();

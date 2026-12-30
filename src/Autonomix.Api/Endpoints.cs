@@ -429,10 +429,11 @@ public static class Endpoints
 
     /// <summary>
     /// Who made this request, for a record: "owner", or the access token by id and name (names are not unique). Not written as
-    /// "token:…", which the redactor would take for a credential and mask.
+    /// "token:…", which the redactor would take for a credential and mask. Redacted here, as the evidence
+    /// is on writing, so that the work item and the record hold the same text.
     /// </summary>
     private static string RequestedBy(HttpContext http) =>
-        http.Items["accessToken"] is Autonomix.Platform.AccessTokens.AccessToken t ? $"access-token {t.Id} {t.Name}" : "owner";
+        http.Items["accessToken"] is Autonomix.Platform.AccessTokens.AccessToken t ? Autonomix.Platform.Evidence.Redactor.Redact($"access-token {t.Id} {t.Name}") : "owner";
 
     private static RunBy Asker(HttpContext http) => http.Items.ContainsKey("accessToken") ? RunBy.Token : RunBy.Owner;
 

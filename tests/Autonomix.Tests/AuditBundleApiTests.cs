@@ -88,6 +88,22 @@ public class AuditBundleApiTests
         Assert.Equal(HttpStatusCode.BadRequest, (await c.GetAsync("/api/nodes/unknown/export")).StatusCode);
     });
 
+    [Theory]
+    [InlineData("{broken")]
+    [InlineData("{\"diffSha\":\"d\",\"passed\":true,\"checks\":null,\"model\":\"m\",\"ms\":1,\"at\":\"2026-12-05T10:00:00Z\"}")]
+    public Task A_stored_result_that_cannot_be_read_is_refused_with_the_reason(string audit) => WithHostAsync(async (f, c) =>
+    {
+        var (_, _, task, item) = await BuildAsync(f, c);
+        await using (var db = await f.App.Services.GetRequiredService<IDbContextFactory<AutonomixDb>>().CreateDbContextAsync())
+        {
+            (await db.Set<WorkItem>().SingleAsync(w => w.Id == item)).AuditJson = audit;
+            await db.SaveChangesAsync();
+        }
+        var r = await c.GetAsync($"/api/nodes/{task}/export");
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Contains(item, await r.Content.ReadAsStringAsync());
+    });
+
     [Fact]
     public Task A_path_or_token_of_this_machine_is_masked_and_its_record_is_not_reported_as_checked() => WithHostAsync(async (f, c) =>
     {
