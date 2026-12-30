@@ -186,6 +186,15 @@ Command line, run against the data folder while the app runs or stopped (read-on
 
 Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
 
+## Backup (Owner token only)
+
+| Method and path | Does |
+|---|---|
+| `POST /backup` | Makes a backup and answers when it is complete: `{ backup, warning }`. `warning` is set if the backup does not pass its check (the source was already damaged) or its evidence record could not be written. `409` with the reason if none was made, or while one is running. |
+| `GET /backup` | `{ folder, everyHours, running, backups[], unfinished[], lastScheduledError }`, newest first, from the manifests. |
+
+An access token gets `403` for both. No route restores, downloads or deletes a backup. Command line: `--check-backup <folder>`. See [Backup and restore](09-CONFIGURATION.md#backup-and-restore).
+
 ## Audits
 
 All read only. The Owner token or an `audit:read` token; a `read` token gets `403`. Prompts, diffs and worktree paths are not returned, and paths or credentials in the rest are masked.

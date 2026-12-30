@@ -289,3 +289,10 @@ Not changed: agents, Reviewer read-only, Test Agent, no push/merge/deploy, verif
 A token is checked, with one rule (`TokenClock.Expired` through the injected `TimeProvider`: expired when now >= ExpiresAt; and "blocked" once a revoke has started), at these points: when a request is admitted; again just before the handler runs; inside every save (the commit section); and, for events, **for each connection immediately before the event is handed to SignalR**. Open connections and requests in progress are cut when the revoke starts and when the expiry timer runs.
 
 **Stated limit.** The last application check is not the transport. An event that has already been handed to SignalR for a connection may still arrive on it; a side effect already started outside a save (a file written, a git command) is not undone. **Owner decision: a window that remains between the last application check and the transport is a documented limit, not a merge blocker.** Owner connections are never cut.
+
+## Backups (added in M2, ENH-018)
+
+- Only the Owner token can make or list one. No route downloads, restores or deletes one, and no agent tool reaches the folder.
+- The Owner token and the key files are never copied. A backup is not encrypted: it holds conversations, code excerpts and the hashes of access tokens. Its folder is readable by this user only (not on Windows, where the parent folder's rights apply).
+- Database, checkpoint and high-water file are copied while no evidence can be written and no one else can write to the database, so they belong to one moment.
+- Each backup is recorded as `backup_created` with the hash of every file. A backup that was rewritten together with its manifest no longer matches that record, or a checkpoint kept elsewhere; `--check-backup` alone cannot see it.

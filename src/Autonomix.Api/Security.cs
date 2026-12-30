@@ -109,6 +109,8 @@ public static class Security
         // Owner configuration and project registration: Owner only, even to read (paths, validation results and change history).
         if (p.Equals("/api/settings/configuration", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/settings/configuration/", StringComparison.OrdinalIgnoreCase)
             || p.Equals("/api/settings/projects", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/settings/projects/", StringComparison.OrdinalIgnoreCase)) return null;
+        // Backups: Owner only, even to list (they name folders of this machine).
+        if (p.StartsWith("/api/backup", StringComparison.OrdinalIgnoreCase)) return null;
         // The audits and a node's bundle have their own scope: a read token does not reach them, and an audit token reaches nothing else.
         if (AuditRoute.IsMatch(p)) return HttpMethods.IsGet(method) ? AccessScopes.AuditRead : null;
         if (p.StartsWith("/api/audits", StringComparison.OrdinalIgnoreCase)) return null;

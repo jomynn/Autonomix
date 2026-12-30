@@ -63,6 +63,8 @@ public sealed class AutonomixOptions
     public AuditOptions Audit { get; set; } = new();
 
     public ReviewOptions Review { get; set; } = new();
+
+    public BackupOptions Backup { get; set; } = new();
 }
 
 public sealed class WorkspaceOptions
@@ -92,6 +94,14 @@ public sealed class McpGatewayOptions
     public int CallTimeoutSeconds { get; set; } = 60;
     public int MaxRequestBytes { get; set; } = 65_536;
     public int MaxOutputChars { get; set; } = 8_000;
+}
+
+public sealed class BackupOptions
+{
+    /// <summary>Where backups are written: an absolute path, best on another disk. Empty: <c>backups</c> in the data folder.</summary>
+    public string Folder { get; set; } = "";
+    /// <summary>Make a backup when the newest one is this many hours old. 0 (default): only when the Owner asks. Old backups are never removed.</summary>
+    public int EveryHours { get; set; }
 }
 
 public sealed class ReviewOptions

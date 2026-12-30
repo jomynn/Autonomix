@@ -407,6 +407,7 @@ public static class Endpoints
         TaskGraphEndpoints.Map(api);
         MapEndpoints.Map(api);
         AuditEndpoints.Map(api);
+        BackupEndpoints.Map(api);
 
         app.Use(async (ctx, next) =>
         {
