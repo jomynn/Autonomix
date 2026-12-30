@@ -89,6 +89,7 @@ public static class Security
     }
 
     private static readonly Regex WorkItemRun = new("^/api/work-items/[A-Za-z0-9_-]+/(start|verify|review|audit)$", RegexOptions.Compiled);
+    private static readonly Regex NodeExport = new("^/api/nodes/[^/]+/export$", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex TaskCancel = new("^/api/tasks/[A-Za-z0-9_-]+/cancel$", RegexOptions.Compiled);
 
     /// <summary>
@@ -106,6 +107,8 @@ public static class Security
         // Owner configuration and project registration: Owner only, even to read (paths, validation results and change history).
         if (p.Equals("/api/settings/configuration", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/settings/configuration/", StringComparison.OrdinalIgnoreCase)
             || p.Equals("/api/settings/projects", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/settings/projects/", StringComparison.OrdinalIgnoreCase)) return null;
+        // A bundle leaves the machine as one file: Owner only.
+        if (NodeExport.IsMatch(p)) return null;
         if (path.StartsWithSegments("/hub")) return AccessScopes.Read;                 // live events (negotiate is a POST)
         if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) return AccessScopes.Read;
         if (!HttpMethods.IsPost(method)) return null;

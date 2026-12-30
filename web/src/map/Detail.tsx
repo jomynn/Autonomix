@@ -3,6 +3,7 @@ import { Skeleton } from "../motion";
 import { get } from "../api";
 import { Err, useLoad, when } from "../ui";
 import { chainNote, type ChainReply } from "../chainNote";
+import { bundleName, saveJson } from "../saveFile";
 import { ANCHOR, LEVEL, ancestors, failedText, progressText, type Tree } from "./model";
 import { CompletionText, Leave, Marks, NodeLink, StatusPill } from "./parts";
 import type { EvidencePage, Impact, MapNode, MapView, NodeDetail } from "./types";
@@ -24,6 +25,7 @@ export function Detail({ view, tree, node, tab, setTab, to }: Props) {
       </div>
       <h3><span className="dim">{LEVEL[node.type]}</span> {node.name}</h3>
       <Marks node={node} />
+      <ExportButton key={node.id} node={node} />
       <div className="map-tabs" role="tablist">
         {TABS.map((t) => <button key={t} role="tab" aria-selected={t === tab} className={"chip" + (t === tab ? " on" : "")} onClick={() => setTab(t)}>{TAB_NAMES[t]}</button>)}
       </div>
@@ -34,6 +36,30 @@ export function Detail({ view, tree, node, tab, setTab, to }: Props) {
         {tab === "evidence" && <Evidence key={node.id} tree={tree} node={node} version={version} recorded={view.asOf.lastEvidenceId} to={to} />}
       </div>
     </section>
+  );
+}
+
+/** Reads the node's audit bundle and saves it as a file. Nothing is changed or recorded on the server. */
+function ExportButton({ node }: { node: MapNode }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [saved, setSaved] = useState("");
+  const run = async () => {
+    setBusy(true); setError(null); setSaved("");
+    try {
+      const name = bundleName(node.name, node.id);
+      saveJson(name, await get(`/nodes/${node.id}/export`));
+      setSaved(name);
+    } catch (e) { setError(e); } finally { setBusy(false); }
+  };
+  return (
+    <div>
+      <button className="btn" disabled={busy} onClick={run}
+        title="One file with this node's evidence, results and checkpoint, and everything under it. It also holds the records other work made in the same period.">
+        {busy ? "Exporting…" : "Export for audit"}</button>
+      {saved && <span className="dim"> Saved {saved}. Check it with --verify-bundle.</span>}
+      <Err e={error} />
+    </div>
   );
 }
 

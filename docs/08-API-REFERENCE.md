@@ -47,7 +47,7 @@ Access token scopes:
 
 | Scope | Routes |
 |---|---|
-| `read` | Every `GET`/`HEAD` under `/api` (except the two groups above) and `/hub` |
+| `read` | Every `GET`/`HEAD` under `/api` (except the two groups above, the Owner-only groups and `/api/nodes/{id}/export`) and `/hub` |
 | `tasks:create` | `POST /api/tasks`, `POST /api/tasks/{id}/cancel`, `POST /api/work-items` |
 | `work-items:run` | `POST /api/work-items/{id}/start`, `/verify`, `/review`, `/audit` |
 | `mcp:invoke` | `/mcp` only (the MCP gateway). Nothing under `/api`. |
@@ -225,6 +225,7 @@ A project can be broken into modules, capabilities, features, sub-features and t
 | `GET /projects/{id}/map` | | the NEXORA Map: every node with status, completion state, task counts (with whether they are complete) and dependencies |
 | `GET /nodes/{id}?take=&before=` | | one node: description, blockers here and above, work items with their agent runs, and `unreadableWorkItems` (ids of linked items whose stored data cannot be read) |
 | `GET /nodes/{id}/evidence?includeChildren=&take=&before=` | | records tied to the node by ids and stored links, each with how it is tied (`Chain`, `Table`, `Cited`) |
+| `GET /nodes/{id}/export` | | the audit bundle of the node and everything under it: one file that `--verify-bundle` checks offline. `409` with the reason if it cannot be made. Not for a `read` token. See [23-AUDIT-BUNDLE.md](23-AUDIT-BUNDLE.md). |
 
 Node status: `Deferred`, `Blocked`, `Done`, `InProgress`, `Verifying`, `AwaitingOwner`, `AwaitingMerge`, `Failed`, `Locked` (a prerequisite is not done and verified), `Available`, `Planned` (a parent with nothing to start).
 
