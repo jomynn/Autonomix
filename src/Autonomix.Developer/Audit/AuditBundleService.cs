@@ -28,7 +28,7 @@ public sealed class AuditBundleService(MapService map, TaskGraphStore store, Evi
         var projectId = await map.ProjectOfAsync(nodeId, ct);
         var check = await evidence.VerifyChainAsync(ct);
         if (!check.Ok) throw new AuditBundleException("Nothing was exported, because the evidence check fails: " + check.Reason);
-        var scrub = new BundleScrubber(await FoldersAsync(ct), isSecret);
+        var scrub = await ScrubberAsync(isSecret, ct);
 
         using var hold = await evidence.HoldAsync(ct);
         if (hold.Checkpoint is not { State: CheckpointFileState.Ok, Data: { Failure: null } anchor })
@@ -94,11 +94,14 @@ public sealed class AuditBundleService(MapService map, TaskGraphStore store, Evi
             v == null ? null : new BundleVerification(v.DiffSha, v.Passed_, v.ChangedFiles, v.OutOfScope, v.HiddenFiles, v.ExitCode, v.TimedOut, v.Passed, v.Failed,
                 v.Skipped, v.Total, v.Framework, v.RunId, v.SnapshotSha, v.ImageId, v.Failures),
             w.GetReviews().Select(r => new BundleReview(r.TaskId, r.AgentName, r.Model, r.Verdict, r.Summary, r.Findings, r.DiffSha)).ToArray(),
-            a == null ? null : new BundleAudit(a.DiffSha, a.Passed, a.Checks.Select(c => new BundleCheck(c.Name, c.Status, c.Summary, c.Details)).ToArray(), a.Model, null, null,
+            a == null ? null : new BundleAudit(a.DiffSha, a.Passed, a.Checks.Select(c => new BundleCheck(c.Name, c.Status, c.Summary, c.Details)).ToArray(), a.Model, null, a.RequestedBy,
                 DateTime.SpecifyKind(a.At, DateTimeKind.Utc)),
             w.OwnerDecision, w.OwnerNote,
             w.CompletedAt is { } at ? new BundleCompletion(w.CompletionMethod!.Value.ToString(), w.CompletedCommit, DateTime.SpecifyKind(at, DateTimeKind.Utc)) : null);
     }
+
+    /// <summary>What masks text on its way to someone who is not the Owner.</summary>
+    public async Task<BundleScrubber> ScrubberAsync(Func<string, bool>? isSecret, CancellationToken ct = default) => new(await FoldersAsync(ct), isSecret);
 
     /// <summary>Folders of this machine that a stored text may name.</summary>
     private async Task<List<string?>> FoldersAsync(CancellationToken ct)

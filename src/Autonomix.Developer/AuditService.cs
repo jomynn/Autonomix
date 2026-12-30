@@ -13,7 +13,8 @@ namespace Autonomix.Developer;
 /// <param name="Status">pass, warn (shown to the Owner, does not block) or fail (blocks accepting).</param>
 public sealed record AuditCheck(string Name, string Status, string Summary, string[] Details);
 
-public sealed record AuditReport(string DiffSha, bool Passed, AuditCheck[] Checks, string Model, long Ms, DateTime At);
+/// <param name="RequestedBy">"owner" or "access-token id name". Null for an audit from before this was recorded.</param>
+public sealed record AuditReport(string DiffSha, bool Passed, AuditCheck[] Checks, string Model, long Ms, DateTime At, string? RequestedBy = null);
 
 /// <summary>
 /// The local audit before a merge. It runs on this machine only and is bound to the hash of the diff it read: if the worktree changes
@@ -27,7 +28,8 @@ public sealed class AuditService(WorkItemService workItems, IModelProvider model
 
     public string ReviewModel => _opts.Audit.Model.Trim().Length > 0 ? _opts.Audit.Model.Trim() : _opts.Ollama.DefaultModel;
 
-    public async Task<AuditReport> AuditAsync(string workItemId, CancellationToken ct = default)
+    /// <param name="requestedBy">Who asked, for the record. Null is stored as "not recorded", never guessed.</param>
+    public async Task<AuditReport> AuditAsync(string workItemId, CancellationToken ct = default, string? requestedBy = null)
     {
         var wi = await workItems.GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         if (wi.Status != WorkItemStatus.ReadyForOwner) throw new WorkItemException("only a work item that is ready for the Owner can be audited");
@@ -45,11 +47,11 @@ public sealed class AuditService(WorkItemService workItems, IModelProvider model
             await ModelReviewAsync(wi, diff, ct),
         };
         var passed = checks.All(c => c.Status != "fail");
-        var report = new AuditReport(diff.Sha, passed, checks.ToArray(), ReviewModel, sw.ElapsedMilliseconds, DateTime.UtcNow);
+        var report = new AuditReport(diff.Sha, passed, checks.ToArray(), ReviewModel, sw.ElapsedMilliseconds, DateTime.UtcNow, requestedBy);
 
         await workItems.SaveAuditAsync(wi.Id, report, passed ? "audit_passed" : "audit_failed", wi.DeveloperTaskId, new
         {
-            wi.Id, report.DiffSha, report.Model, checks = checks.Select(c => new { c.Name, c.Status, c.Summary, findings = c.Details.Length }),
+            wi.Id, report.DiffSha, report.Model, report.RequestedBy, checks = checks.Select(c => new { c.Name, c.Status, c.Summary, findings = c.Details.Length }),
         }, ct);
         return report;
     }

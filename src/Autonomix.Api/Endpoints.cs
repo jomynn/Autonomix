@@ -178,7 +178,7 @@ public static class Endpoints
         // schedules (Owner only: agents cannot create or change them)
         // ---- access tokens and provider keys: Owner token only (Security.RequiredScope never grants these paths to a token)
         api.MapGet("/access-tokens", async (Autonomix.Platform.AccessTokens.AccessTokenService s, TimeProvider time, CancellationToken ct) =>
-            new { scopes = Autonomix.Platform.AccessTokens.AccessScopes.All, maxActive = Autonomix.Platform.AccessTokens.AccessTokenService.MaxActive,
+            new { scopes = Autonomix.Platform.AccessTokens.AccessScopes.Offered, maxActive = Autonomix.Platform.AccessTokens.AccessTokenService.MaxActive,
                   maxDays = Autonomix.Platform.AccessTokens.AccessTokenService.MaxDays, tokens = (await s.ListAsync(ct)).Select(t => TokenView(t, time)) });
         api.MapPost("/access-tokens", async (AccessTokenDto d, Autonomix.Platform.AccessTokens.AccessTokenService s, TimeProvider time, CancellationToken ct) =>
         {
@@ -396,7 +396,7 @@ public static class Endpoints
             await w.GetAsync(id, ct) is { } x ? Results.Ok(await w.DiffAsync(x, ct)) : Results.NotFound());
         api.MapPost("/work-items/{id}/start", async (string id, HttpContext http, WorkItemService w, CancellationToken ct) => await w.StartDeveloperAsync(id, ct, Asker(http)));
         api.MapPost("/work-items/{id}/verify", async (string id, HttpContext http, WorkItemService w, CancellationToken ct) => await w.VerifyAsync(id, ct, Asker(http)));
-        api.MapPost("/work-items/{id}/audit", async (string id, AuditService a, CancellationToken ct) => await a.AuditAsync(id, ct));
+        api.MapPost("/work-items/{id}/audit", async (string id, HttpContext http, AuditService a, CancellationToken ct) => await a.AuditAsync(id, ct, RequestedBy(http)));
         api.MapPost("/work-items/{id}/review", async (string id, HttpContext http, WorkItemService w, CancellationToken ct) => await w.StartReviewAsync(id, ct, Asker(http)));
         api.MapPost("/work-items/{id}/owner-decision", async (string id, OwnerDecisionDto d, WorkItemService w, CancellationToken ct) =>
             await w.RecordOwnerDecisionAsync(id, d.Accept, d.Note ?? "", "owner", ct));
@@ -406,6 +406,7 @@ public static class Endpoints
         KickoffEndpoints.Map(api);
         TaskGraphEndpoints.Map(api);
         MapEndpoints.Map(api);
+        AuditEndpoints.Map(api);
 
         app.Use(async (ctx, next) =>
         {
@@ -424,6 +425,13 @@ public static class Endpoints
             app.MapFallbackToFile("{*path:nonfile:regex(^(?!(api|hub|mcp)(/|$)))}", "index.html");
         }
     }
+
+    /// <summary>
+    /// Who made this request, for a record: "owner", or the access token by id and name (names are not unique). Not written as
+    /// "token:…", which the redactor would take for a credential and mask.
+    /// </summary>
+    private static string RequestedBy(HttpContext http) =>
+        http.Items["accessToken"] is Autonomix.Platform.AccessTokens.AccessToken t ? $"access-token {t.Id} {t.Name}" : "owner";
 
     private static RunBy Asker(HttpContext http) => http.Items.ContainsKey("accessToken") ? RunBy.Token : RunBy.Owner;
 

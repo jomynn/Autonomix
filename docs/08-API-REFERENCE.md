@@ -47,9 +47,10 @@ Access token scopes:
 
 | Scope | Routes |
 |---|---|
-| `read` | Every `GET`/`HEAD` under `/api` (except the two groups above, the Owner-only groups and `/api/nodes/{id}/export`) and `/hub` |
+| `read` | Every `GET`/`HEAD` under `/api` (except the two groups above, the Owner-only groups and the three `audit:read` routes) and `/hub` |
 | `tasks:create` | `POST /api/tasks`, `POST /api/tasks/{id}/cancel`, `POST /api/work-items` |
 | `work-items:run` | `POST /api/work-items/{id}/start`, `/verify`, `/review`, `/audit` |
+| `audit:read` | `GET /api/audits`, `GET /api/audits/{workItemId}` and `GET /api/nodes/{id}/export` only: `403` on everything else, `/hub` and `/mcp` included. A token with this scope cannot have another one (`400`). |
 | `mcp:invoke` | `/mcp` only (the MCP gateway). Nothing under `/api`. |
 | none | Everything else: approvals, Owner decisions, agents, teams, projects, schedules, settings, model checks, token and key management |
 
@@ -184,6 +185,17 @@ An approval is bound to a SHA-256 over task, workspace, tool and canonical argum
 Command line, run against the data folder while the app runs or stopped (read-only, no lock, schema version 2 or newer, creates nothing but the export): `Autonomix.Api --export-checkpoint <file>` writes the checkpoint after verifying, and refuses while a failure is latched or if the file exists. `Autonomix.Api --verify-checkpoint <file>` checks the log against an export (exit 0 matches, 1 does not, 2 bad input or any database error, reported as one short line).
 
 Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
+
+## Audits
+
+All read only. The Owner token or an `audit:read` token; a `read` token gets `403`. Prompts, diffs and worktree paths are not returned, and paths or credentials in the rest are masked.
+
+| Method and path | Returns |
+|---|---|
+| `GET /audits?take=&skip=` | `{ total, audits[] }`, the last changed work item first, up to 200. Each is the newest audit of one work item: `workItemId`, `title`, `projectId`, `projectName`, `nodeId`, `diffSha`, `passed`, `model`, `requestedBy`, `at`, `ownerDecision`, `unreadable`, `checks[]`. |
+| `GET /audits/{workItemId}` | the same, plus `history[]`: every audit of the work item from its evidence records (`evidenceId`, `at`, `passed`, `diffSha`, `model`, `requestedBy`, `hash`). `404` if it has none. |
+
+`requestedBy` is `owner` or `access-token <id> <name>`. It is null for an audit from before this was recorded: "not recorded", not a guess. `unreadable` means the stored audit cannot be read; `passed` is then null.
 
 ## Projects and work items
 

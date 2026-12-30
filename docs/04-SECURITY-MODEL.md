@@ -165,7 +165,7 @@ Also tested and holding: cloud off means no request and no evidence; turning `Al
 
 **Access tokens** let scripts and tools call the API without the Owner token. A token is `amx_pat_` followed by 48 hex characters (192 random bits).
 Only its SHA-256 hash and a short prefix are stored; the secret is returned once, at creation. Every token has an expiry (1 to 90 days); at most 10 are active.
-Scopes are `read`, `tasks:create` and `work-items:run` (route map in 08-API-REFERENCE.md). Everything not mapped is Owner-only, and that list is a
+Scopes are `read`, `tasks:create`, `work-items:run`, `mcp:invoke` and `audit:read` (route map in 08-API-REFERENCE.md). Everything not mapped is Owner-only, and that list is a
 deny-by-default rule in `Security.RequiredScope`: approvals, Owner decisions, configuration, agents, teams, projects, schedules, model checks and
 token and key management can never be done with a token, so a script cannot approve its own actions or mint a broader token. Creation, revocation
 and every non-GET use are recorded as evidence (with the token id and name, never the secret). Reads update "last used" at most once a minute.
@@ -263,6 +263,10 @@ Accepting a work item needs a passed audit of the exact diff in the worktree. Th
 
 **Known and accepted:** a determined diff could talk the local model into a pass. The deterministic checks and the Owner's own reading of the diff are what stand behind an Accept.
 
+
+**Who asked and which model.** Every audit stores them in the work item and in its evidence record. An older audit shows "not recorded".
+
+**The `audit:read` scope (M2, ENH-004).** For someone who checks but must not act. It reaches three routes, all `GET`: `/api/audits`, `/api/audits/{workItemId}` and `/api/nodes/{id}/export`. Everything else is `403`, `/hub` and `/mcp` included, and so is any route added later until someone decides otherwise. It cannot be combined with another scope, and a stored token that mixes it is refused everywhere. A `read` token does not reach these routes. An auditor cannot start, approve, decide or write: accepting stays with the Owner. *Tested* in `AuditorAccessTests` against the application's own route table. What a bundle discloses is in [23-AUDIT-BUNDLE.md](23-AUDIT-BUNDLE.md).
 
 ## Owner-managed settings and disposable workspaces (added 2026-12-17)
 

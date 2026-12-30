@@ -41,4 +41,4 @@ These are in `Autonomix:Audit`.
 
 ## What is recorded
 
-Each run adds one evidence record of type `audit_passed` or `audit_failed`, holding the diff hash, the model and each check's status. The full report is on the work item (`auditJson`). **Governance → Access → Activity** lists audits next to access-token use.
+Each run adds one evidence record of type `audit_passed` or `audit_failed`, holding the diff hash, the model, who asked for it (`requestedBy`) and each check's status. The full report is on the work item (`auditJson`). **Governance → Access → Activity** lists audits next to access-token use, and **Governance → Audit** shows every audit with its checks. An access token with the `audit:read` scope lets someone else read them and nothing more.

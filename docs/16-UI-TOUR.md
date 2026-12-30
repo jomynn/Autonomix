@@ -136,6 +136,10 @@ The hash-chained log of what happened:
 
 The badge shows whether the chain is intact.
 
+### Audit: `/audit`, `/audit/<work item id>`
+
+The newest local audit of each work item, with who asked for it, the model, the result and each check. Opening one also lists its earlier audits from the evidence. The page only reads: running an audit and accepting are on the Developer page.
+
 ### Access & keys: `/access`
 
 ![Access and keys](screenshots/20-access.png)

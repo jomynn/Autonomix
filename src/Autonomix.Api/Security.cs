@@ -67,6 +67,8 @@ public static class Security
                         LiveRequests.Current = live;
                         var need = RequiredScope(ctx.Request.Method, path);
                         if (need == null) { await Deny(ctx, 403, "this action needs the Owner token; access tokens cannot do it"); return; }
+                        // Such a token cannot be made. If one is stored all the same, nothing it could do is safe to assume.
+                        if (pat.GetScopes() is { Length: > 1 } mixed && mixed.Contains(AccessScopes.AuditRead)) { await Deny(ctx, 403, "this access token mixes the audit scope with others, so it is refused"); return; }
                         if (!pat.GetScopes().Contains(need)) { await Deny(ctx, 403, $"access token lacks the '{need}' scope"); return; }
                         if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && !path.StartsWithSegments("/hub"))
                             await ctx.RequestServices.GetRequiredService<EvidenceService>().AppendAsync(EvidenceKind.Observed, "access_token.used", null,
@@ -89,7 +91,7 @@ public static class Security
     }
 
     private static readonly Regex WorkItemRun = new("^/api/work-items/[A-Za-z0-9_-]+/(start|verify|review|audit)$", RegexOptions.Compiled);
-    private static readonly Regex NodeExport = new("^/api/nodes/[^/]+/export$", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex AuditRoute = new("^/api/(audits(/[^/]+)?|nodes/[^/]+/export)$", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex TaskCancel = new("^/api/tasks/[A-Za-z0-9_-]+/cancel$", RegexOptions.Compiled);
 
     /// <summary>
@@ -107,8 +109,9 @@ public static class Security
         // Owner configuration and project registration: Owner only, even to read (paths, validation results and change history).
         if (p.Equals("/api/settings/configuration", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/settings/configuration/", StringComparison.OrdinalIgnoreCase)
             || p.Equals("/api/settings/projects", StringComparison.OrdinalIgnoreCase) || p.StartsWith("/api/settings/projects/", StringComparison.OrdinalIgnoreCase)) return null;
-        // A bundle leaves the machine as one file: Owner only.
-        if (NodeExport.IsMatch(p)) return null;
+        // The audits and a node's bundle have their own scope: a read token does not reach them, and an audit token reaches nothing else.
+        if (AuditRoute.IsMatch(p)) return HttpMethods.IsGet(method) ? AccessScopes.AuditRead : null;
+        if (p.StartsWith("/api/audits", StringComparison.OrdinalIgnoreCase)) return null;
         if (path.StartsWithSegments("/hub")) return AccessScopes.Read;                 // live events (negotiate is a POST)
         if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) return AccessScopes.Read;
         if (!HttpMethods.IsPost(method)) return null;
