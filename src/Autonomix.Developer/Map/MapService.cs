@@ -1,3 +1,4 @@
+using Autonomix.Platform.Agents;
 using System.Text.Json;
 using Autonomix.Developer.TaskGraph;
 using Autonomix.Platform.Persistence;
@@ -68,14 +69,16 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
             var tasks = await db.Tasks.AsNoTracking().Where(t => t.WorkItemId != null && itemIds.Contains(t.WorkItemId))
                 .OrderBy(t => t.CreatedAt).Select(t => new { t.Id, t.WorkItemId, t.Kind, t.Status, t.AgentId, t.CreatedAt, t.FinishedAt }).ToListAsync(ct);
             var agentIds = tasks.Select(t => t.AgentId).Distinct().ToList();
-            var agents = await db.Agents.AsNoTracking().Where(a => agentIds.Contains(a.Id)).Select(a => new { a.Id, a.Name, a.Model })
+            var agents = await db.Agents.AsNoTracking().Where(a => agentIds.Contains(a.Id)).Select(a => new { a.Id, a.Name })
                 .ToDictionaryAsync(a => a.Id, ct);
+            var models = await RunModels.ReadAsync(db, tasks.Select(t => t.Id).ToList(), ct);
             var byItem = tasks.ToLookup(t => t.WorkItemId!);
             var work = shown.Select(w => new MapWorkItem(w.Id, w.Title, w.Status, w.OwnerDecision, w.VerificationPassed, Completion(w),
                 w.CreatedAt, w.UpdatedAt, byItem[w.Id].Select(t =>
                 {
                     var agent = agents.GetValueOrDefault(t.AgentId);
-                    return new MapAgentTask(t.Id, t.Kind.ToString(), t.Status.ToString(), agent?.Name ?? "(deleted agent)", agent?.Model ?? "",
+                    var model = models[t.Id];
+                    return new MapAgentTask(t.Id, t.Kind.ToString(), t.Status.ToString(), agent?.Name ?? "(deleted agent)", model.Used, model.Asked, model.Recorded,
                         t.CreatedAt, t.FinishedAt);
                 }).ToList())).ToList();
 

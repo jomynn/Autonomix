@@ -7,15 +7,15 @@ namespace Autonomix.Developer.Audit;
 /// <param name="Unreadable">The stored audit cannot be read. Its result is then unknown, not passed.</param>
 /// <param name="RequestedBy">Null when it was not recorded (audits from before this was stored).</param>
 public sealed record AuditRow(string WorkItemId, string Title, string ProjectId, string ProjectName, string? NodeId, string? DiffSha, bool? Passed, string? Model,
-    string? RequestedBy, DateTime? At, string? OwnerDecision, bool Unreadable, IReadOnlyList<BundleCheck> Checks);
+    string? Provider, string? RequestedBy, DateTime? At, string? OwnerDecision, bool Unreadable, IReadOnlyList<BundleCheck> Checks);
 
 /// <summary>One audit as its evidence record tells it.</summary>
-public sealed record AuditRun(long EvidenceId, DateTime At, bool Passed, string? DiffSha, string? Model, string? RequestedBy, string Hash);
+public sealed record AuditRun(long EvidenceId, DateTime At, bool Passed, string? DiffSha, string? Model, string? Provider, string? RequestedBy, string Hash);
 
 public sealed record AuditList(int Total, IReadOnlyList<AuditRow> Audits);
 
 public sealed record AuditDetail(string WorkItemId, string Title, string ProjectId, string ProjectName, string? NodeId, string? DiffSha, bool? Passed, string? Model,
-    string? RequestedBy, DateTime? At, string? OwnerDecision, bool Unreadable, IReadOnlyList<BundleCheck> Checks, IReadOnlyList<AuditRun> History);
+    string? Provider, string? RequestedBy, DateTime? At, string? OwnerDecision, bool Unreadable, IReadOnlyList<BundleCheck> Checks, IReadOnlyList<AuditRun> History);
 
 /// <summary>
 /// What an auditor may read: the stored audits and their records. It has no way to start, change or decide anything, and it leaves out
@@ -49,7 +49,7 @@ public sealed class AuditReader(IDbContextFactory<AutonomixDb> factory, AuditBun
         var r = Row(stored, await ProjectsAsync(db, ct));
         var records = await db.Evidence.AsNoTracking().Where(e => (e.Type == "audit_passed" || e.Type == "audit_failed") && e.DataJson.Contains(stored.Id))
             .OrderByDescending(e => e.Id).ToListAsync(ct);
-        return scrub.CleanPart(new AuditDetail(r.WorkItemId, r.Title, r.ProjectId, r.ProjectName, r.NodeId, r.DiffSha, r.Passed, r.Model, r.RequestedBy, r.At, r.OwnerDecision,
+        return scrub.CleanPart(new AuditDetail(r.WorkItemId, r.Title, r.ProjectId, r.ProjectName, r.NodeId, r.DiffSha, r.Passed, r.Model, r.Provider, r.RequestedBy, r.At, r.OwnerDecision,
             r.Unreadable, r.Checks, records.Select(e => Run(e, stored.Id)).OfType<AuditRun>().ToList()));
     }
 
@@ -63,7 +63,7 @@ public sealed class AuditReader(IDbContextFactory<AutonomixDb> factory, AuditBun
         // A stored audit without its checks is not a readable one either.
         var bad = a is null || a.Checks == null || a.Checks.Any(c => c == null || c.Name == null || c.Status == null) || a.DiffSha == null || a.Model == null;
         return new AuditRow(w.Id, w.Title, w.ProjectId, projects.GetValueOrDefault(w.ProjectId, ""), w.NodeId, bad ? null : a!.DiffSha, bad ? null : a!.Passed, bad ? null : a!.Model,
-            bad ? null : a!.RequestedBy, bad ? null : a!.At, w.OwnerDecision, bad, bad ? [] : a!.Checks!.Select(c => new BundleCheck(c.Name, c.Status, c.Summary ?? "", c.Details ?? [])).ToList());
+            bad ? null : a!.Provider, bad ? null : a!.RequestedBy, bad ? null : a!.At, w.OwnerDecision, bad, bad ? [] : a!.Checks!.Select(c => new BundleCheck(c.Name, c.Status, c.Summary ?? "", c.Details ?? [])).ToList());
     }
 
     private static AuditRun? Run(EvidenceRecord e, string id)
@@ -73,7 +73,7 @@ public sealed class AuditReader(IDbContextFactory<AutonomixDb> factory, AuditBun
             using var doc = JsonDocument.Parse(e.DataJson);
             string? Text(string name) => doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
             return doc.RootElement.ValueKind == JsonValueKind.Object && Text("id") == id
-                ? new AuditRun(e.Id, e.At, e.Type == "audit_passed", Text("diffSha"), Text("model"), Text("requestedBy"), e.Hash) : null;
+                ? new AuditRun(e.Id, e.At, e.Type == "audit_passed", Text("diffSha"), Text("model"), Text("provider"), Text("requestedBy"), e.Hash) : null;
         }
         catch (JsonException) { return null; }
     }

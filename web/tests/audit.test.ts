@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resultText, whoText } from "../src/auditText.ts";
+import { modelText } from "../src/map/model.ts";
+import { modelOf, resultText, whoText } from "../src/auditText.ts";
 import { toggleScope } from "../src/scopes.ts";
 
 const read = (p: string) => readFileSync(new URL("../src/" + p, import.meta.url), "utf8");
@@ -40,4 +41,17 @@ test("the audit page only reads", () => {
   const text = read("pages/Audit.tsx");
   assert.match(text, /import \{ get \} from "\.\.\/api"/);
   assert.doesNotMatch(text, /\b(fetch|post|put|del|api)\s*(<[^>]*>)?\(/);
+});
+
+test("the model of a run and of an audit is the recorded one, or is said to be missing", () => {
+  const run = (models: { provider: string; model: string }[], askedModel: string | null, modelRecorded = true) => modelText({ models, askedModel, modelRecorded });
+  assert.equal(run([{ provider: "ollama", model: "qwen" }], "qwen"), "qwen (ollama)");
+  assert.equal(run([{ provider: "lan2", model: "@lan2/x" }], "@lan/m"), "@lan2/x (lan2); asked for @lan/m");
+  assert.equal(run([], "qwen", false), "not recorded; asked for qwen");
+  assert.equal(run([], null, false), "not recorded");
+  assert.equal(run([], "qwen"), "no model has answered; asked for qwen");
+  assert.equal(modelOf({ model: "qwen", provider: "ollama" }), "qwen (ollama)");
+  assert.equal(modelOf({ model: "qwen", provider: null }), "qwen (provider not recorded)");
+  assert.equal(modelOf({ model: "qwen", provider: "none" }), "none answered (asked for qwen)");
+  assert.equal(modelOf({ model: null, provider: null }), "not recorded");
 });

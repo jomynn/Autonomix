@@ -4,7 +4,7 @@ import { get } from "../api";
 import { Err, useLoad, when } from "../ui";
 import { chainNote, type ChainReply } from "../chainNote";
 import { bundleName, saveJson } from "../saveFile";
-import { ANCHOR, LEVEL, ancestors, failedText, progressText, type Tree } from "./model";
+import { ANCHOR, LEVEL, ancestors, failedText, modelText, progressText, type Tree } from "./model";
 import { CompletionText, Leave, Marks, NodeLink, StatusPill } from "./parts";
 import type { EvidencePage, Impact, MapNode, MapView, NodeDetail } from "./types";
 
@@ -147,7 +147,7 @@ function Work({ node, version }: { node: MapNode; version: string }) {
           {w.agentTasks.length > 0 && (
             <table><thead><tr><th>Agent</th><th>Model</th><th>Run</th><th>State</th><th>Started</th><th>Records</th></tr></thead>
               <tbody>{w.agentTasks.map((t) => (
-                <tr key={t.id}><td>{t.agentName}</td><td>{t.model}</td><td>{t.kind}</td><td>{t.status}</td><td className="dim">{when(t.createdAt)}</td>
+                <tr key={t.id}><td>{t.agentName}</td><td>{modelText(t)}</td><td>{t.kind}</td><td>{t.status}</td><td className="dim">{when(t.createdAt)}</td>
                   <td><Leave page="Evidence" query={{ task: t.id }}>Evidence</Leave></td></tr>))}</tbody></table>
           )}
         </article>

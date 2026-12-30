@@ -68,8 +68,9 @@ scripts/run.sh
 | `McpGateway.MaxRequestBytes` | `65536` | Largest request body. |
 | `McpGateway.MaxOutputChars` | `8000` | Gateway answers are cut here. |
 | `McpGateway.MaxPublished` | `20` | Most agents that can be published. |
+| `Review.RequireLocalModel` | `true` | An agent with the Reviewer role runs on a local model only, fallbacks included. `false` lets it use a cloud provider, which still needs `AllowCloud`. |
 | `Audit.Required` | `true` | Accepting a work item needs a passed local audit of its current diff. See [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md). |
-| `Audit.Model` | empty | Model for the audit's security review. Empty: `Ollama.DefaultModel`. Must be local. |
+| `Audit.Model` | empty | Model for the audit's security review. Empty: `Ollama.DefaultModel`. Must be local, fallbacks included; no setting lifts that. |
 | `Audit.MaxDiffChars` | `60000` | Larger diffs fail the security review. |
 | `Audit.TimeoutSeconds` | `300` | Time the security review may take. |
 

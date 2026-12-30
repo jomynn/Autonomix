@@ -232,6 +232,7 @@ public sealed partial class McpGatewayService
         string? error = null;
         var ok = false;
         var output = "";
+        ChatResult? r = null;
         try
         {
             if (string.IsNullOrWhiteSpace(message)) throw new McpGatewayException("'message' is required");
@@ -247,7 +248,7 @@ public sealed partial class McpGatewayService
             try
             {
                 var system = (agent.Instructions.Trim().Length > 0 ? agent.Instructions.Trim() + "\n\n" : "") + Preamble;
-                var r = await _models.ChatAsync(new ChatRequest(agent.Model, [new ChatMessage("system", system), new ChatMessage("user", message)], []), null, cts.Token);
+                r = await _models.ChatAsync(new ChatRequest(agent.Model, [new ChatMessage("system", system), new ChatMessage("user", message)], [], LocalOnly: true), null, cts.Token);
                 output = r.Content ?? "";
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new McpGatewayException("the model did not answer in time"); }
@@ -266,7 +267,7 @@ public sealed partial class McpGatewayService
             // Content is not stored (it may be players' chat); a hash lets the Owner match a record to a log line they hold.
             await _evidence.AppendAsync(EvidenceKind.Executed, "mcp_gateway.call", null, new
             {
-                tool = p.ToolName, agentId = agent.Id, agent = agent.Name, model = agent.Model, via = caller.TokenId == null ? "owner" : "access token", tokenId = caller.TokenId, tokenName = caller.TokenName,
+                tool = p.ToolName, agentId = agent.Id, agent = agent.Name, provider = r?.Provider, model = r?.Model ?? agent.Model, via = caller.TokenId == null ? "owner" : "access token", tokenId = caller.TokenId, tokenName = caller.TokenName,
                 inputChars = message.Length, inputSha = Sha16(message), outputChars = output.Length, ms = sw.ElapsedMilliseconds, ok, error,
             }, CancellationToken.None);
         }

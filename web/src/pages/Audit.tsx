@@ -1,16 +1,16 @@
 import { get } from "../api";
 import type { Live } from "../App";
-import { NOT_RECORDED, resultText, whoText } from "../auditText";
+import { NOT_RECORDED, modelOf, resultText, whoText } from "../auditText";
 import { Skeleton } from "../motion";
 import { href, linkClick, setQuery, type Route } from "../router";
 import { Err, useLoad, when } from "../ui";
 
 type Check = { name: string; status: string; summary: string; details: string[] };
 type Row = {
-  workItemId: string; title: string; projectName: string; nodeId: string | null; diffSha: string | null; passed: boolean | null; model: string | null;
+  workItemId: string; title: string; projectName: string; nodeId: string | null; diffSha: string | null; passed: boolean | null; model: string | null; provider: string | null;
   requestedBy: string | null; at: string | null; ownerDecision: string | null; unreadable: boolean; checks: Check[];
 };
-type Run = { evidenceId: number; at: string; passed: boolean; diffSha: string | null; model: string | null; requestedBy: string | null; hash: string };
+type Run = { evidenceId: number; at: string; passed: boolean; diffSha: string | null; model: string | null; provider: string | null; requestedBy: string | null; hash: string };
 const PAGE = 50;
 
 /** The local audits, read only: running one is on the Developer page, and accepting stays there with the Owner. */
@@ -44,7 +44,7 @@ function List({ live, route }: { live: Live; route: Route }) {
             return (
               <tr key={a.workItemId}>
                 <td><a href={to} onClick={linkClick(to)}>{a.title}</a></td><td>{a.projectName}</td><td><Result audit={a} /></td>
-                <td>{whoText(a.requestedBy)}</td><td>{a.model ?? NOT_RECORDED}</td><td className="dim">{a.at ? when(a.at) : NOT_RECORDED}</td><td>{a.ownerDecision ?? "none"}</td>
+                <td>{whoText(a.requestedBy)}</td><td>{modelOf(a)}</td><td className="dim">{a.at ? when(a.at) : NOT_RECORDED}</td><td>{a.ownerDecision ?? "none"}</td>
               </tr>);
           })}</tbody>
         </table>
@@ -75,7 +75,7 @@ function One({ id, live }: { id: string; live: Live }) {
           <dl className="map-facts">
             <dt>Result</dt><dd><Result audit={a} /></dd>
             <dt>Requested by</dt><dd>{whoText(a.requestedBy)}</dd>
-            <dt>Model</dt><dd>{a.model ?? NOT_RECORDED}</dd>
+            <dt>Model</dt><dd>{modelOf(a)}</dd>
             <dt>When</dt><dd>{a.at ? when(a.at) : NOT_RECORDED}</dd>
             <dt>Diff hash</dt><dd className="mono">{a.diffSha ?? NOT_RECORDED}</dd>
             <dt>Owner decision</dt><dd>{a.ownerDecision ?? "none"}</dd>
@@ -91,7 +91,7 @@ function One({ id, live }: { id: string; live: Live }) {
             <table><thead><tr><th>Record</th><th>Result</th><th>Requested by</th><th>Model</th><th>When</th><th>Diff hash</th></tr></thead>
               <tbody>{a.history.map((h) => (
                 <tr key={h.evidenceId}><td className="dim" title={"hash " + h.hash}>#{h.evidenceId}</td><td><Result audit={{ passed: h.passed, unreadable: false }} /></td>
-                  <td>{whoText(h.requestedBy)}</td><td>{h.model ?? NOT_RECORDED}</td><td className="dim">{when(h.at)}</td><td className="mono dim">{h.diffSha?.slice(0, 12) ?? NOT_RECORDED}</td></tr>))}</tbody></table>
+                  <td>{whoText(h.requestedBy)}</td><td>{modelOf(h)}</td><td className="dim">{when(h.at)}</td><td className="mono dim">{h.diffSha?.slice(0, 12) ?? NOT_RECORDED}</td></tr>))}</tbody></table>
           )}
         </>
       )}

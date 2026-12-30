@@ -12,6 +12,9 @@ namespace Autonomix.Platform.Providers;
 /// </summary>
 public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory http, IOptions<AutonomixOptions> opts, EvidenceService evidence, IProviderKeyStore? keys = null) : IModelProvider
 {
+    /// <summary>The name recorded for the built-in Ollama, whose models are written without a provider.</summary>
+    public const string BuiltIn = "ollama";
+
     /// <summary>
     /// Status of the default model's provider. When the default is "@name/model" (as in the Docker setup), the built-in Ollama
     /// address is not used, so it is not what should be reported. Cloud providers are never contacted for a status check.
@@ -68,13 +71,16 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
 
     public async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct)
     {
+        // Checked for the whole chain before anything is sent, so a local model that is down cannot end in a cloud call.
+        if (request.LocalOnly && ProviderPolicy.WhyNotLocal(opts.Value, request.Model) is { } why)
+            throw new ProviderException($"only a local model may be used here, and '{request.Model}' is not one: {why}");
         return await ChatAsync(request, onDelta, ct, depth: 0);
     }
 
     private async Task<ChatResult> ChatAsync(ChatRequest request, Func<string, Task>? onDelta, CancellationToken ct, int depth)
     {
         var r = ModelRef.Parse(request.Model);
-        if (r.Provider == null) return await ollama.ChatAsync(request, onDelta, ct);
+        if (r.Provider == null) return (await ollama.ChatAsync(request, onDelta, ct)) with { Provider = BuiltIn, Model = r.Model };
         var cfg0 = ProviderPolicy.Resolve(opts.Value, r.Provider, model: r.Model, purpose: request.Purpose);
         // Fail over only if nothing has been streamed yet: otherwise the viewer would see the start of one model's
         // answer followed by a second model's answer.
@@ -109,7 +115,7 @@ public sealed class ProviderRouter(OllamaProvider ollama, IHttpClientFactory htt
         };
         try
         {
-            try { return await inner.ChatAsync(request with { Model = r.Model }, onDelta, ct); }
+            try { return (await inner.ChatAsync(request with { Model = r.Model }, onDelta, ct)) with { Provider = cfg.Name, Model = $"@{cfg.Name}/{r.Model}" }; }
             // A connection that drops while the reply is streaming surfaces from the read loop, not from SendAsync.
             // Turning it into a ProviderException lets failover and key scrubbing handle it like any other provider failure.
             catch (Exception e) when (e is IOException or HttpRequestException && !ct.IsCancellationRequested)

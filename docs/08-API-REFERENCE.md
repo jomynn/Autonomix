@@ -192,10 +192,10 @@ All read only. The Owner token or an `audit:read` token; a `read` token gets `40
 
 | Method and path | Returns |
 |---|---|
-| `GET /audits?take=&skip=` | `{ total, audits[] }`, the last changed work item first, up to 200. Each is the newest audit of one work item: `workItemId`, `title`, `projectId`, `projectName`, `nodeId`, `diffSha`, `passed`, `model`, `requestedBy`, `at`, `ownerDecision`, `unreadable`, `checks[]`. |
-| `GET /audits/{workItemId}` | the same, plus `history[]`: every audit of the work item from its evidence records (`evidenceId`, `at`, `passed`, `diffSha`, `model`, `requestedBy`, `hash`). `404` if it has none. |
+| `GET /audits?take=&skip=` | `{ total, audits[] }`, the last changed work item first, up to 200. Each is the newest audit of one work item: `workItemId`, `title`, `projectId`, `projectName`, `nodeId`, `diffSha`, `passed`, `model`, `provider`, `requestedBy`, `at`, `ownerDecision`, `unreadable`, `checks[]`. |
+| `GET /audits/{workItemId}` | the same, plus `history[]`: every audit of the work item from its evidence records (`evidenceId`, `at`, `passed`, `diffSha`, `model`, `provider`, `requestedBy`, `hash`). `404` if it has none. |
 
-`requestedBy` is `owner` or `access-token <id> <name>`. It is null for an audit from before this was recorded: "not recorded", not a guess. `unreadable` means the stored audit cannot be read; `passed` is then null.
+`requestedBy` is `owner` or `access-token <id> <name>`. It is null for an audit from before this was recorded: "not recorded", not a guess. `provider` is null in the same way, and `none` when no model answered; `model` is then the one that was asked. `unreadable` means the stored audit cannot be read; `passed` is then null.
 
 ## Projects and work items
 
@@ -235,7 +235,7 @@ A project can be broken into modules, capabilities, features, sub-features and t
 | `POST /blockers/{id}/resolve` | `{ "note", "evidenceIds"? }` | resolve, saying how the criteria were met |
 | `POST /blockers/{id}/evidence` | `{ "evidenceId" }` | attach an evidence record |
 | `GET /projects/{id}/map` | | the NEXORA Map: every node with status, completion state, task counts (with whether they are complete) and dependencies |
-| `GET /nodes/{id}?take=&before=` | | one node: description, blockers here and above, work items with their agent runs, and `unreadableWorkItems` (ids of linked items whose stored data cannot be read) |
+| `GET /nodes/{id}?take=&before=` | | one node: description, blockers here and above, work items with their agent runs (each with `models[]`: the provider and model that answered, from the evidence; `askedModel`; and `modelRecorded`, false for runs from before this was stored), and `unreadableWorkItems` (ids of linked items whose stored data cannot be read) |
 | `GET /nodes/{id}/evidence?includeChildren=&take=&before=` | | records tied to the node by ids and stored links, each with how it is tied (`Chain`, `Table`, `Cited`) |
 | `GET /nodes/{id}/export` | | the audit bundle of the node and everything under it: one file that `--verify-bundle` checks offline. `409` with the reason if it cannot be made. Not for a `read` token. See [23-AUDIT-BUNDLE.md](23-AUDIT-BUNDLE.md). |
 

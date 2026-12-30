@@ -55,7 +55,8 @@ public sealed class AgentService
     /// <param name="alreadyHeld">On update, the agent's current grants. A tool it already holds is kept even while it is unavailable
     /// (an MCP server off, drifted or deleted, MCP turned off, or the wiki turned off), so unrelated edits still save; the policy engine
     /// refuses the call itself. Only a newly added MCP or wiki grant must name a tool that is available now.</param>
-    public void Validate(AgentInput i, IReadOnlyCollection<string>? alreadyHeld = null)
+    /// <param name="roleModel">False only for the default agents: with a default model in the cloud the program must still start, and the run is refused.</param>
+    public void Validate(AgentInput i, IReadOnlyCollection<string>? alreadyHeld = null, bool roleModel = true)
     {
         if (string.IsNullOrWhiteSpace(i.Name) || i.Name.Length > 60) throw new AgentValidationException("name must be 1-60 characters");
         if (!Enum.IsDefined(i.Role) || i.Role == AgentRole.Unrecognized) throw new AgentValidationException("unknown role");
@@ -72,6 +73,7 @@ public sealed class AgentService
             try { ProviderPolicy.Resolve(_opts, mr.Provider, resolveNames: false, model: mr.Model); }
             catch (ProviderException e) { throw new AgentValidationException(e.Message); }
         }
+        if (roleModel && ProviderPolicy.WhyRoleMayNotUse(_opts, i.Role, i.Model) is { } why) throw new AgentValidationException(why);
         if (i.Instructions.Length > 8000) throw new AgentValidationException("instructions are limited to 8000 characters");
         if (i.MaxIterations is < 1 or > 50) throw new AgentValidationException("maxIterations must be 1-50");
         if (i.MaxToolCalls is < 0 or > 200) throw new AgentValidationException("maxToolCalls must be 0-200");
@@ -103,9 +105,11 @@ public sealed class AgentService
             throw new AgentValidationException("run profiles are granted but tool run_profile is not");
     }
 
-    public async Task<AgentProfile> CreateAsync(AgentInput i, CancellationToken ct = default)
+    public Task<AgentProfile> CreateAsync(AgentInput i, CancellationToken ct = default) => CreateAsync(i, true, ct);
+
+    private async Task<AgentProfile> CreateAsync(AgentInput i, bool roleModel, CancellationToken ct)
     {
-        Validate(i);
+        Validate(i, roleModel: roleModel);
         var a = new AgentProfile();
         Apply(a, i);
         await using var db = await _factory.CreateDbContextAsync(ct);
@@ -179,7 +183,7 @@ public sealed class AgentService
             // Only whether the name exists: a damaged value in some other column of that row must not stop startup.
             await using (var db = await _factory.CreateDbContextAsync(ct))
                 if (await db.Agents.AnyAsync(a => a.Name == s.Name, ct)) continue;
-            await CreateAsync(s, ct);
+            await CreateAsync(s, false, ct);
         }
     }
 }
