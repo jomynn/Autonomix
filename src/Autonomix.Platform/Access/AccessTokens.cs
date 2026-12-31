@@ -149,7 +149,9 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
     /// - (2) fails: nothing is stored. <see cref="ChangeNotStoredException"/> says so (REVOCATION_FAILED). This process keeps refusing the token until
     ///   it restarts; after a restart the token works again unless the revoke is repeated. Nothing here promises more than that.
     /// Guarantee: when this returns or throws, every request of the token that was let in is aborted, a database save of it that was already running
-    /// has finished, and no further save of it can start (each save passes the request's commit section, which refuses a cut request). What the
+    /// has finished, and no further save of it can start (each save passes the request's commit section, which refuses a cut request). The one exception
+    /// is closing what the request had already started (<see cref="LiveRequests.OutsideAsync{T}"/>): the record of a run or call that took place, and the undone status of an
+    /// item whose run gave no result. A result that comes after the cut is not stored. What the
     /// guarantee does not cover: a side effect outside the database that the request already started, such as a file written in a workspace.
     /// - (3) fails: the token stays revoked. The result says the record is missing; repeating the revoke writes it.
     /// Two revokes of one token run one after the other: the second finds it revoked and adds nothing but a missing record.
@@ -171,8 +173,10 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
             if (!already)
             {
                 t.RevokedAt = TokenClock.Now(_time);
-                try { await db.SaveChangesAsync(ct); }                // (2) the durable state, alone
-                catch (Exception e) when (e is not OperationCanceledException)
+                // (2) the durable state, alone. Not cancelled with the request: this process already refuses the token, so a closed browser tab must
+                // not leave a token that looks revoked but works again after a restart.
+                try { await db.SaveChangesAsync(CancellationToken.None); }
+                catch (Exception e)
                 {
                     throw new ChangeNotStoredException(
                         "The revocation was NOT completed (REVOCATION_FAILED): it could not be stored. This program refuses the token until it restarts. " +
@@ -196,6 +200,21 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
             }
         }
         finally { _revoke.Release(); }
+    }
+
+    /// <summary>The revoked tokens among <paramref name="tokens"/> whose revocation has no evidence record; the Owner can write it by revoking again. Empty when the log cannot be read.</summary>
+    public async Task<HashSet<string>> MissingRecordsAsync(IEnumerable<AccessToken> tokens, CancellationToken ct = default)
+    {
+        var revoked = tokens.Where(t => t.RevokedAt != null).Select(t => t.Id).ToHashSet();
+        if (revoked.Count == 0) return revoked;
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var records = await db.Evidence.AsNoTracking().Where(e => e.Type == RevokedType).Select(e => e.DataJson).ToListAsync(ct);
+            revoked.RemoveWhere(id => records.Any(r => r.Contains(id)));
+            return revoked;
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { return []; }   // the list of tokens must still be shown
     }
 
     private async Task<bool> HasRecordAsync(string tokenId)

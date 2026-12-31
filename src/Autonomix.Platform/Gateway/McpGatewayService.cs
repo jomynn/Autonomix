@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Autonomix.Platform.AccessTokens;
 using Autonomix.Platform.Agents;
 using Autonomix.Platform.Config;
 using Autonomix.Platform.Evidence;
@@ -132,10 +133,11 @@ public sealed partial class McpGatewayService
         await using var db = await _factory.CreateDbContextAsync(ct);
         var p = await db.Set<PublishedAgent>().FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new FileNotFoundException();
         // Taking a tool away is the safe direction, so it is blocked in memory first; then the removal and its record are one save.
+        // From here the request's own cancellation is not used: a closed browser tab must not leave the removal unstored.
         _unpublishing[p.Id] = 0;
         db.Remove(p);
-        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Executed, "mcp_gateway.unpublished", null, new { p.Id, p.ToolName }, ct); }
-        catch (Exception e) when (e is not OperationCanceledException)
+        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Executed, "mcp_gateway.unpublished", null, new { p.Id, p.ToolName }, CancellationToken.None); }
+        catch (Exception e)
         {
             throw new ChangeNotStoredException(
                 $"Tool '{p.ToolName}' was NOT unpublished: its record could not be written, so nothing was stored. It is hidden and refused by this program until it restarts; " +
@@ -264,11 +266,12 @@ public sealed partial class McpGatewayService
         finally
         {
             // Content is not stored (it may be players' chat); a hash lets the Owner match a record to a log line they hold.
-            await _evidence.AppendAsync(EvidenceKind.Executed, "mcp_gateway.call", null, new
+            // Outside the request: a call that ran is recorded even if its access token was revoked while it ran.
+            await LiveRequests.OutsideAsync(() => _evidence.AppendAsync(EvidenceKind.Executed, "mcp_gateway.call", null, new
             {
                 tool = p.ToolName, agentId = agent.Id, agent = agent.Name, model = agent.Model, via = caller.TokenId == null ? "owner" : "access token", tokenId = caller.TokenId, tokenName = caller.TokenName,
                 inputChars = message.Length, inputSha = Sha16(message), outputChars = output.Length, ms = sw.ElapsedMilliseconds, ok, error,
-            }, CancellationToken.None);
+            }, CancellationToken.None));
         }
     }
 

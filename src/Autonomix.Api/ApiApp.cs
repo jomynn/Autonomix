@@ -65,6 +65,12 @@ public sealed class HubConnections
             try { c.Context.Abort(); } catch { }
     }
 
+    /// <summary>Closes one connection that does not take its events; no more are handed to it. A browser connects again by itself.</summary>
+    public void Drop(string connectionId)
+    {
+        if (_connections.TryRemove(connectionId, out var c)) try { c.Context.Abort(); } catch { }
+    }
+
     /// <summary>Connections that may receive events now: the Owner's and those of tokens that are not being revoked.</summary>
     public IReadOnlyList<string> Deliverable() => _connections.Keys.Where(Deliverable).ToList();
 
@@ -79,18 +85,30 @@ public sealed class HubEventPublisher(IHubContext<EventsHub> hub, HubConnections
     /// <summary>Test hook: runs for each connection right before its check and hand-off. Null in the program.</summary>
     public static Func<string, Task>? BeforeHandOff { get; set; }
 
+    /// <summary>How long one connection may take to accept an event. After that it is closed, so a client that stopped reading holds nobody up.</summary>
+    public static TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>
-    /// One hand-off per connection, each preceded by its own block and expiry check. Anything already handed to SignalR may still arrive:
+    /// One hand-off per connection, each preceded by its own block and expiry check. No hand-off waits for another connection. Anything already handed to SignalR may still arrive:
     /// that window (between the last application check and the transport) is the documented limit.
     /// </summary>
     public async Task PublishAsync(string name, object payload)
     {
+        var sends = new List<Task>();
         foreach (var id in connections.Deliverable())
         {
             if (BeforeHandOff != null) await BeforeHandOff(id);
             if (!connections.Deliverable(id)) continue;
-            try { await hub.Clients.Client(id).SendAsync(name, payload); } catch { /* one closed connection must not stop the others */ }
+            sends.Add(SendAsync(id, name, payload));
         }
+        await Task.WhenAll(sends);
+    }
+
+    private async Task SendAsync(string id, string name, object payload)
+    {
+        try { await hub.Clients.Client(id).SendAsync(name, payload).WaitAsync(SendTimeout); }
+        catch (TimeoutException) { connections.Drop(id); }
+        catch { /* one closed connection must not stop the others */ }
     }
 }
 

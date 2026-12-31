@@ -77,20 +77,28 @@ public sealed class TaskService
 
     public async Task<bool> CancelAsync(string taskId, CancellationToken ct = default)
     {
-        await using var db = await _factory.CreateDbContextAsync(ct);
-        // A queued task is cancelled in the database; the worker skips anything that is no longer queued. The change and its record are one save.
-        var queued = await db.Tasks.FirstOrDefaultAsync(t => t.Id == taskId && t.Status == AgentTaskStatus.Queued, ct);
-        if (queued != null)
-        {
-            queued.Status = AgentTaskStatus.Cancelled;
-            queued.FinishedAt = DateTime.UtcNow;
-            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "task_cancelled_before_start", taskId, new { }, ct);
-            await _events.PublishAsync("task", new { Id = taskId, status = nameof(AgentTaskStatus.Cancelled) });
-            return true;
-        }
+        if (await CancelQueuedAsync(taskId, ct)) return true;
+        // Running (or it started while the cancel waited for its save): the engine is asked to stop it.
         var signalled = _queue.SignalCancel(taskId);
-        if (signalled) await _evidence.AppendAsync(EvidenceKind.Observed, "cancel_requested", taskId, new { }, ct);
+        if (signalled) await _evidence.AppendAsync(EvidenceKind.Observed, "cancel_requested", taskId, new { }, CancellationToken.None);   // the run is already told to stop
         return signalled;
+    }
+
+    /// <summary>
+    /// Cancels a queued task in the database; the worker skips anything that is no longer queued. The change and its record are one save. False when the
+    /// task is not queued, also when it left the queue between the read and the save: then nothing is stored.
+    /// </summary>
+    private async Task<bool> CancelQueuedAsync(string taskId, CancellationToken ct)
+    {
+        await using var db = await _factory.CreateDbContextAsync(ct);
+        var queued = await db.Tasks.FirstOrDefaultAsync(t => t.Id == taskId && t.Status == AgentTaskStatus.Queued, ct);
+        if (queued == null) return false;
+        queued.Status = AgentTaskStatus.Cancelled;
+        queued.FinishedAt = DateTime.UtcNow;
+        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "task_cancelled_before_start", taskId, new { }, ct); }
+        catch (DbUpdateConcurrencyException) { return false; }
+        await _events.PublishAsync("task", new { Id = taskId, status = nameof(AgentTaskStatus.Cancelled) });
+        return true;
     }
 
     public async Task<AgentTask?> GetAsync(string id, CancellationToken ct = default)

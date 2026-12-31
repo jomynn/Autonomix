@@ -91,6 +91,15 @@ public sealed class TaskEngine : BackgroundService
 
     public async Task ProcessAsync(string taskId, CancellationToken stopping)
     {
+        // Registered before Running is stored, so a cancel that finds the task no longer queued always has something to signal.
+        using var userCts = new CancellationTokenSource();
+        if (!_queue.Register(taskId, userCts)) return;      // the same task was queued twice; the other run of this method has it
+        try { await ProcessAsync(taskId, userCts, stopping); }
+        finally { _queue.Unregister(taskId, userCts); }
+    }
+
+    private async Task ProcessAsync(string taskId, CancellationTokenSource userCts, CancellationToken stopping)
+    {
         AgentTask task; AgentProfile agent; Workspace ws;
         await using (var db = await _factory.CreateDbContextAsync(stopping))
         {
@@ -107,14 +116,16 @@ public sealed class TaskEngine : BackgroundService
             t.StartedAt = DateTime.UtcNow;
             // Running and its record are one save: nothing runs that has no start record. If the save fails the task stays Queued (it is
             // queued again at the next start) and the failure reaches the worker, which logs it.
-            await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "task_started", taskId,
-                new { agent = a.Name, a.Model, limits = new { a.MaxIterations, a.MaxToolCalls, a.MaxDurationSeconds } }, stopping);
+            try
+            {
+                await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "task_started", taskId,
+                    new { agent = a.Name, a.Model, limits = new { a.MaxIterations, a.MaxToolCalls, a.MaxDurationSeconds } }, stopping);
+            }
+            catch (DbUpdateConcurrencyException) { return; }   // cancelled between the read and the save: it does not run
             task = t; agent = a; ws = w;
         }
         await _events.PublishAsync("task", new { task.Id, task.SessionId, status = nameof(AgentTaskStatus.Running) });
 
-        using var userCts = new CancellationTokenSource();
-        _queue.Register(taskId, userCts);
         using var budget = new TaskBudget(TimeSpan.FromSeconds(agent.MaxDurationSeconds));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(userCts.Token, budget.Token, stopping);
 
@@ -136,7 +147,7 @@ public sealed class TaskEngine : BackgroundService
             _log.LogError(e, "task {Id} crashed", taskId);
             outcome = new(AgentTaskStatus.Failed, null, "internal error: " + e.GetType().Name);
         }
-        finally { _queue.Unregister(taskId); }
+        finally { _queue.Unregister(taskId, userCts); }   // it has ended: a cancel from here on is not reported as done
 
         await FinishAsync(taskId, outcome.Status, outcome.Result, outcome.Error, 0, CancellationToken.None);
     }

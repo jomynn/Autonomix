@@ -79,7 +79,7 @@ public sealed class ListFilesTool : ITool
             foreach (var e in entries.OrderBy(x => x.Name, StringComparer.Ordinal))
             {
                 if (FileToolSupport.Hidden(e.Name) || e.IsLink) continue;
-                sb.AppendLine(e.IsDirectory ? e.Name + "/" : $"{e.Name}  ({e.Length} bytes)");
+                sb.AppendLine(e.IsDirectory ? e.Name + "/" : e.Error != null ? $"{e.Name}  (not readable: {e.Error})" : $"{e.Name}  ({e.Length} bytes)");
                 if (++n >= 200) { sb.AppendLine("... (more entries not shown)"); break; }
             }
             return Task.FromResult(n == 0 ? "(empty)" : sb.ToString());
@@ -150,6 +150,7 @@ public sealed class SearchFilesTool : ITool
         if (!Directory.Exists(p.Full)) throw new ToolFailure("not a folder: " + p.Rel);
         var hits = new StringBuilder();
         var count = 0;
+        var unread = 0;
         var baseRel = p.Rel == "." ? "" : p.Rel;
 
         // Folders and files are reached through the workspace root, one opened folder at a time, so a swap after the check cannot send the search elsewhere.
@@ -157,10 +158,11 @@ public sealed class SearchFilesTool : ITool
         {
             List<SafeFs.Entry> entries;
             try { entries = SafeFs.Supported ? SafeFs.List(call.WorkspaceRoot, relDir) : LegacyList(call.WorkspaceRoot, relDir); }
-            catch (IOException) { yield break; }
+            catch (IOException) { unread++; yield break; }
             foreach (var e in entries.OrderBy(x => x.Name, StringComparer.Ordinal))
             {
                 if (FileToolSupport.Hidden(e.Name) || e.IsLink) continue;
+                if (e.Error != null) { unread++; continue; }
                 var rel = relDir.Length == 0 ? e.Name : relDir + "/" + e.Name;
                 if (e.IsDirectory) { foreach (var f in Walk(rel)) yield return f; }
                 else if (e.Length <= FileToolSupport.MaxReadBytes) yield return rel;
@@ -172,7 +174,7 @@ public sealed class SearchFilesTool : ITool
             ct.ThrowIfCancellationRequested();
             FileStream fs;
             try { fs = FileToolSupport.OpenRead(call.WorkspaceRoot, rel, Path.Combine(call.WorkspaceRoot, rel)); }
-            catch (Exception e) when (e is ToolFailure or IOException or UnauthorizedAccessException) { continue; }
+            catch (Exception e) when (e is ToolFailure or IOException or UnauthorizedAccessException) { unread++; continue; }
             using (fs)
             {
                 if (FileToolSupport.LooksBinary(fs)) continue;
@@ -189,7 +191,9 @@ public sealed class SearchFilesTool : ITool
                 }
             }
         }
-        return Task.FromResult(count == 0 ? "no matches" : hits.ToString());
+        // Said, so that "no matches" is not taken for "it is nowhere".
+        var note = unread == 0 ? "" : $"({unread} {(unread == 1 ? "file or folder" : "files or folders")} could not be read and {(unread == 1 ? "was" : "were")} not searched)";
+        return Task.FromResult(count == 0 ? (note.Length == 0 ? "no matches" : "no matches " + note) : hits.ToString() + note);
     }
 
     private static List<SafeFs.Entry> LegacyList(string root, string rel)

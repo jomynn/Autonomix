@@ -97,6 +97,8 @@ public sealed class AgentTask : IEntity
     /// <summary>JSON array of workspace-relative folders the task may write. "." means the whole sandbox workspace.</summary>
     public string WriteRootsJson { get; set; } = "[]";
     public string? WorkItemId { get; set; }
+    /// <summary>A concurrency token: a save made from a status that changed meanwhile is refused, so a cancel and a start cannot overwrite each other.</summary>
+    [System.ComponentModel.DataAnnotations.ConcurrencyCheck]
     public AgentTaskStatus Status { get; set; } = AgentTaskStatus.Queued;
     /// <summary>The agent's final message. A claim, not a result.</summary>
     public string? Result { get; set; }
