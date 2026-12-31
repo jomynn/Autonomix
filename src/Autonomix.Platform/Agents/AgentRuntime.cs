@@ -47,6 +47,8 @@ public sealed class AgentRuntime
 
     public async Task<RunOutcome> RunAsync(AgentTask task, AgentProfile agent, Workspace ws, TaskBudget budget, CancellationToken ct)
     {
+        if (ProviderPolicy.WhyRoleMayNotUse(_opts, agent.Role, agent.Model) is { } why) return new RunOutcome(AgentTaskStatus.Failed, null, why);
+        var localOnly = ProviderPolicy.MustBeLocal(_opts, agent.Role);
         var ctx = new ToolContext(task, agent, ws, task.GetWriteRoots(), budget);
         var specs = _tools.SpecsFor(agent);
         int iterations = 0, toolCalls = 0;
@@ -57,12 +59,12 @@ public sealed class AgentRuntime
             iterations++;
 
             var messages = await BuildMessagesAsync(task, agent, ws, ct);
-            var result = await _provider.ChatAsync(new ChatRequest(agent.Model, messages, specs),
+            var result = await _provider.ChatAsync(new ChatRequest(agent.Model, messages, specs, LocalOnly: localOnly),
                 piece => _events.PublishAsync("delta", new { taskId = task.Id, text = piece }), ct);
 
             await SaveAssistantAsync(task, result, ct);
             await _evidence.AppendAsync(EvidenceKind.Observed, "model_turn", task.Id,
-                new { iteration = iterations, agent.Model, result.PromptTokens, result.CompletionTokens,
+                new { iteration = iterations, result.Provider, model = result.Model ?? agent.Model, askedModel = agent.Model, result.PromptTokens, result.CompletionTokens,
                       toolCalls = result.ToolCalls.Select(c => c.Name).ToArray(), contentChars = result.Content.Length }, ct);
             await SaveProgressAsync(task.Id, iterations, toolCalls, ct);
 

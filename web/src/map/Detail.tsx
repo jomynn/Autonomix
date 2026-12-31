@@ -3,7 +3,8 @@ import { Skeleton } from "../motion";
 import { get } from "../api";
 import { Err, useLoad, when } from "../ui";
 import { chainNote, type ChainReply } from "../chainNote";
-import { ANCHOR, LEVEL, ancestors, failedText, progressText, type Tree } from "./model";
+import { exportBundle, saveJson } from "../saveFile";
+import { ANCHOR, LEVEL, ancestors, failedText, modelText, progressText, type Tree } from "./model";
 import { CompletionText, Leave, Marks, NodeLink, StatusPill } from "./parts";
 import type { EvidencePage, Impact, MapNode, MapView, NodeDetail } from "./types";
 
@@ -24,6 +25,7 @@ export function Detail({ view, tree, node, tab, setTab, to }: Props) {
       </div>
       <h3><span className="dim">{LEVEL[node.type]}</span> {node.name}</h3>
       <Marks node={node} />
+      <ExportButton key={node.id} node={node} />
       <div className="map-tabs" role="tablist">
         {TABS.map((t) => <button key={t} role="tab" aria-selected={t === tab} className={"chip" + (t === tab ? " on" : "")} onClick={() => setTab(t)}>{TAB_NAMES[t]}</button>)}
       </div>
@@ -34,6 +36,28 @@ export function Detail({ view, tree, node, tab, setTab, to }: Props) {
         {tab === "evidence" && <Evidence key={node.id} tree={tree} node={node} version={version} recorded={view.asOf.lastEvidenceId} to={to} />}
       </div>
     </section>
+  );
+}
+
+/** Says what the file holds, then reads the node's audit bundle and saves it. Nothing is changed or recorded on the server. */
+function ExportButton({ node }: { node: MapNode }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [saved, setSaved] = useState("");
+  const run = async () => {
+    setBusy(true); setError(null); setSaved("");
+    try {
+      setSaved(await exportBundle(node, { ask: (t) => confirm(t), read: () => get(`/nodes/${node.id}/export`), save: saveJson }) ?? "");
+    } catch (e) { setError(e); } finally { setBusy(false); }
+  };
+  return (
+    <div>
+      <button className="btn" disabled={busy} onClick={run}
+        title="One file with this node's evidence, results and checkpoint, and everything under it. It also holds the records other work made in the same period.">
+        {busy ? "Exporting…" : "Export for audit"}</button>
+      {saved && <span className="dim"> Saved {saved}. Check it with --verify-bundle.</span>}
+      <Err e={error} />
+    </div>
   );
 }
 
@@ -121,7 +145,7 @@ function Work({ node, version }: { node: MapNode; version: string }) {
           {w.agentTasks.length > 0 && (
             <table><thead><tr><th>Agent</th><th>Model</th><th>Run</th><th>State</th><th>Started</th><th>Records</th></tr></thead>
               <tbody>{w.agentTasks.map((t) => (
-                <tr key={t.id}><td>{t.agentName}</td><td>{t.model}</td><td>{t.kind}</td><td>{t.status}</td><td className="dim">{when(t.createdAt)}</td>
+                <tr key={t.id}><td>{t.agentName}</td><td>{modelText(t)}</td><td>{t.kind}</td><td>{t.status}</td><td className="dim">{when(t.createdAt)}</td>
                   <td><Leave page="Evidence" query={{ task: t.id }}>Evidence</Leave></td></tr>))}</tbody></table>
           )}
         </article>

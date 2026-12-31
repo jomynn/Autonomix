@@ -196,6 +196,7 @@ Reads that do not go through an entity (checked by `Every_direct_database_read_i
 |---|---|---|
 | `Autonomix.Platform/Evidence/CheckpointBaseline.cs` | `Head` (newest `Evidence.Id`, `Hash`), `HashAt` (`Evidence.Hash` by id), `Count` | `Head`: `InvalidCastException`, the step fails and changes nothing. `HashAt`: null, read as "no such record", which latches a failure. `Count`: no column data |
 | `Autonomix.Platform/Evidence/EvidenceTailBaseline.cs` | `Head` (newest `Evidence.Id`, `Hash`), read around the guard like `CheckpointBaseline.Head`; the step then writes `EvidenceTail` | `InvalidCastException` for a BLOB id or hash: the step fails and changes nothing (the database is not upgraded) |
+| `Autonomix.Platform/Backup/BackupCheck.cs` (added in M2, ENH-018) | `PRAGMA integrity_check` and `user_version`, table names, `count(*)` of each table, and `EvidenceTail` through a plain reader | Read-only, for a backup. `EvidenceTail`: `InvalidCastException` for a BLOB hash read as text or a wrong hash; either way the backup does not pass |
 | `Autonomix.Platform/Evidence/EvidenceService.cs` | `PRAGMA user_version` through `SqlQuery<long>`; `EvidenceTail` and the newest `Evidence` row and its hash through `SqlQuery<TailProbe>` (one statement) | `PRAGMA`: no table data. `TailProbe`: `InvalidCastException`, reported by the check as `failed` ("cannot be read"), nothing written |
 | `Autonomix.Platform/Persistence/SchemaVersion.cs` | `PRAGMA user_version`, table and index names, `PRAGMA table_info` | no row data; names only |
 

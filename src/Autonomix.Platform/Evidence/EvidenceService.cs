@@ -36,6 +36,15 @@ public sealed record CheckpointCheck(string Status, string Message, long? Id = n
 public sealed record ChainCheck(bool Ok, long Records, long? FirstBadId, string? Reason,
     CheckpointCheck? Checkpoint = null, IReadOnlyList<ChainProblem>? Problems = null, bool? LaterRecordsConsistent = null);
 
+/// <summary>While it is not disposed, no evidence record is written. See <see cref="EvidenceService.HoldAsync"/>.</summary>
+public sealed class EvidenceHold(SemaphoreSlim held, CheckpointRead checkpoint, HighWaterRead highWater) : IDisposable
+{
+    private int _released;
+    public CheckpointRead Checkpoint { get; } = checkpoint;
+    public HighWaterRead HighWater { get; } = highWater;
+    public void Dispose() { if (Interlocked.Exchange(ref _released, 1) == 0) held.Release(); }
+}
+
 /// <summary>
 /// Append-only evidence with a hash chain and an end checkpoint. Changing, removing from the middle, or reordering stored records is
 /// detected by <see cref="VerifyChainAsync"/>; so is removing the newest ones, because the checkpoint remembers where the log ended.
@@ -141,6 +150,18 @@ public sealed class EvidenceService
             return rec;
         }
         finally { _lock.Release(); }
+    }
+
+    /// <summary>
+    /// Holds back every new record until it is disposed, and tells where the log ends. The database, the checkpoint and the high-water file
+    /// agree meanwhile, so a copy or a view of the database taken now belongs to exactly this checkpoint. Keep it short: everything that
+    /// records evidence waits.
+    /// </summary>
+    public async Task<EvidenceHold> HoldAsync(CancellationToken ct = default)
+    {
+        await _lock.WaitAsync(ct);
+        try { return new EvidenceHold(_lock, _checkpoint.Read(), _checkpoint.ReadHighWater()); }
+        catch { _lock.Release(); throw; }
     }
 
     /// <summary>

@@ -91,6 +91,10 @@ public sealed class OllamaProvider : IModelProvider
 
                 if (node?["error"]?.GetValue<string>() is { } err) throw new ProviderException("Ollama error: " + Trim(err));
 
+                // Ollama can serve a remote model under any local name; the reply then says where it came from.
+                if (node?["remote_host"] is JsonValue remote && remote.TryGetValue<string>(out var at) && at.Length > 0)
+                    throw new ProviderException($"model '{request.Model}' was answered by a remote host, not by this machine; only local models are allowed");
+
                 var msg = node?["message"];
                 if (msg?["content"]?.GetValue<string>() is { Length: > 0 } piece)
                 {

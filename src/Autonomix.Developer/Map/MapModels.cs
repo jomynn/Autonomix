@@ -1,3 +1,4 @@
+using Autonomix.Platform.Agents;
 using Autonomix.Developer.TaskGraph;
 
 namespace Autonomix.Developer.Map;
@@ -30,7 +31,11 @@ public sealed record MapBlocker(string Id, string NodeId, string NodeName, Block
     BlockerStatus Status, string Description, string ResolutionCriteria, string? ResolutionNote, DateTime CreatedAt, DateTime? ResolvedAt,
     IReadOnlyList<long> EvidenceIds);
 
-public sealed record MapAgentTask(string Id, string Kind, string Status, string AgentName, string Model, DateTime CreatedAt, DateTime? FinishedAt);
+/// <param name="Models">The models that answered in this run, from its evidence records.</param>
+/// <param name="AskedModel">The agent's model when the run started, from its start record. Null if there is none.</param>
+/// <param name="ModelRecorded">False when the run has answers whose records do not say which model gave them (runs from before that was stored).</param>
+public sealed record MapAgentTask(string Id, string Kind, string Status, string AgentName, IReadOnlyList<ModelUse> Models, string? AskedModel, bool ModelRecorded,
+    DateTime CreatedAt, DateTime? FinishedAt);
 
 public sealed record MapWorkItem(string Id, string Title, WorkItemStatus Status, string? Decision, bool? TestsPassed, MapCompletion? Completion,
     DateTime CreatedAt, DateTime UpdatedAt, IReadOnlyList<MapAgentTask> AgentTasks);

@@ -14,6 +14,10 @@ if (args.Contains("--healthcheck"))
 
 // Export and verify of the evidence checkpoint: read-only, no instance lock, so they work while the app runs.
 if (EvidenceCli.Handles(args)) return await EvidenceCli.RunAsync(args, Console.Out, Console.Error);
+// Checks an audit bundle: only the files named are read. No database, no data folder, no network.
+if (BundleCli.Handles(args)) return BundleCli.Run(args, Console.Out, Console.Error);
+// Restores a backup into a temporary folder and checks it there. The data folder is not opened.
+if (BackupCli.Handles(args)) return await BackupCli.RunAsync(args, Console.Out, Console.Error);
 
 WebApplication app;
 try { app = ApiApp.Build(args); }

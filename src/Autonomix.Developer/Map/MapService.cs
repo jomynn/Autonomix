@@ -1,3 +1,4 @@
+using Autonomix.Platform.Agents;
 using System.Text.Json;
 using Autonomix.Developer.TaskGraph;
 using Autonomix.Platform.Persistence;
@@ -68,14 +69,16 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
             var tasks = await db.Tasks.AsNoTracking().Where(t => t.WorkItemId != null && itemIds.Contains(t.WorkItemId))
                 .OrderBy(t => t.CreatedAt).Select(t => new { t.Id, t.WorkItemId, t.Kind, t.Status, t.AgentId, t.CreatedAt, t.FinishedAt }).ToListAsync(ct);
             var agentIds = tasks.Select(t => t.AgentId).Distinct().ToList();
-            var agents = await db.Agents.AsNoTracking().Where(a => agentIds.Contains(a.Id)).Select(a => new { a.Id, a.Name, a.Model })
+            var agents = await db.Agents.AsNoTracking().Where(a => agentIds.Contains(a.Id)).Select(a => new { a.Id, a.Name })
                 .ToDictionaryAsync(a => a.Id, ct);
+            var models = await RunModels.ReadAsync(db, tasks.Select(t => t.Id).ToList(), ct);
             var byItem = tasks.ToLookup(t => t.WorkItemId!);
             var work = shown.Select(w => new MapWorkItem(w.Id, w.Title, w.Status, w.OwnerDecision, w.VerificationPassed, Completion(w),
                 w.CreatedAt, w.UpdatedAt, byItem[w.Id].Select(t =>
                 {
                     var agent = agents.GetValueOrDefault(t.AgentId);
-                    return new MapAgentTask(t.Id, t.Kind.ToString(), t.Status.ToString(), agent?.Name ?? "(deleted agent)", agent?.Model ?? "",
+                    var model = models[t.Id];
+                    return new MapAgentTask(t.Id, t.Kind.ToString(), t.Status.ToString(), agent?.Name ?? "(deleted agent)", model.Used, model.Asked, model.Recorded,
                         t.CreatedAt, t.FinishedAt);
                 }).ToList())).ToList();
 
@@ -97,25 +100,11 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
         {
             var graph = TaskGraphStore.Build(rows.Nodes.First(n => n.Id == nodeId).ProjectId, rows);
             var nodes = (includeChildren ? graph.Subtree(nodeId) : []).Append(nodeId).ToHashSet();
-            // A work item that cannot be read is still linked to its node, so its records are still tied to it.
-            var links = rows.Items.Select(w => (w.Id, NodeId: w.NodeId!)).Concat(rows.Unreadable).ToDictionary(w => w.Id, w => w.NodeId);
-            var items = links.Where(w => nodes.Contains(w.Value)).ToDictionary(w => w.Key, w => w.Value);
-            var itemIds = items.Keys.ToList();
-            var tasks = await db.Tasks.AsNoTracking().Where(t => t.WorkItemId != null && itemIds.Contains(t.WorkItemId))
-                .Select(t => new { t.Id, t.WorkItemId }).ToDictionaryAsync(t => t.Id, t => items[t.WorkItemId!], ct);
-            var blockers = rows.Blockers.Where(b => nodes.Contains(b.NodeId)).ToDictionary(b => b.Id, b => b.NodeId);
-            var blockerIds = blockers.Keys.ToList();
-            var cited = (await db.Set<BlockerEvidence>().AsNoTracking().Where(e => blockerIds.Contains(e.BlockerId))
-                    .Select(e => new { e.BlockerId, e.EvidenceId }).ToListAsync(ct))
-                .GroupBy(e => e.EvidenceId).ToDictionary(g => g.Key, g => blockers[g.First().BlockerId]);
-            var citedIds = cited.Keys.ToList();
-            var existing = (await db.Evidence.Where(e => citedIds.Contains(e.Id)).Select(e => e.Id).ToListAsync(ct)).ToHashSet();
-
+            var scope = await ScopeAsync(db, rows, nodes, ct);
             var found = new List<MapEvidence>();
             var unresolved = before == null
-                ? citedIds.Where(id => !existing.Contains(id)).Order().Select(id => new MapUnresolved("missing", id)).ToList()
+                ? (await MissingAsync(db, scope, ct)).Select(id => new MapUnresolved("missing", id)).ToList()
                 : [];
-            var scope = new Scope(nodes, items, links, tasks, blockers, cited);
             var older = db.Evidence.AsNoTracking().Where(e => before == null || e.Id < before).OrderByDescending(e => e.Id).AsAsyncEnumerable();
             long? next = null;
             await foreach (var r in older.WithCancellation(ct))
@@ -132,11 +121,36 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
         }, ct);
     }
 
+    /// <summary>What ties a record to one of these nodes, read from the same view of the database as <paramref name="rows"/>.</summary>
+    internal static async Task<Scope> ScopeAsync(AutonomixDb db, GraphRows rows, IReadOnlySet<string> nodes, CancellationToken ct)
+    {
+        // A work item that cannot be read is still linked to its node, so its records are still tied to it.
+        var links = rows.Items.Select(w => (w.Id, NodeId: w.NodeId!)).Concat(rows.Unreadable).ToDictionary(w => w.Id, w => w.NodeId);
+        var items = links.Where(w => nodes.Contains(w.Value)).ToDictionary(w => w.Key, w => w.Value);
+        var itemIds = items.Keys.ToList();
+        var tasks = await db.Tasks.AsNoTracking().Where(t => t.WorkItemId != null && itemIds.Contains(t.WorkItemId))
+            .Select(t => new { t.Id, t.WorkItemId }).ToDictionaryAsync(t => t.Id, t => items[t.WorkItemId!], ct);
+        var blockers = rows.Blockers.Where(b => nodes.Contains(b.NodeId)).ToDictionary(b => b.Id, b => b.NodeId);
+        var blockerIds = blockers.Keys.ToList();
+        var cited = (await db.Set<BlockerEvidence>().AsNoTracking().Where(e => blockerIds.Contains(e.BlockerId))
+                .Select(e => new { e.BlockerId, e.EvidenceId }).ToListAsync(ct))
+            .GroupBy(e => e.EvidenceId).ToDictionary(g => g.Key, g => blockers[g.First().BlockerId]);
+        return new Scope(nodes, items, links, tasks, blockers, cited);
+    }
+
+    /// <summary>Records that are attached to a blocker but do not exist.</summary>
+    internal static async Task<List<long>> MissingAsync(AutonomixDb db, Scope scope, CancellationToken ct)
+    {
+        var ids = scope.Cited.Keys.ToList();
+        var existing = (await db.Evidence.Where(e => ids.Contains(e.Id)).Select(e => e.Id).ToListAsync(ct)).ToHashSet();
+        return ids.Where(id => !existing.Contains(id)).Order().ToList();
+    }
+
     /// <param name="Items">The work items of the nodes asked about. <paramref name="Links"/> holds every linked one in the project.</param>
-    private sealed record Scope(IReadOnlySet<string> Nodes, IReadOnlyDictionary<string, string> Items, IReadOnlyDictionary<string, string> Links,
+    internal sealed record Scope(IReadOnlySet<string> Nodes, IReadOnlyDictionary<string, string> Items, IReadOnlyDictionary<string, string> Links,
         IReadOnlyDictionary<string, string> Tasks, IReadOnlyDictionary<string, string> Blockers, IReadOnlyDictionary<long, string> Cited);
 
-    private readonly record struct Tie(string NodeId, string Via, Anchor Anchor);
+    internal readonly record struct Tie(string NodeId, string Via, Anchor Anchor);
 
     // Record types whose "id" is a work item's.
     private static bool AboutAWorkItem(string type) =>
@@ -144,7 +158,7 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
         || type.StartsWith("audit_", StringComparison.Ordinal) || type.StartsWith("owner_", StringComparison.Ordinal)
         || type is "review_submitted" or "graph.work_item_linked" or "graph.confirm_refused";
 
-    private static (Tie? Tie, bool Conflict) Attribute(EvidenceRecord r, Scope s)
+    internal static (Tie? Tie, bool Conflict) Attribute(EvidenceRecord r, Scope s)
     {
         var graph = r.Type.StartsWith("graph.", StringComparison.Ordinal);
         Tie? tie = null;
@@ -188,7 +202,7 @@ public sealed class MapService(IDbContextFactory<AutonomixDb> factory, TaskGraph
     private static MapCompletion? Completion(WorkItem? w) =>
         w?.CompletedAt == null ? null : new MapCompletion(w.CompletionMethod!.Value, w.CompletedCommit, w.CompletedAt, w.Id);
 
-    private async Task<string> ProjectOfAsync(string nodeId, CancellationToken ct)
+    internal async Task<string> ProjectOfAsync(string nodeId, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         return await db.Set<DevelopmentNode>().Where(n => n.Id == nodeId).Select(n => n.ProjectId).FirstOrDefaultAsync(ct)

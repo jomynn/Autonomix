@@ -61,6 +61,16 @@ public static class ProviderPolicy
         purpose != null && CloudPurpose.All.Contains(purpose, StringComparer.Ordinal) && o.CloudScopes.Contains(purpose, StringComparer.Ordinal);
 
     /// <summary>
+    /// The one rule for which roles stay local, or null when this agent may run on this model: a Reviewer checks other models' work and
+    /// reads the whole diff, so it needs a local model until the Owner lifts that. Lifting it opens no cloud: AllowCloud still decides.
+    /// </summary>
+    public static string? WhyRoleMayNotUse(AutonomixOptions o, Persistence.AgentRole role, string model) =>
+        MustBeLocal(o, role) && WhyNotLocal(o, model) is { } why
+            ? $"a {role} runs on a local model, and '{model}' is not one ({why}); choose a local model for the agent" : null;
+
+    public static bool MustBeLocal(AutonomixOptions o, Persistence.AgentRole role) => role == Persistence.AgentRole.Reviewer && o.Review.RequireLocalModel;
+
+    /// <summary>
     /// Null when every model this reference could reach stays on this machine or private network: Ollama without a ":cloud" model, or a
     /// provider not marked Cloud whose fallbacks are not Cloud either. Otherwise the reason. Used where the Owner asked for local only.
     /// </summary>

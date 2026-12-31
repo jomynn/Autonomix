@@ -1,6 +1,7 @@
 import { get } from "../api";
 import { Err, useLoad } from "../ui";
 import { MotionToggle } from "../motion";
+import { Backups } from "./Backups";
 import { OwnerConfig, ProjectRegistration } from "./OwnerConfig";
 
 export function Settings() {
@@ -11,11 +12,12 @@ export function Settings() {
       <h2>Settings</h2>
       <Err e={error} />
       <div className="card"><MotionToggle /></div>
-      <div className="banner">Only you, signed in with the Owner token, can change repository access and workspace settings here. Access tokens and agents cannot. Everything else on this page is read-only configuration (appsettings or environment variables).</div>
+      <div className="banner">Only you, signed in with the Owner token, can change repository access and workspace settings, or make a backup, here. Access tokens and agents cannot. Everything else on this page is read-only configuration (appsettings or environment variables).</div>
       {data && (<>
         <h3>General configuration</h3>
         <div className="card"><b>Data folder</b><div className="mono">{data.dataDir}</div><div className="dim">Read-only here: it is set when Autonomix starts and changing it needs a restart.</div></div>
         <div className="card"><b>Model provider</b><div className="mono">{data.ollama.baseUrl} · default {data.ollama.defaultModel} · context {data.ollama.numCtx}</div><div className="dim">Default provider. Ollama must be on this machine; Ollama cloud models are refused.</div></div>
+        <Backups />
         <h3>Providers</h3>
         <div className="banner">Cloud providers are {data.allowCloud ? "ALLOWED (AllowCloud is on): prompts for @cloud models leave this machine" : "off for agents (AllowCloud is off)"}{!data.allowCloud && data.cloudScopes?.length > 0 && <>; allowed only for: <b>{data.cloudScopes.join(", ")}</b> (kickoff documents are sent to the drafter and reviewer providers)</>}. Use a provider in an agent's model as @name/model.</div>
         {data.providers.length === 0 && <div className="dim">No extra providers configured.</div>}

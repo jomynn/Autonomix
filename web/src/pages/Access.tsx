@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { del, get, post, put } from "../api";
+import { toggleScope } from "../scopes";
 import { tokenAction } from "../tokenAction";
 import { Err, Modal, useAction, useLoad, when } from "../ui";
 
@@ -8,6 +9,7 @@ const SCOPE_TEXT: Record<string, string> = {
   "tasks:create": "Start chat tasks, create work items, cancel tasks",
   "work-items:run": "Start, verify, review and audit work items",
   "mcp:invoke": "Call published agents through the MCP gateway (/mcp) only; nothing under /api",
+  "audit:read": "For an auditor: read audits and export audit bundles, nothing else. Cannot be combined with another scope",
 };
 
 /** Access tokens for scripts and tools, and API keys for model providers. Both are write-only: a secret is never shown twice. */
@@ -39,7 +41,7 @@ function Tokens() {
     if (r && r.evidenceRecorded === false) alert(r.warning ?? "The token is revoked, but the evidence record could not be written.");
   });
   const active = (d?.tokens ?? []).filter((t: any) => t.status === "active").length;
-  const toggle = (s: string) => setScopes((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]));
+  const toggle = (s: string) => setScopes((x) => toggleScope(x, s));
 
   return (
     <>

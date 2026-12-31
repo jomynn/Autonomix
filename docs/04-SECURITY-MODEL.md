@@ -121,6 +121,8 @@ The default provider is Ollama on a loopback address. Names ending `:cloud` and 
 - Three wire formats are supported (`Kind`: openai, anthropic, gemini). All go through the same policy and evidence logging. A vendor kind with no `BaseUrl` uses the vendor's https address, so it must be marked `Cloud` or it is refused. Gemini model names are restricted to plain names because they become part of the URL path.
 - API keys are read from an environment variable named in configuration and sent only in request headers (never in URLs, which are more likely to be logged). They are not stored in configuration, settings output or the evidence log.
 - Each cloud call writes a `provider.cloud_call` evidence record (provider, kind, model, message and tool counts; no content). Failover to a fallback provider writes `provider.failover` and the fallback passes the same policy.
+- **The Reviewer and the Auditor stay on local models** (M2, ENH-017). A Reviewer with a model that is not local, or whose fallback is not, cannot be saved, and a stored one fails its run before anything is sent, whatever `AllowCloud` says. `Review.RequireLocalModel: false` lifts this for the Reviewer only, and `AllowCloud` then still decides. The audit's model is always local. If the local model cannot answer, the run or audit fails with the reason; nothing else is tried. *Tested* with fake providers. A Developer or General agent on a local provider that has a cloud `Fallback` still fails over to it when `AllowCloud` is on, as the Owner configured, and that is recorded.
+- **Every answer records who gave it.** `model_turn` holds `provider`, `model` (the one that answered, also after a failover) and `askedModel`. The Map shows that record next to each agent run, not the agent's present setting. Runs from before this show "not recorded". An Ollama reply that names a remote host fails the turn, whatever the model is called; the prompt has then already been given to the local Ollama server.
 - Agents cannot change any of this. *Tested:* cloud off, http cloud, disabled and unknown providers, public address marked local, failover and disabled fallback.
 
 ## 3. LADCP findings, and where they stand
@@ -165,7 +167,7 @@ Also tested and holding: cloud off means no request and no evidence; turning `Al
 
 **Access tokens** let scripts and tools call the API without the Owner token. A token is `amx_pat_` followed by 48 hex characters (192 random bits).
 Only its SHA-256 hash and a short prefix are stored; the secret is returned once, at creation. Every token has an expiry (1 to 90 days); at most 10 are active.
-Scopes are `read`, `tasks:create` and `work-items:run` (route map in 08-API-REFERENCE.md). Everything not mapped is Owner-only, and that list is a
+Scopes are `read`, `tasks:create`, `work-items:run`, `mcp:invoke` and `audit:read` (route map in 08-API-REFERENCE.md). Everything not mapped is Owner-only, and that list is a
 deny-by-default rule in `Security.RequiredScope`: approvals, Owner decisions, configuration, agents, teams, projects, schedules, model checks and
 token and key management can never be done with a token, so a script cannot approve its own actions or mint a broader token. Creation, revocation
 and every non-GET use are recorded as evidence (with the token id and name, never the secret). Reads update "last used" at most once a minute.
@@ -264,6 +266,10 @@ Accepting a work item needs a passed audit of the exact diff in the worktree. Th
 **Known and accepted:** a determined diff could talk the local model into a pass. The deterministic checks and the Owner's own reading of the diff are what stand behind an Accept.
 
 
+**Who asked and which model.** Every audit stores them in the work item and in its evidence record. An older audit shows "not recorded".
+
+**The `audit:read` scope (M2, ENH-004).** For someone who checks but must not act. It reaches three routes, all `GET`: `/api/audits`, `/api/audits/{workItemId}` and `/api/nodes/{id}/export`. Everything else is `403`, `/hub` and `/mcp` included, and so is any route added later until someone decides otherwise. It cannot be combined with another scope, and a stored token that mixes it is refused everywhere. A `read` token does not reach these routes. An auditor cannot start, approve, decide or write: accepting stays with the Owner. *Tested* in `AuditorAccessTests` against the application's own route table. What a bundle discloses is in [23-AUDIT-BUNDLE.md](23-AUDIT-BUNDLE.md).
+
 ## Owner-managed settings and disposable workspaces (added 2026-12-17)
 
 | Control | How it is enforced |
@@ -283,3 +289,10 @@ Not changed: agents, Reviewer read-only, Test Agent, no push/merge/deploy, verif
 A token is checked, with one rule (`TokenClock.Expired` through the injected `TimeProvider`: expired when now >= ExpiresAt; and "blocked" once a revoke has started), at these points: when a request is admitted; again just before the handler runs; inside every save (the commit section; the exceptions are listed in docs/20 "M1-R8"); and, for events, **for each connection immediately before the event is handed to SignalR**. Open connections and requests in progress are cut when the revoke starts and when the expiry timer runs.
 
 **Stated limit.** The last application check is not the transport. An event that has already been handed to SignalR for a connection may still arrive on it; a side effect already started outside a save (a file written, a git command) is not undone. **Owner decision: a window that remains between the last application check and the transport is a documented limit, not a merge blocker.** Owner connections are never cut.
+
+## Backups (added in M2, ENH-018)
+
+- Only the Owner token can make or list one. No route downloads, restores or deletes one, and no agent tool reaches the folder.
+- The Owner token and the key files are never copied. A backup is not encrypted: it holds conversations, code excerpts and the hashes of access tokens. Its folder is readable by this user only (not on Windows, where the parent folder's rights apply).
+- Database, checkpoint and high-water file are copied while no evidence can be written and no one else can write to the database, so they belong to one moment.
+- Each backup is recorded as `backup_created` with the hash of every file. A backup that was rewritten together with its manifest no longer matches that record, or a checkpoint kept elsewhere; `--check-backup` alone cannot see it.

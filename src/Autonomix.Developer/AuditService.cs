@@ -13,7 +13,13 @@ namespace Autonomix.Developer;
 /// <param name="Status">pass, warn (shown to the Owner, does not block) or fail (blocks accepting).</param>
 public sealed record AuditCheck(string Name, string Status, string Summary, string[] Details);
 
-public sealed record AuditReport(string DiffSha, bool Passed, AuditCheck[] Checks, string Model, long Ms, DateTime At);
+/// <param name="Provider">Who answered: "ollama", a configured provider's name, or <see cref="NoAnswer"/>. Null for an audit from before this was recorded.</param>
+/// <param name="RequestedBy">"owner" or "access-token id name". Null for an audit from before this was recorded.</param>
+public sealed record AuditReport(string DiffSha, bool Passed, AuditCheck[] Checks, string Model, long Ms, DateTime At, string? RequestedBy = null, string? Provider = null)
+{
+    /// <summary>The provider of an audit in which no model answered.</summary>
+    public const string NoAnswer = "none";
+}
 
 /// <summary>
 /// The local audit before a merge. It runs on this machine only and is bound to the hash of the diff it read: if the worktree changes
@@ -27,7 +33,8 @@ public sealed class AuditService(WorkItemService workItems, IModelProvider model
 
     public string ReviewModel => _opts.Audit.Model.Trim().Length > 0 ? _opts.Audit.Model.Trim() : _opts.Ollama.DefaultModel;
 
-    public async Task<AuditReport> AuditAsync(string workItemId, CancellationToken ct = default)
+    /// <param name="requestedBy">Who asked, for the record. Null is stored as "not recorded", never guessed.</param>
+    public async Task<AuditReport> AuditAsync(string workItemId, CancellationToken ct = default, string? requestedBy = null)
     {
         var wi = await workItems.GetAsync(workItemId, ct) ?? throw new WorkItemException("unknown work item");
         if (wi.Status != WorkItemStatus.ReadyForOwner) throw new WorkItemException("only a work item that is ready for the Owner can be audited");
@@ -35,6 +42,7 @@ public sealed class AuditService(WorkItemService workItems, IModelProvider model
 
         var sw = Stopwatch.StartNew();
         var diff = await workItems.DiffAsync(wi, ct);
+        var review = await AskAsync(wi, diff, ct);
         var checks = new List<AuditCheck>
         {
             wi.VerificationPassed == true && wi.VerifiedDiffSha == diff.Sha
@@ -42,14 +50,14 @@ public sealed class AuditService(WorkItemService workItems, IModelProvider model
                 : new("tests", "fail", "platform verification has not passed on the diff in the worktree now; verify again", []),
             SecretScan(diff),
             DependencyCheck(diff),
-            await ModelReviewAsync(wi, diff, ct),
+            review.Check,
         };
         var passed = checks.All(c => c.Status != "fail");
-        var report = new AuditReport(diff.Sha, passed, checks.ToArray(), ReviewModel, sw.ElapsedMilliseconds, DateTime.UtcNow);
+        var report = new AuditReport(diff.Sha, passed, checks.ToArray(), review.Model, sw.ElapsedMilliseconds, DateTime.UtcNow, requestedBy, review.Provider);
 
         await workItems.SaveAuditAsync(wi.Id, report, passed ? "audit_passed" : "audit_failed", wi.DeveloperTaskId, new
         {
-            wi.Id, report.DiffSha, report.Model, checks = checks.Select(c => new { c.Name, c.Status, c.Summary, findings = c.Details.Length }),
+            wi.Id, report.DiffSha, report.Provider, report.Model, report.RequestedBy, checks = checks.Select(c => new { c.Name, c.Status, c.Summary, findings = c.Details.Length }),
         }, ct);
         return report;
     }
@@ -114,14 +122,18 @@ public sealed class AuditService(WorkItemService workItems, IModelProvider model
         "Reply with JSON only, no other text: {\"verdict\":\"pass\" or \"fail\",\"findings\":[{\"severity\":\"low|medium|high|critical\",\"file\":\"path\",\"issue\":\"one sentence\"}]}. " +
         "Use \"fail\" when any finding is high or critical.";
 
-    private async Task<AuditCheck> ModelReviewAsync(WorkItem wi, DiffResult diff, CancellationToken ct)
+    /// <summary>
+    /// The model's part of the audit, with who answered it: <see cref="AuditReport.NoAnswer"/> and the model that was asked, if none did.
+    /// Local only, fallbacks included, whatever AllowCloud says.
+    /// </summary>
+    public async Task<(AuditCheck Check, string? Provider, string Model)> AskAsync(WorkItem wi, DiffResult diff, CancellationToken ct)
     {
         const string name = "security review";
         var model = ReviewModel;
         if (ProviderPolicy.WhyNotLocal(_opts, model) is { } why)
-            return new(name, "fail", $"the audit model '{model}' is not local ({why}); set Autonomix:Audit:Model to a local model", []);
+            return (new(name, "fail", $"the audit model '{model}' is not local ({why}); set Autonomix:Audit:Model to a local model", []), AuditReport.NoAnswer, model);
         if (diff.Truncated || diff.Patch.Length > _opts.Audit.MaxDiffChars)
-            return new(name, "fail", $"the diff is larger than {_opts.Audit.MaxDiffChars} characters, too large for the local review; split the work item", []);
+            return (new(name, "fail", $"the diff is larger than {_opts.Audit.MaxDiffChars} characters, too large for the local review; split the work item", []), AuditReport.NoAnswer, model);
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_opts.Audit.TimeoutSeconds, 10, 3600)));
@@ -132,12 +144,12 @@ public sealed class AuditService(WorkItemService workItems, IModelProvider model
             [
                 new ChatMessage("system", ReviewInstructions),
                 new ChatMessage("user", $"Work item: {wi.Title}\n\nDiff:\n```diff\n{diff.Patch}\n```"),
-            ], []), null, cts.Token);
+            ], [], LocalOnly: true), null, cts.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(name, "fail", "the local model did not answer in time; run the audit again", []); }
-        catch (ProviderException e) { return new(name, "fail", "the local model failed: " + Redactor.Redact(e.Message), []); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return (new(name, "fail", "the local model did not answer in time; run the audit again", []), AuditReport.NoAnswer, model); }
+        catch (ProviderException e) { return (new(name, "fail", "the local model failed: " + Redactor.Redact(e.Message), []), AuditReport.NoAnswer, model); }
 
-        return ParseReview(r.Content ?? "");
+        return (ParseReview(r.Content ?? ""), r.Provider, r.Model ?? model);
     }
 
     /// <summary>Reads the model's JSON verdict. Anything unreadable fails: no verdict is never treated as a pass.</summary>

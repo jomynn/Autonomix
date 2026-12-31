@@ -136,6 +136,10 @@ The hash-chained log of what happened:
 
 The badge shows whether the chain is intact.
 
+### Audit: `/audit`, `/audit/<work item id>`
+
+The newest local audit of each work item, with who asked for it, the model, the result and each check. Opening one also lists its earlier audits from the evidence. The page only reads: running an audit and accepting are on the Developer page.
+
 ### Access & keys: `/access`
 
 ![Access and keys](screenshots/20-access.png)
@@ -146,7 +150,7 @@ Access tokens let scripts use the API with limited scopes. Provider API keys are
 
 ![Settings](screenshots/21-settings.png)
 
-Read-only view of the Owner's configuration: data folder, model provider, providers and the cloud rule, allowed repository roots, run profiles and engine limits. Change them in `appsettings.json` or environment variables: [09-CONFIGURATION.md](09-CONFIGURATION.md).
+Read-only view of the Owner's configuration: data folder, model provider, providers and the cloud rule, allowed repository roots, run profiles and engine limits. **Back up now** makes a backup, warns unless the backups are known to be on another disk, and lists the ones there are ([how to check and restore one](09-CONFIGURATION.md#backup-and-restore)). Change the rest in `appsettings.json` or environment variables: [09-CONFIGURATION.md](09-CONFIGURATION.md).
 
 ## Updating the screenshots
 

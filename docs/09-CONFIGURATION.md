@@ -68,8 +68,11 @@ scripts/run.sh
 | `McpGateway.MaxRequestBytes` | `65536` | Largest request body. |
 | `McpGateway.MaxOutputChars` | `8000` | Gateway answers are cut here. |
 | `McpGateway.MaxPublished` | `20` | Most agents that can be published. |
+| `Backup.EveryHours` | `0` | Make a backup when the newest one is this many hours old. `0`: only when you ask. See [Backup and restore](#backup-and-restore). |
+| `Backup.Folder` | empty | Where backups are written, a full path, best on another disk and never inside a repository. Empty: `backups` in the data folder. |
+| `Review.RequireLocalModel` | `true` | An agent with the Reviewer role runs on a local model only, fallbacks included. `false` lets it use a cloud provider, which still needs `AllowCloud`. |
 | `Audit.Required` | `true` | Accepting a work item needs a passed local audit of its current diff. See [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md). |
-| `Audit.Model` | empty | Model for the audit's security review. Empty: `Ollama.DefaultModel`. Must be local. |
+| `Audit.Model` | empty | Model for the audit's security review. Empty: `Ollama.DefaultModel`. Must be local, fallbacks included; no setting lifts that. |
 | `Audit.MaxDiffChars` | `60000` | Larger diffs fail the security review. |
 | `Audit.TimeoutSeconds` | `300` | Time the security review may take. |
 
@@ -155,8 +158,35 @@ Add another object to `RunProfiles` in `appsettings.json` (arrays are awkward to
 | `repos/` | where `--demo` puts the disposable demo repository |
 | worktrees, snapshots | created per work item and per verification run |
 | `api.log`, `api.pid` | written by `run.sh` |
+| `backups/` | backups, unless `Backup.Folder` names another place |
 
 The folder is git-ignored. Back it up if you want to keep history; it can contain repository contents and conversation text.
+
+### Backup and restore
+
+**Settings → Backup → Back up now**, or `POST /api/backup`, with the Owner token. It works while Autonomix runs: other writes wait until the database is copied (a write that waits longer than 30 seconds fails, which only a very large database can cause). A backup is a folder `backup-<UTC time>-<id>`:
+
+| File | Holds |
+|---|---|
+| `autonomix.db` | the whole database, copied with `VACUUM INTO` |
+| `evidence.checkpoint`, `evidence.highwater` | the two evidence files, of the same moment as the database |
+| `manifest.json` | the time, the size and SHA-256 of each file, the end of the evidence log, and the rows of every table in the source at that moment |
+
+It is written as `.partial-backup-…` and renamed when it is complete and has passed its own check. If the program stops in the middle, the `.partial-` folder stays, is listed in Settings, and is not a backup. **Nothing is removed automatically**, neither old backups nor unfinished ones: watch the disk, above all with `Backup.EveryHours`. If the evidence check already fails, the backup is still made, but it is marked and does not pass. Without a usable checkpoint, high-water file or evidence tail, none is made.
+
+Settings warns when the backup folder is on the same disk as the data, and also when that cannot be told. Only Linux names the disks behind a folder, so on macOS and Windows, and for a network folder, the warning stays. In a virtual machine two disks may still be one disk of the host.
+
+**Not in a backup:** the Owner token (`owner-token`), provider keys (`provider-keys.json`, `secrets.key`), `owner-config.json`, `appsettings.json` and environment variables, your repositories, worktrees, workspaces and run snapshots, and container images. A work item that was open needs its worktree, so it cannot simply go on after a restore on another machine. A backup is not encrypted and holds conversations and code excerpts. The hashes of access tokens are in it, their secrets are not.
+
+Check one, without touching the data in use:
+
+```sh
+dotnet Autonomix.Api.dll --check-backup /path/to/backup-20261230-101500-ab12cd
+```
+
+It restores the backup into a new temporary folder, which it removes again, and there checks the files against the manifest, the database itself, the evidence chain with its checkpoint, and the rows of every table against the source's. Exit code 0: passed. 1: failed. 2: not carried out (not a backup, a newer format, no space). It shows that the backup is whole, not that nobody rewrote all of it: for that, compare the restored log with a checkpoint kept elsewhere (`--verify-checkpoint`).
+
+To restore: stop Autonomix, make sure `--check-backup` passes, and copy `autonomix.db`, `evidence.checkpoint` and `evidence.highwater` into an **empty** folder. Start with `Autonomix:DataDir` set to it. A new Owner token is made. Enter provider keys and settings again. Access tokens revoked after the backup was made are active again: revoke them once more. Keep the old data folder until you are sure.
 
 ### Upgrading and rolling back
 

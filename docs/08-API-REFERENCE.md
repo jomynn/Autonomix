@@ -47,9 +47,10 @@ Access token scopes:
 
 | Scope | Routes |
 |---|---|
-| `read` | Every `GET`/`HEAD` under `/api` (except the two groups above) and `/hub` |
+| `read` | Every `GET`/`HEAD` under `/api` (except the two groups above, the Owner-only groups and the three `audit:read` routes) and `/hub` |
 | `tasks:create` | `POST /api/tasks`, `POST /api/tasks/{id}/cancel`, `POST /api/work-items` |
 | `work-items:run` | `POST /api/work-items/{id}/start`, `/verify`, `/review`, `/audit` |
+| `audit:read` | `GET /api/audits`, `GET /api/audits/{workItemId}` and `GET /api/nodes/{id}/export` only: `403` on everything else, `/hub` and `/mcp` included. A token with this scope cannot have another one (`400`). |
 | `mcp:invoke` | `/mcp` only (the MCP gateway). Nothing under `/api`. |
 | none | Everything else: approvals, Owner decisions, agents, teams, projects, schedules, settings, model checks, token and key management |
 
@@ -185,6 +186,26 @@ Command line, run against the data folder while the app runs or stopped (read-on
 
 Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
 
+## Backup (Owner token only)
+
+| Method and path | Does |
+|---|---|
+| `POST /backup` | Makes a backup and answers when it is complete: `{ backup, warning }`. `warning` is set if the backup does not pass its check (the source was already damaged) or its evidence record could not be written. `409` with the reason if none was made, or while one is running. |
+| `GET /backup` | `{ folder, everyHours, running, backups[], unfinished[], lastScheduledError, disk }`, newest first, from the manifests. `disk`: whether the folder is on the disk of the data, `same`, `different` or `unknown`; only `different` means another disk. |
+
+An access token gets `403` for both. No route restores, downloads or deletes a backup. Command line: `--check-backup <folder>`. See [Backup and restore](09-CONFIGURATION.md#backup-and-restore).
+
+## Audits
+
+All read only. The Owner token or an `audit:read` token; a `read` token gets `403`. Prompts, diffs and worktree paths are not returned, and paths or credentials in the rest are masked.
+
+| Method and path | Returns |
+|---|---|
+| `GET /audits?take=&skip=` | `{ total, audits[] }`, the last changed work item first, up to 200. Each is the newest audit of one work item: `workItemId`, `title`, `projectId`, `projectName`, `nodeId`, `diffSha`, `passed`, `model`, `provider`, `requestedBy`, `at`, `ownerDecision`, `unreadable`, `checks[]`. |
+| `GET /audits/{workItemId}` | the same, plus `history[]`: every audit of the work item from its evidence records (`evidenceId`, `at`, `passed`, `diffSha`, `model`, `provider`, `requestedBy`, `hash`). `404` if it has none. |
+
+`requestedBy` is `owner` or `access-token <id> <name>`. It is null for an audit from before this was recorded: "not recorded", not a guess. `provider` is null in the same way, and `none` when no model answered; `model` is then the one that was asked. `unreadable` means the stored audit cannot be read; `passed` is then null.
+
 ## Projects and work items
 
 | Method and path | Body | Purpose |
@@ -223,8 +244,9 @@ A project can be broken into modules, capabilities, features, sub-features and t
 | `POST /blockers/{id}/resolve` | `{ "note", "evidenceIds"? }` | resolve, saying how the criteria were met |
 | `POST /blockers/{id}/evidence` | `{ "evidenceId" }` | attach an evidence record |
 | `GET /projects/{id}/map` | | the NEXORA Map: every node with status, completion state, task counts (with whether they are complete) and dependencies |
-| `GET /nodes/{id}?take=&before=` | | one node: description, blockers here and above, work items with their agent runs, and `unreadableWorkItems` (ids of linked items whose stored data cannot be read) |
+| `GET /nodes/{id}?take=&before=` | | one node: description, blockers here and above, work items with their agent runs (each with `models[]`: the provider and model that answered, from the evidence; `askedModel`; and `modelRecorded`, false for runs from before this was stored), and `unreadableWorkItems` (ids of linked items whose stored data cannot be read) |
 | `GET /nodes/{id}/evidence?includeChildren=&take=&before=` | | records tied to the node by ids and stored links, each with how it is tied (`Chain`, `Table`, `Cited`) |
+| `GET /nodes/{id}/export` | | the audit bundle of the node and everything under it: one file that `--verify-bundle` checks offline. `409` with the reason if it cannot be made. Not for a `read` token. See [23-AUDIT-BUNDLE.md](23-AUDIT-BUNDLE.md). |
 
 Node status: `Deferred`, `Blocked`, `Done`, `InProgress`, `Verifying`, `AwaitingOwner`, `AwaitingMerge`, `Failed`, `Locked` (a prerequisite is not done and verified), `Available`, `Planned` (a parent with nothing to start).
 

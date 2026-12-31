@@ -8,6 +8,7 @@ public sealed class FakeProvider : IModelProvider
 {
     private readonly List<Func<ChatRequest, CancellationToken, Task<ChatResult>>> _steps = new();
     private int _i;
+    public const string Name = "fake";
     public List<ChatRequest> Requests { get; } = new();
 
     public FakeProvider Say(string text) => Step((_, _) => Task.FromResult(new ChatResult(text, [], 1, 1)));
@@ -29,6 +30,6 @@ public sealed class FakeProvider : IModelProvider
         var step = _steps[Math.Min(_i++, _steps.Count - 1)];
         var r = await step(request, ct);
         if (onDelta != null && r.Content.Length > 0) await onDelta(r.Content);
-        return r;
+        return r.Provider == null ? r with { Provider = Name, Model = request.Model } : r;
     }
 }

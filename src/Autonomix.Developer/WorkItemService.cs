@@ -500,7 +500,9 @@ public sealed partial class WorkItemService : ITaskListener
             }
             // Keep this reviewer's verdict, then either hand over to the next reviewer or finish.
             var agent = await _agents.GetAsync(task.AgentId, ct);
-            var rec = new ReviewRecord(task.AgentId, agent?.Name ?? "?", agent?.Model ?? "?", task.Id, wi.ReviewVerdict!, wi.ReviewSummary ?? "", wi.ReviewFindings ?? "", wi.ReviewedDiffSha ?? "");
+            RunModel used;
+            await using (var db = await _factory.CreateDbContextAsync(ct)) used = (await RunModels.ReadAsync(db, [task.Id], ct))[task.Id];
+            var rec = new ReviewRecord(task.AgentId, agent?.Name ?? "?", used.Used.Count > 0 ? string.Join(", ", used.Used.Select(u => u.Model)) : "not recorded", task.Id, wi.ReviewVerdict!, wi.ReviewSummary ?? "", wi.ReviewFindings ?? "", wi.ReviewedDiffSha ?? "");
             var reviews = wi.GetReviews(); reviews.Add(rec);
             await UpdateAsync(wi.Id, w => w.SetReviews(reviews), ct);
             try

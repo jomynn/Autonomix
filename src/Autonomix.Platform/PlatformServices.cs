@@ -66,6 +66,8 @@ public static class PlatformServices
         s.AddSingleton<ITool, WikiReadTool>();
         s.AddSingleton<ITool, WikiSearchTool>();
         s.AddSingleton<ITool, WikiWriteTool>();
+        s.AddSingleton<Backup.BackupService>();
+        s.AddHostedService<Backup.BackupRunner>();       // inert unless Autonomix:Backup:EveryHours is above 0
         s.AddSingleton<ScheduleService>();
         s.AddHostedService<ScheduleRunner>();
         // MCP: registered always, inert unless Autonomix:Mcp:Enabled is true.

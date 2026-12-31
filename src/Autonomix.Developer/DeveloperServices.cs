@@ -19,6 +19,8 @@ public static class DeveloperServices
         s.AddSingleton<TaskGraph.TaskGraphStore>();
         s.AddSingleton<Map.MapService>();
         s.AddSingleton<AuditService>();
+        s.AddSingleton<Audit.AuditBundleService>();
+        s.AddSingleton<Audit.AuditReader>();
         s.AddSingleton<ITaskListener>(sp => sp.GetRequiredService<WorkItemService>());
         s.AddSingleton<ITool, GetDiffTool>();
         s.AddSingleton<ITool, GetVerificationTool>();

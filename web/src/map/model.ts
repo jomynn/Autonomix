@@ -1,5 +1,5 @@
 // Everything the NEXORA Map works out from the server's answers. No React and no requests, so it can be tested on its own.
-import type { Anchor, Completion, Dependency, MapNode, NodeType, TaskCounts } from "./types.ts";
+import type { AgentTask, Anchor, Completion, Dependency, MapNode, NodeType, TaskCounts } from "./types.ts";
 
 /** The product's names for the levels. The stored names differ: a stored "Feature" is a capability, and so on down. */
 export const LEVEL: Record<NodeType, string> = {
@@ -159,4 +159,14 @@ export function layers(dependencies: Dependency[], ids: ReadonlySet<string>): st
   const columns: string[][] = [];
   for (const [id, l] of level) (columns[l] ??= []).push(id);
   return columns.filter(Boolean);
+}
+
+/** The models that answered in a run, as recorded. What was not recorded is said, and the agent's present model is never shown in its place. */
+export function modelText(run: Pick<AgentTask, "models" | "askedModel" | "modelRecorded">): string {
+  const asked = run.askedModel ? `asked for ${run.askedModel}` : "";
+  const used = run.models.map((m) => `${m.model} (${m.provider})`);
+  if (!run.modelRecorded) used.push("not recorded");
+  if (used.length === 0) used.push("no model has answered");
+  // Which one was asked is worth saying only where the answer does not already say it.
+  return used.join(", ") + (asked && !(run.models.length === 1 && run.modelRecorded && run.models[0].model === run.askedModel) ? `; ${asked}` : "");
 }

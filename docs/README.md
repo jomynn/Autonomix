@@ -14,6 +14,7 @@
 | [13-AGENT-WIKI.md](13-AGENT-WIKI.md) | each agent's long-term memory wiki with a 400k-character budget (off by default) |
 | [14-MCP-GATEWAY.md](14-MCP-GATEWAY.md) | let local MCP clients (a Roblox Studio plugin, Claude Desktop, scripts) call agents you publish (off by default) |
 | [15-PRE-MERGE-AUDIT.md](15-PRE-MERGE-AUDIT.md) | the local audit (tests, secrets, dependencies, local-model security review) a work item must pass before you accept it |
+| [23-AUDIT-BUNDLE.md](23-AUDIT-BUNDLE.md) | export a node's evidence as one file and check it offline |
 
 ## How it is built and why it is safe (or not)
 
@@ -21,6 +22,7 @@
 |---|---|
 | [07-ARCHITECTURE.md](07-ARCHITECTURE.md) | understand modules, task lifecycle and policy order |
 | [04-SECURITY-MODEL.md](04-SECURITY-MODEL.md) | see every control, how it was checked, and its limits |
+| [22-M2-AUDIT-REPORT.md](22-M2-AUDIT-REPORT.md) | see what M2 (independent audit, backup) did, its test results, limits and open decisions |
 | [05-DEFINITION-OF-DONE-REPORT.md](05-DEFINITION-OF-DONE-REPORT.md) | see status against the specification and honest limits |
 
 ## Design history (written before and during the build)

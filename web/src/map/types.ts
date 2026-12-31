@@ -25,7 +25,7 @@ export type Blocker = {
   id: string; nodeId: string; nodeName: string; category: string; severity: string; status: string; description: string;
   resolutionCriteria: string; resolutionNote: string | null; createdAt: string; resolvedAt: string | null; evidenceIds: number[];
 };
-export type AgentTask = { id: string; kind: string; status: string; agentName: string; model: string; createdAt: string; finishedAt: string | null };
+export type AgentTask = { id: string; kind: string; status: string; agentName: string; models: { provider: string; model: string }[]; askedModel: string | null; modelRecorded: boolean; createdAt: string; finishedAt: string | null };
 export type WorkItem = {
   id: string; title: string; status: string; decision: string | null; testsPassed: boolean | null; completion: CompletionRecord | null;
   createdAt: string; updatedAt: string; agentTasks: AgentTask[];

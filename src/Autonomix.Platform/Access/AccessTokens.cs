@@ -34,7 +34,12 @@ public static class AccessScopes
     public const string WorkItemsRun = "work-items:run";
     /// <summary>Only POST /mcp (the MCP gateway). Grants nothing under /api.</summary>
     public const string McpInvoke = "mcp:invoke";
+    /// <summary>Only the audits and a node's audit bundle (GET). Never together with another scope: whoever audits must not be able to act.</summary>
+    public const string AuditRead = "audit:read";
+    /// <summary>The scopes that may be combined.</summary>
     public static readonly string[] All = [Read, TasksCreate, WorkItemsRun, McpInvoke];
+    /// <summary>Every scope a token can be made with.</summary>
+    public static readonly string[] Offered = [.. All, AuditRead];
 }
 
 public sealed class AccessTokenException(string message) : Exception(message);
@@ -76,8 +81,9 @@ public sealed class AccessTokenService(IDbContextFactory<AutonomixDb> factory, E
         if (raw.Any(string.IsNullOrWhiteSpace)) throw new AccessTokenException("a scope cannot be empty");
         var s = raw.Select(x => x.Trim()).Distinct().ToArray();
         if (s.Length == 0) throw new AccessTokenException("choose at least one scope");
-        var unknown = s.Except(AccessScopes.All).ToList();
-        if (unknown.Count > 0) throw new AccessTokenException($"unknown scope: {string.Join(", ", unknown)}. Allowed: {string.Join(", ", AccessScopes.All)}");
+        var unknown = s.Except(AccessScopes.Offered).ToList();
+        if (unknown.Count > 0) throw new AccessTokenException($"unknown scope: {string.Join(", ", unknown)}. Allowed: {string.Join(", ", AccessScopes.Offered)}");
+        if (s.Contains(AccessScopes.AuditRead) && s.Length > 1) throw new AccessTokenException($"{AccessScopes.AuditRead} cannot be combined with another scope: make a separate token for the auditor");
         if (expiresInDays is < 1 or > MaxDays) throw new AccessTokenException($"expiry must be 1 to {MaxDays} days");
 
         // Count and insert under one lock, so two requests at once cannot both pass the limit (one process owns the database).
