@@ -63,6 +63,7 @@ public sealed class AutonomixDb : DbContext
     /// <summary>
     /// Every save made while serving an access-token request passes its commit section: a request that was cut (token revoked or expired) saves nothing,
     /// and a save already running finishes before the revocation is acknowledged. Saves outside such a request (the Owner, background runs) are untouched.
+    /// Closing what a request already started is done outside it on purpose (<see cref="AccessTokens.LiveRequests.OutsideAsync{T}"/>).
     /// </summary>
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {

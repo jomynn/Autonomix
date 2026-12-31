@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Autonomix.Platform.AccessTokens;
 using Autonomix.Platform.Config;
 using Autonomix.Platform.Evidence;
 using Autonomix.Platform.Persistence;
@@ -125,7 +126,9 @@ public sealed partial class ContainerRunner
         Directory.CreateDirectory(snap);
         try
         {
-            var (sha, files) = Snapshot(workspaceRoot, snap, ct);
+            string sha; int files;
+            try { (sha, files) = Snapshot(workspaceRoot, snap, ct); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ContainerException(e.Message); }   // names the file; no run
             var args = BuildArgs(profile, name, snap, Label);
             var cmdLine = "docker " + string.Join(' ', args.Where(a => a != name));
 
@@ -137,13 +140,14 @@ public sealed partial class ContainerRunner
             var result = new ContainerRun(runId, profile.Id, imageId, string.Join(' ', profile.Command), sha,
                 r.ExitCode, timedOut, r.Cancelled, r.Stdout, r.Stderr, r.StdoutTruncated || r.StderrTruncated, r.Ms, files);
 
-            await _evidence.AppendAsync(EvidenceKind.Executed, "container_run", taskId, new
+            // Outside the request: the container ran, so it is recorded even if the access token that asked for it was revoked meanwhile.
+            await LiveRequests.OutsideAsync(() => _evidence.AppendAsync(EvidenceKind.Executed, "container_run", taskId, new
             {
                 runId, profile = profile.Id, imageId, command = result.Command, snapshotSha256 = sha, files,
                 limits = new { profile.MemoryMb, profile.Cpus, profile.PidsLimit, profile.TimeoutSeconds, network = profile.Network },
                 result.ExitCode, result.TimedOut, result.Cancelled, result.Ms,
                 stdoutTail = Tail(r.Stdout, 1500), stderrTail = Tail(r.Stderr, 1500),
-            }, CancellationToken.None);
+            }, CancellationToken.None));
             return result;
         }
         finally
@@ -200,8 +204,23 @@ public sealed partial class ContainerRunner
         // the copy runs cannot pull files from outside the workspace into the snapshot.
         const UnixFileMode DirMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
 
-        List<SafeFs.Entry> Entries(string rel) =>
-            SafeFs.Supported ? SafeFs.List(root, rel)
+        // Whatever cannot be read stops the run and is named: tests run on a part of the workspace would be reported as if they had seen all of it.
+        static IOException Unreadable(string rel, string why) => new($"cannot copy '{(rel.Length == 0 ? "." : rel)}' for the run: {why}");
+
+        List<SafeFs.Entry> Entries(string rel)
+        {
+            try { return ListFolder(rel); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Unreadable(rel, e.Message); }
+        }
+
+        FileStream Open(string r)
+        {
+            try { return SafeFs.Supported ? SafeFs.OpenReadListed(root, r) : File.OpenRead(Path.Combine(root, r)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Unreadable(r, e.Message); }
+        }
+
+        List<SafeFs.Entry> ListFolder(string rel) =>
+            SafeFs.Supported ? SafeFs.ListListed(root, rel)
             : new DirectoryInfo(Path.Combine(root, rel)).EnumerateFileSystemInfos()
                 .Select(e => new SafeFs.Entry(e.Name, e is DirectoryInfo, e.LinkTarget != null, e is FileInfo fi ? fi.Length : 0)).ToList();
 
@@ -212,6 +231,7 @@ public sealed partial class ContainerRunner
                 ct.ThrowIfCancellationRequested();
                 if (e.IsLink || PathGuard.IsGitName(e.Name) || PathGuard.IsSecretName(e.Name) || e.Name.StartsWith(".ax-")) continue;
                 var r = rel.Length == 0 ? e.Name : rel + "/" + e.Name;
+                if (e.Error != null) throw Unreadable(r, e.Error);
                 var target = Path.Combine(dst, e.Name);
                 if (e.IsDirectory)
                 {
@@ -225,7 +245,7 @@ public sealed partial class ContainerRunner
                     total += e.Length;
                     if (++count > MaxFiles || total > MaxSnapshotBytes) throw new ContainerException("workspace is too large for a run snapshot");
                     bool exec;
-                    using (var from = SafeFs.Supported ? SafeFs.OpenRead(root, r) : File.OpenRead(Path.Combine(root, r)))
+                    using (var from = Open(r))
                     {
                         exec = (File.GetUnixFileMode(from.SafeFileHandle) & UnixFileMode.UserExecute) != 0;
                         using var to = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);

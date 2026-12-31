@@ -28,7 +28,7 @@ internal static class SafeFs
     private static int O_NOCTTY => T.NoCtty;
     private static int O_CLOEXEC => T.CloExec;
     private static readonly bool Mac = OperatingSystem.IsMacOS();
-    private const int EEXIST = 17, ELOOP_MAC = 62, ELOOP_LINUX = 40, ENOENT = 2, ENOTDIR = 20, EMLINK_MAC = 31;
+    private const int EEXIST = 17, ELOOP_MAC = 62, ELOOP_LINUX = 40, ENOENT = 2, ENOTDIR = 20, EMLINK_MAC = 31, ENXIO = 6, EOPNOTSUPP_MAC = 102;
 
     [DllImport("libc", SetLastError = true)] private static extern int openat(int dirfd, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, int mode);
     [DllImport("libc", SetLastError = true)] private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, int mode);
@@ -52,28 +52,42 @@ internal static class SafeFs
             ? new IOException($"{what}: a symbolic link or a non-folder is in the path; links are not followed")
             : new IOException($"{what}: errno {errno}", errno);
 
+    private const int S_IFREG = 0x8000, S_IFDIR = 0x4000;
+
     /// <summary>
-    /// True only for a regular file, decided from fstat on the descriptor that is already open (never from a name or from d_type, which can be
+    /// The file type bits (S_IFMT), 0 when they cannot be read. Decided from fstat on the descriptor that is already open (never from a name or from d_type, which can be
     /// stale or unknown). st_mode sits at a fixed place in struct stat: 4 on macOS, 24 on Linux x86-64, 16 on Linux arm64.
     /// </summary>
-    private static bool IsRegularFile(int fd)
+    private static int FileType(int fd)
     {
         var buf = new byte[256];
         int rc;
         try { rc = T.Inode64Stat ? fstatInode64_(fd, buf) : fstat_(fd, buf); }
         catch (EntryPointNotFoundException)
         {
-            if (T.StatVer < 0) return false;   // macOS has no other entry point to try: refuse
-            try { rc = fxstat_(T.StatVer, fd, buf); } catch (EntryPointNotFoundException) { return false; }   // glibc before 2.33
+            if (T.StatVer < 0) return 0;   // macOS has no other entry point to try: refuse
+            try { rc = fxstat_(T.StatVer, fd, buf); } catch (EntryPointNotFoundException) { return 0; }   // glibc before 2.33
         }
-        if (rc != 0) return false;
+        if (rc != 0) return 0;
         var mode = T.ModeSize == 2 ? BitConverter.ToUInt16(buf, T.ModeOffset) : BitConverter.ToUInt32(buf, T.ModeOffset);
-        return (mode & 0xF000) == 0x8000;   // S_IFREG
+        return (int)(mode & 0xF000);
     }
 
     private static string[] Split(string rel)
     {
         if (!PathGuard.TrySplit(rel, out var segs, out var err)) throw new IOException(err);
+        return segs;
+    }
+
+    /// <summary>
+    /// Splits a path whose parts were read from a listing. The rules for paths an agent may name (length, backslash, a leading '~') do not apply to
+    /// what is really on disk; a part is one directory entry, so '/' is always a separator, and '..' is still refused.
+    /// </summary>
+    private static string[] SplitListed(string rel)
+    {
+        if (rel.Length == 0) return [];
+        var segs = rel.Split('/');
+        if (segs.Any(s => s is "" or "." or ".." || s.Contains('\0'))) throw new IOException("not a path from a listing");
         return segs;
     }
 
@@ -102,9 +116,13 @@ internal static class SafeFs
     }
 
     /// <summary>Opens a file for reading. A link anywhere in the path, the last part included, is refused.</summary>
-    public static FileStream OpenRead(string root, string rel)
+    public static FileStream OpenRead(string root, string rel) => OpenRead(root, Split(rel));
+
+    /// <summary><see cref="OpenRead(string, string)"/> for a path built from <see cref="ListListed"/>; the caller has left out the names it must not open.</summary>
+    public static FileStream OpenReadListed(string root, string rel) => OpenRead(root, SplitListed(rel));
+
+    private static FileStream OpenRead(string root, string[] segs)
     {
-        var segs = Split(rel);
         if (segs.Length == 0) throw new IOException("a file path is required");
         var dir = OpenDir(root, segs, segs.Length - 1, create: false);
         try
@@ -116,7 +134,7 @@ internal static class SafeFs
             var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
             try
             {
-                if (!IsRegularFile(fd)) throw new IOException("not a regular file: " + segs[^1]);
+                if (FileType(fd) != S_IFREG) throw new IOException("not a regular file: " + segs[^1]);
                 return new FileStream(handle, FileAccess.Read, 4096, false);
             }
             catch { handle.Dispose(); throw; }
@@ -153,42 +171,76 @@ internal static class SafeFs
         }
     }
 
-    public readonly record struct Entry(string Name, bool IsDirectory, bool IsLink, long Length);
+    /// <summary>
+    /// <paramref name="IsLink"/>: a symbolic link, or something else that is neither a file nor a folder (a FIFO, a socket, a device).
+    /// <paramref name="Error"/>: a file that is there but could not be opened, with the reason; callers must not treat it as absent.
+    /// </summary>
+    public readonly record struct Entry(string Name, bool IsDirectory, bool IsLink, long Length, string? Error = null);
+
+    /// <summary>Test hook: the current thread sees every entry type as unknown, as on a file system that does not report it. False in the program.</summary>
+    [ThreadStatic] internal static bool TypesUnknown;
 
     /// <summary>Lists a folder from its descriptor. The folder is opened without following links, so the names are those of the folder that was checked.</summary>
-    public static List<Entry> List(string root, string rel)
+    public static List<Entry> List(string root, string rel) => List(root, Split(rel));
+
+    /// <summary><see cref="List(string, string)"/> for a folder found by an earlier listing, whatever its name or depth.</summary>
+    public static List<Entry> ListListed(string root, string rel) => List(root, SplitListed(rel));
+
+    private static List<Entry> List(string root, string[] segs)
     {
-        var segs = Split(rel);
         var dir = OpenDir(root, segs, segs.Length, create: false);
-        var names = new List<(string Name, int Type)>();
-        var dupFd = dup(dir);
-        close(dir);
-        if (dupFd < 0) throw Fail("cannot list the folder", Marshal.GetLastPInvokeError());
-        var d = fdopendir(dupFd);
-        if (d == IntPtr.Zero) { var e = Marshal.GetLastPInvokeError(); close(dupFd); throw Fail("cannot list the folder", e); }
         try
         {
-            for (var p = ReadDir(d); p != IntPtr.Zero; p = ReadDir(d))
+            var names = new List<(string Name, int Type)>();
+            var dupFd = dup(dir);
+            if (dupFd < 0) throw Fail("cannot list the folder", Marshal.GetLastPInvokeError());
+            var d = fdopendir(dupFd);
+            if (d == IntPtr.Zero) { var e = Marshal.GetLastPInvokeError(); close(dupFd); throw Fail("cannot list the folder", e); }
+            try
             {
-                string name; int type;
-                if (Mac) { name = Marshal.PtrToStringUTF8(p + 21)!; type = Marshal.ReadByte(p, 20); }
-                else { name = Marshal.PtrToStringUTF8(p + 19)!; type = Marshal.ReadByte(p, 18); }
-                if (name is "." or "..") continue;
-                names.Add((name, type));
+                for (var p = ReadDir(d); p != IntPtr.Zero; p = ReadDir(d))
+                {
+                    string name; int type;
+                    if (Mac) { name = Marshal.PtrToStringUTF8(p + 21)!; type = Marshal.ReadByte(p, 20); }
+                    else { name = Marshal.PtrToStringUTF8(p + 19)!; type = Marshal.ReadByte(p, 18); }
+                    if (name is "." or "..") continue;
+                    names.Add((name, TypesUnknown ? 0 : type));
+                }
             }
-        }
-        finally { closedir(d); }
+            finally { closedir(d); }
 
-        var result = new List<Entry>();
-        foreach (var (name, type) in names)
-        {
-            // DT_DIR 4, DT_REG 8, DT_LNK 10; anything else (or unknown) is looked at through the verified folder.
-            if (type == 10) { result.Add(new Entry(name, false, true, 0)); continue; }
-            if (type == 4) { result.Add(new Entry(name, true, false, 0)); continue; }
-            var rel2 = segs.Length == 0 ? name : string.Join('/', segs) + "/" + name;
-            try { using var fs = OpenRead(root, rel2); result.Add(new Entry(name, false, false, fs.Length)); }
-            catch (IOException) { result.Add(new Entry(name, false, true, 0)); }   // refused to open: a link, or not a plain file; not listed as one
+            var result = new List<Entry>();
+            foreach (var (name, type) in names)
+            {
+                // DT_DIR 4, DT_LNK 10. A file is opened for its size; an unknown type is decided by what the opened entry is.
+                if (type == 10) result.Add(new Entry(name, false, true, 0));
+                else if (type == 4) result.Add(new Entry(name, true, false, 0));
+                else if (Look(dir, name) is { } entry) result.Add(entry);
+            }
+            return result;
         }
-        return result;
+        finally { close(dir); }
+    }
+
+    /// <summary>What one entry of an opened folder is, from its own descriptor. Null when it is gone since the folder was read.</summary>
+    private static Entry? Look(int dir, string name)
+    {
+        var fd = openat(dir, name, O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, 0);
+        if (fd < 0)
+        {
+            var errno = Marshal.GetLastPInvokeError();
+            if (errno == (Mac ? ELOOP_MAC : ELOOP_LINUX)) return new Entry(name, false, true, 0);                          // a link
+            if (errno == ENXIO || (Mac && errno == EOPNOTSUPP_MAC)) return new Entry(name, false, true, 0);                 // a socket, or a device with no driver
+            if (errno == ENOENT && !name.Contains('\uFFFD')) return null;
+            return new Entry(name, false, false, 0, errno == ENOENT ? "its name is not valid UTF-8" : $"it cannot be opened (errno {errno})");
+        }
+        using var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+        return FileType(fd) switch
+        {
+            S_IFREG => new Entry(name, false, false, RandomAccess.GetLength(handle)),
+            S_IFDIR => new Entry(name, true, false, 0),
+            0 => new Entry(name, false, false, 0, "its type cannot be read"),
+            _ => new Entry(name, false, true, 0),
+        };
     }
 }

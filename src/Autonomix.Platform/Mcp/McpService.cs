@@ -207,14 +207,21 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
         var s = await db.Set<McpServer>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (s == null) return false;
         // Blocked in memory first (as disabled), then the removal and its record are one save, then the container is stopped.
+        // From here the request's own cancellation is not used: a closed browser tab must not leave the removal unstored.
         Force(id, McpServerStatus.Disabled, "being deleted by the Owner");
-        await ResetSessionAsync(id);
-        db.RemoveRange(await db.Set<McpToolPin>().Where(p => p.ServerId == id).ToListAsync(ct));
-        db.Remove(s);
-        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "mcp_server_deleted", null, new { s.Id, s.Name }, ct); }
-        catch (Exception e) when (e is not OperationCanceledException) { throw NotStored($"MCP server '{s.Name}' was NOT deleted", e); }
-        _forced.TryRemove(id, out _);
-        Reload();
+        try
+        {
+            try
+            {
+                db.RemoveRange(await db.Set<McpToolPin>().Where(p => p.ServerId == id).ToListAsync(CancellationToken.None));
+                db.Remove(s);
+                await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "mcp_server_deleted", null, new { s.Id, s.Name }, CancellationToken.None);
+            }
+            catch (Exception e) { throw NotStored($"MCP server '{s.Name}' was NOT deleted", e); }
+            _forced.TryRemove(id, out _);
+            Reload();
+        }
+        finally { await ResetSessionAsync(id); }   // waits for a call that is running; the container is stopped whether or not the save worked
         return true;
     }
 
@@ -258,14 +265,19 @@ public sealed partial class McpService : IAsyncDisposable, IDisposable
         var s = await db.Set<McpServer>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (s == null) return null;
         Force(id, status, reason);
-        // Catalog first, then the container: a call waiting for the server re-checks the catalog once it gets its turn.
-        await ResetSessionAsync(id);
+        // Stored before the container is stopped, because stopping waits for a call that is running and the program could end meanwhile. The request's
+        // own cancellation is not used from here on: a closed browser tab must not leave the change unstored.
         s.Status = status;
         s.StatusReason = reason;
-        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, recordType, null, new { s.Id, s.Name }, ct); }
-        catch (Exception e) when (e is not OperationCanceledException) { throw NotStored($"MCP server '{s.Name}' was NOT {(status == McpServerStatus.Disabled ? "disabled" : "changed")}", e); }
-        _forced.TryRemove(id, out _);
-        Reload();
+        try
+        {
+            try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, recordType, null, new { s.Id, s.Name }, CancellationToken.None); }
+            catch (Exception e) { throw NotStored($"MCP server '{s.Name}' was NOT {(status == McpServerStatus.Disabled ? "disabled" : "changed")}", e); }
+            _forced.TryRemove(id, out _);
+            Reload();
+        }
+        // Catalog first, then the container: a call waiting for the server re-checks the catalog once it gets its turn.
+        finally { await ResetSessionAsync(id); }
         return s;
     }
 

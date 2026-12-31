@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { del, get, post, put } from "../api";
 import { toggleScope } from "../scopes";
+import { tokenAction } from "../tokenAction";
 import { Err, Modal, useAction, useLoad, when } from "../ui";
 
 const SCOPE_TEXT: Record<string, string> = {
@@ -34,6 +35,11 @@ function Tokens() {
   const [copied, setCopied] = useState(false);
   const [creating, setCreating] = useState(false);
   const d = data.data;
+  const revoke = (t: any) => act.run(async () => {
+    const r = await del("/access-tokens/" + t.id);
+    await data.reload();
+    if (r && r.evidenceRecorded === false) alert(r.warning ?? "The token is revoked, but the evidence record could not be written.");
+  });
   const active = (d?.tokens ?? []).filter((t: any) => t.status === "active").length;
   const toggle = (s: string) => setScopes((x) => toggleScope(x, s));
 
@@ -83,9 +89,12 @@ function Tokens() {
               <td>{t.scopes.map((s: string) => <span key={s} className="pill">{s}</span>)}</td>
               <td className="dim">{when(t.createdAt)}</td><td className="dim">{when(t.expiresAt)}</td><td className="dim">{t.lastUsedAt ? when(t.lastUsedAt) : "never"}</td>
               <td><span className={"pill " + (t.status === "active" ? "ok" : "bad")}>{t.status}</span></td>
-              <td>{t.status === "active" && <button className="btn ghost" disabled={act.busy} onClick={() => {
-                if (confirm(`Revoke "${t.name}"? Scripts using it stop working at once.`)) act.run(async () => { const r = await del("/access-tokens/" + t.id); await data.reload(); if (r && r.evidenceRecorded === false) alert(r.warning ?? "The token is revoked, but the evidence record could not be written."); });
-              }}>Revoke</button>}</td>
+              <td>
+                {tokenAction(t) === "revoke" && <button className="btn ghost" disabled={act.busy} onClick={() => {
+                  if (confirm(`Revoke "${t.name}"? Scripts using it stop working at once.`)) revoke(t);
+                }}>Revoke</button>}
+                {tokenAction(t) === "record" && <button className="btn ghost" disabled={act.busy} title="The token is revoked, but its evidence record is missing" onClick={() => revoke(t)}>Write missing record</button>}
+              </td>
             </tr>))}</tbody>
         </table>
       )}

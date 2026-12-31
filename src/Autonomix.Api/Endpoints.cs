@@ -178,8 +178,12 @@ public static class Endpoints
         // schedules (Owner only: agents cannot create or change them)
         // ---- access tokens and provider keys: Owner token only (Security.RequiredScope never grants these paths to a token)
         api.MapGet("/access-tokens", async (Autonomix.Platform.AccessTokens.AccessTokenService s, TimeProvider time, CancellationToken ct) =>
-            new { scopes = Autonomix.Platform.AccessTokens.AccessScopes.Offered, maxActive = Autonomix.Platform.AccessTokens.AccessTokenService.MaxActive,
-                  maxDays = Autonomix.Platform.AccessTokens.AccessTokenService.MaxDays, tokens = (await s.ListAsync(ct)).Select(t => TokenView(t, time)) });
+        {
+            var tokens = await s.ListAsync(ct);
+            var missing = await s.MissingRecordsAsync(tokens, ct);
+            return new { scopes = Autonomix.Platform.AccessTokens.AccessScopes.Offered, maxActive = Autonomix.Platform.AccessTokens.AccessTokenService.MaxActive,
+                  maxDays = Autonomix.Platform.AccessTokens.AccessTokenService.MaxDays, tokens = tokens.Select(t => TokenView(t, time, missing.Contains(t.Id))) };
+        });
         api.MapPost("/access-tokens", async (AccessTokenDto d, Autonomix.Platform.AccessTokens.AccessTokenService s, TimeProvider time, CancellationToken ct) =>
         {
             var c = await s.CreateAsync(d.Name, d.Scopes ?? [], d.ExpiresInDays, ct);
@@ -437,10 +441,11 @@ public static class Endpoints
 
     private static RunBy Asker(HttpContext http) => http.Items.ContainsKey("accessToken") ? RunBy.Token : RunBy.Owner;
 
-    private static object TokenView(Autonomix.Platform.AccessTokens.AccessToken t, TimeProvider time) => new
+    private static object TokenView(Autonomix.Platform.AccessTokens.AccessToken t, TimeProvider time, bool recordMissing = false) => new
     {
         t.Id, t.Name, t.Prefix, scopes = t.GetScopes(), t.CreatedAt, t.ExpiresAt, t.LastUsedAt, t.RevokedAt,
         status = t.RevokedAt != null ? "revoked" : Autonomix.Platform.AccessTokens.TokenClock.Expired(t.ExpiresAt, Autonomix.Platform.AccessTokens.TokenClock.Now(time)) ? "expired" : "active",
+        revocationRecordMissing = recordMissing,      // revoked, but the evidence record could not be written: revoking again writes it
     };
     private static object TeamView(Team t) => new { t.Id, t.Name, t.Description, t.DeveloperAgentId, reviewerAgentIds = t.GetReviewerIds(), t.CreatedAt };
 

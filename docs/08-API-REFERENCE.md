@@ -22,7 +22,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5199/api/status
 
 | Call | Does |
 |---|---|
-| `GET /api/access-tokens` | `{ scopes, maxActive, maxDays, tokens[] }`. Each token: id, name, prefix, scopes, created/expires/last used/revoked, status. Never the secret or its hash. |
+| `GET /api/access-tokens` | `{ scopes, maxActive, maxDays, tokens[] }`. Each token: id, name, prefix, scopes, created/expires/last used/revoked, status, `revocationRecordMissing` (revoked, but its evidence record could not be written; revoke again to write it). Never the secret or its hash. |
 | `POST /api/access-tokens` | `{ name, scopes[], expiresInDays }` (1 to 90 days, at most 10 active). Returns `{ token, secret }`. The secret is returned only here. |
 | `DELETE /api/access-tokens/{id}` | Revoke. Takes effect on the next request. |
 | `GET /api/access-tokens/activity?take=` | Newest first, up to 500: evidence records of access-token use (`access_token.*`), MCP gateway calls and changes (`mcp_gateway.*`) and pre-merge audits (`audit_*`). |

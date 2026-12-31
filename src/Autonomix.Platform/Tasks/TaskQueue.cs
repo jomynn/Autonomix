@@ -12,8 +12,10 @@ public sealed class TaskQueue
     public void Enqueue(string taskId) => _channel.Writer.TryWrite(taskId);
     public IAsyncEnumerable<string> ReadAllAsync(CancellationToken ct) => _channel.Reader.ReadAllAsync(ct);
 
-    public void Register(string taskId, CancellationTokenSource cts) => _running[taskId] = cts;
-    public void Unregister(string taskId) => _running.TryRemove(taskId, out _);
+    /// <summary>False when the task is registered already: someone else has it in hand.</summary>
+    public bool Register(string taskId, CancellationTokenSource cts) => _running.TryAdd(taskId, cts);
+    /// <summary>Removes only the registration made with <paramref name="cts"/>.</summary>
+    public void Unregister(string taskId, CancellationTokenSource cts) => _running.TryRemove(new KeyValuePair<string, CancellationTokenSource>(taskId, cts));
 
     /// <summary>Asks a running task to stop. Returns false when it is not running in this process.</summary>
     public bool SignalCancel(string taskId)

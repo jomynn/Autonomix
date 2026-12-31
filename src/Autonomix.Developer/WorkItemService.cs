@@ -1,3 +1,4 @@
+using Autonomix.Platform.AccessTokens;
 using Autonomix.Developer.TaskGraph;
 using System.Text;
 using System.Text.Json;
@@ -296,16 +297,7 @@ public sealed partial class WorkItemService : ITaskListener
         }
         catch (Exception e)
         {
-            // Nothing was verified, so an accept or reject that beginning the run cleared still stands.
-            // An item still marked as being developed or reviewed has no run left to move it on, so it is failed rather than put back.
-            var failed = (e is ContainerException && cleared == null) || wi.Status is WorkItemStatus.Developing or WorkItemStatus.Reviewing;
-            await UndoRunAsync(wi.Id, cleared, w =>
-            {
-                w.Status = failed ? WorkItemStatus.Failed : wi.Status;
-                w.VerificationPassed = wi.VerificationPassed;
-                w.Note = "verification could not run: " + e.Message;
-            });
-            await _evidence.AppendAsync(EvidenceKind.Observed, "verification_unavailable", wi.DeveloperTaskId, new { wi.Id, error = e.Message }, CancellationToken.None);
+            await NotVerifiedAsync(wi, cleared, e);
             if (e is ContainerException) throw new WorkItemException("verification could not run: " + e.Message);
             throw;
         }
@@ -332,18 +324,43 @@ public sealed partial class WorkItemService : ITaskListener
             failures.ToArray(), tail.Length <= 2500 ? tail : "…" + tail[^2500..]);
 
         // "Verified" is written only here, by the platform, and only when every gate held. The result and its record are saved together.
-        await UpdateRecordedAsync(wi.Id, w =>
+        try
         {
-            w.VerificationJson = JsonSerializer.Serialize(report, JsonOpts.Default);
-            w.VerificationPassed = passed;
-            w.VerifiedDiffSha = diff.Sha;
-            w.ReviewsJson = null;
-            w.Status = passed ? WorkItemStatus.Verifying : WorkItemStatus.NeedsWork;
-            w.Note = passed ? null : string.Join("; ", failures);
-        }, passed ? "verification_passed" : "verification_failed", wi.DeveloperTaskId,
-            new { wi.Id, report.DiffSha, report.ChangedFiles, report.Passed, report.Failed, report.Total, report.RunId, report.SnapshotSha, failures }, ct,
-            passed ? EvidenceKind.Verified : EvidenceKind.Observed);
+            await UpdateRecordedAsync(wi.Id, w =>
+            {
+                w.VerificationJson = JsonSerializer.Serialize(report, JsonOpts.Default);
+                w.VerificationPassed = passed;
+                w.VerifiedDiffSha = diff.Sha;
+                w.ReviewsJson = null;
+                w.Status = passed ? WorkItemStatus.Verifying : WorkItemStatus.NeedsWork;
+                w.Note = passed ? null : string.Join("; ", failures);
+            }, passed ? "verification_passed" : "verification_failed", wi.DeveloperTaskId,
+                new { wi.Id, report.DiffSha, report.ChangedFiles, report.Passed, report.Failed, report.Total, report.RunId, report.SnapshotSha, failures }, ct,
+                passed ? EvidenceKind.Verified : EvidenceKind.Observed);
+        }
+        catch (OperationCanceledException e)
+        {
+            // The request was cut (its token revoked or expired) or closed after the run. It may store no result, so there is none, and the item is freed.
+            await NotVerifiedAsync(wi, cleared, e);
+            throw;
+        }
         return report;
+    }
+
+    /// <summary>
+    /// Puts back a work item whose verification gave no stored result, and records it. Nothing was verified, so an accept or reject that beginning the
+    /// run cleared still stands. An item still marked as being developed or reviewed has no run left to move it on, so it is failed rather than put back.
+    /// </summary>
+    private async Task NotVerifiedAsync(WorkItem was, WorkItem? cleared, Exception e)
+    {
+        var failed = (e is ContainerException && cleared == null) || was.Status is WorkItemStatus.Developing or WorkItemStatus.Reviewing;
+        await UndoRunAsync(was.Id, cleared, w =>
+        {
+            w.Status = failed ? WorkItemStatus.Failed : was.Status;
+            w.VerificationPassed = was.VerificationPassed;
+            w.Note = "verification could not run: " + e.Message;
+        });
+        await LiveRequests.OutsideAsync(() => _evidence.AppendAsync(EvidenceKind.Observed, "verification_unavailable", was.DeveloperTaskId, new { was.Id, error = e.Message }, CancellationToken.None));
     }
 
     // ---------- review ----------

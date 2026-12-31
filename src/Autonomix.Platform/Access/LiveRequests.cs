@@ -90,6 +90,19 @@ public sealed class LiveRequests : IDisposable
     /// <summary>The access-token request the running code belongs to, or null (the Owner, a background run, startup).</summary>
     public static LiveRequest? Current { get => CurrentRequest.Value; set => CurrentRequest.Value = value; }
 
+    /// <summary>
+    /// Runs <paramref name="work"/> outside the request, so its saves are not refused when the request's token was revoked or expired. Only for
+    /// closing what an admitted request already started: putting back the status of a run that did not happen, and recording a run or a call that
+    /// did. Never for the change the request asks for; that must stay inside the commit section.
+    /// </summary>
+    public static async Task<T> OutsideAsync<T>(Func<Task<T>> work)
+    {
+        Current = null;      // an async method's change of an AsyncLocal ends with the method, so the caller still belongs to the request
+        return await work();
+    }
+
+    public static Task OutsideAsync(Func<Task> work) => OutsideAsync(async () => { await work(); return true; });
+
     public int Count => _all.Count;
     public int CountFor(string tokenId) => _all.Values.Count(r => r.TokenId == tokenId);
 
