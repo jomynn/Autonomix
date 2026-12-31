@@ -142,7 +142,7 @@ public sealed class BackupService(IDbContextFactory<AutonomixDb> factory, Eviden
         return new BackupList(root, Math.Max(options.Value.Backup.EveryHours, 0), _one.CurrentCount == 0,
             folders.Where(d => Path.GetFileName(d).StartsWith(Prefix, StringComparison.Ordinal)).Select(Info).OrderByDescending(b => b.CreatedAt ?? DateTime.MinValue).ThenByDescending(b => b.Name, StringComparer.Ordinal).ToList(),
             _one.CurrentCount == 0 ? [] : folders.Select(d => Path.GetFileName(d)!).Where(n => n.StartsWith(PartialPrefix, StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList(),
-            _scheduledError);
+            _scheduledError, BackupDisk.Of(options.Value.DataDir, root));
     }
 
     private static BackupInfo Info(string folder)

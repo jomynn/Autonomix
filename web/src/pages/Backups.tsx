@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { get, post } from "../api";
-import { scheduleText, sizeText, stateText, type Backup, type BackupReply } from "../backupText";
+import { diskWarning, scheduleText, sizeText, stateText, type Backup, type BackupReply } from "../backupText";
 import { Err, useAction, useLoad, when } from "../ui";
 
 /** Settings: make a backup now, and see the ones there are. Restoring is done by hand with the app stopped, so there is no button for it. */
@@ -24,6 +24,7 @@ export function Backups() {
         <div className="dim">A backup holds the database with its evidence checkpoint. It does <b>not</b> hold the Owner token, provider keys, saved settings or your repositories. It does hold conversations and code excerpts, so keep it private.
           Old backups are never removed automatically. Copy them to another disk, and check one with <code>--check-backup</code>.</div>
         {d && <div className="mono dim">{d.folder}</div>}
+        {d && diskWarning(d.disk) && <div className="callout warn" role="note">{diskWarning(d.disk)}</div>}
         {d && d.backups.length === 0 && <div className="dim">No backup yet.</div>}
         {d && d.backups.length > 0 && (
           <table><thead><tr><th>Backup</th><th>Made</th><th>By</th><th>Size</th><th>Evidence records</th><th>State</th></tr></thead>

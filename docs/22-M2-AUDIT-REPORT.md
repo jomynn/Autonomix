@@ -2,7 +2,7 @@
 
 Written by the implementer. It is not an acceptance: an independent reviewer decides whether M2 holds.
 
-Branch `claude/m2-independent-audit`, base `feature/m1-integrity-foundation` at `bfa880b`, [draft pull request 37](https://github.com/jomynn/Autonomix/pull/37). The order was ENH-005, 004, 017, 018; each was tested and pushed before the next began.
+Branch `claude/m2-independent-audit`, base `feature/m1-integrity-foundation`, first at `bfa880b`, with the fixes at `c19b670` merged in on 2026-12-31, [draft pull request 37](https://github.com/jomynn/Autonomix/pull/37). The order was ENH-005, 004, 017, 018; each was tested and pushed before the next began.
 
 ## State against the acceptance criteria in [docs/19](19-ENHANCEMENT-ASSESSMENT.md)
 
@@ -28,6 +28,7 @@ Run in a Linux VM with `AUTONOMIX_REQUIRE_DOCKER=1`, with the suite split into f
 | After ENH-017 | 1184 | 1183 | 1 | 0 | 29 of 29 |
 | After ENH-018 | 1242 | 1241 | 1 | 0 | 32 of 32 |
 | After the self-review, `54d58be` | 1251 | 1250 | 1 | 0 | 32 of 32 |
+| With the M1 fixes merged and the Owner's decisions done | 1299 | 1298 | 1 | 0 | 38 of 38 |
 
 The one failure is the same each time and was there before any change: `OwnerSettingsConfigurationTests.A_save_that_fails_midway_keeps_the_previous_configuration`. The VM runs as root, and root ignores the read-only folder the test sets up. The test passed in the VM as an ordinary user at the baseline, and the backend job, which includes it, passed in CI for each of the four task commits.
 
@@ -80,9 +81,24 @@ The whole diff was read again by the implementer, looking for ways around it. Th
 | An auditor's token could start many exports at once, each held in memory | One export at a time (no test of its own) |
 | The tests did not prove the backup's locks | Tests that start a write at the exact moment |
 
+## Decided by the Owner, 2026-12-31
+
+| Decision | Done |
+|---|---|
+| `Review.RequireLocalModel` stays on by default (8 below) | Nothing to change |
+| A bundle may hold records of other work (2 below); the web page must say so before the export | The Map asks first; if the answer is no, nothing is read. The `--verify-bundle` command and the API are unchanged |
+| The default backup folder stays (12 below); Settings must warn when it is on the disk of the data, and also when that is not certain | `disk` in `GET /api/backup`, and a warning in Settings that goes away only for `different` |
+| The nine findings in M1 may be fixed | Done on the M1 branch and merged here: [docs/20](20-M1-INTEGRITY-REPORT.md), "M1-R8" |
+
+**How the disk is found.** On Linux from `/proc/self/mountinfo` and `/sys/dev/block`, through partitions, volumes and RAID down to whole disks. `different` is said only if every disk behind both folders is known and none is shared. A loop device, a network or memory file system, macOS and Windows give `unknown`, so the warning stays there even if the folder really is on another disk.
+
+**Tests, red first.** `BackupDiskTests` (18 cases): 12 of the first 16 failed against a stub that always answered `different`; the two cases for NVMe drives were added with the code. `web/tests/saveFile.test.ts` and `web/tests/backup.test.ts`: both files failed to load, because the functions did not exist.
+
+**Tried by hand** in a browser, on an empty temporary folder: the warning in Settings; an export refused (no request was sent) and then accepted (`--verify-bundle` gave 0); the button for a missing revocation record. With real mounts, `GET /api/backup` gave `same` for the default folder, `different` for a folder on a second virtual disk and `unknown` for one on a loop device.
+
 ## PROVISIONAL decisions, for the Owner
 
-Each took the stricter choice and can be changed.
+Each took the stricter choice and can be changed. Numbers 2, 8 and 12 are settled (above).
 
 **Audit bundle**
 1. A bundle with a masked record exits with 2, "not fully checked", not 0.
@@ -130,7 +146,7 @@ Each took the stricter choice and can be changed.
 
 ## Problems outside this work
 
-Seen while reading the M1 code and **not reproduced or changed**:
+Seen while reading the M1 code. All were then reproduced with a failing test and fixed on the M1 branch ([docs/20](20-M1-INTEGRITY-REPORT.md), "M1-R8"):
 
 | Place | Concern |
 |---|---|

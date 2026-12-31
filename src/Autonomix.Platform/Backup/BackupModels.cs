@@ -36,7 +36,8 @@ public sealed record BackupManifest(string Format, int Version, DateTime Created
 public sealed record BackupInfo(string Name, bool Readable, DateTime? CreatedAt, string? Reason, long Bytes, long? EvidenceRecords, long? SchemaVersion, string? Problem);
 
 /// <param name="Unfinished">Folders a backup left behind when the program stopped in the middle. They are not backups and are never removed automatically.</param>
-public sealed record BackupList(string Folder, int EveryHours, bool Running, IReadOnlyList<BackupInfo> Backups, IReadOnlyList<string> Unfinished, string? LastScheduledError);
+/// <param name="Disk">Whether the folder is on the disk of the data: "same", "different" or "unknown" (<see cref="BackupDisk"/>). Warn unless it is "different".</param>
+public sealed record BackupList(string Folder, int EveryHours, bool Running, IReadOnlyList<BackupInfo> Backups, IReadOnlyList<string> Unfinished, string? LastScheduledError, string Disk);
 
 /// <param name="Warning">Set when the backup is there but something about it needs the Owner's attention.</param>
 public sealed record BackupMade(BackupInfo Backup, string? Warning);

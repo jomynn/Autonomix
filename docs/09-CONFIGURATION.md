@@ -174,6 +174,8 @@ The folder is git-ignored. Back it up if you want to keep history; it can contai
 
 It is written as `.partial-backup-…` and renamed when it is complete and has passed its own check. If the program stops in the middle, the `.partial-` folder stays, is listed in Settings, and is not a backup. **Nothing is removed automatically**, neither old backups nor unfinished ones: watch the disk, above all with `Backup.EveryHours`. If the evidence check already fails, the backup is still made, but it is marked and does not pass. Without a usable checkpoint, high-water file or evidence tail, none is made.
 
+Settings warns when the backup folder is on the same disk as the data, and also when that cannot be told. Only Linux names the disks behind a folder, so on macOS and Windows, and for a network folder, the warning stays. In a virtual machine two disks may still be one disk of the host.
+
 **Not in a backup:** the Owner token (`owner-token`), provider keys (`provider-keys.json`, `secrets.key`), `owner-config.json`, `appsettings.json` and environment variables, your repositories, worktrees, workspaces and run snapshots, and container images. A work item that was open needs its worktree, so it cannot simply go on after a restore on another machine. A backup is not encrypted and holds conversations and code excerpts. The hashes of access tokens are in it, their secrets are not.
 
 Check one, without touching the data in use:

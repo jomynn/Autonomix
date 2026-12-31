@@ -191,7 +191,7 @@ Record kinds: `Claimed`, `Observed`, `Executed`, `Verified`.
 | Method and path | Does |
 |---|---|
 | `POST /backup` | Makes a backup and answers when it is complete: `{ backup, warning }`. `warning` is set if the backup does not pass its check (the source was already damaged) or its evidence record could not be written. `409` with the reason if none was made, or while one is running. |
-| `GET /backup` | `{ folder, everyHours, running, backups[], unfinished[], lastScheduledError }`, newest first, from the manifests. |
+| `GET /backup` | `{ folder, everyHours, running, backups[], unfinished[], lastScheduledError, disk }`, newest first, from the manifests. `disk`: whether the folder is on the disk of the data, `same`, `different` or `unknown`; only `different` means another disk. |
 
 An access token gets `403` for both. No route restores, downloads or deletes a backup. Command line: `--check-backup <folder>`. See [Backup and restore](09-CONFIGURATION.md#backup-and-restore).
 

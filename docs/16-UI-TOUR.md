@@ -150,7 +150,7 @@ Access tokens let scripts use the API with limited scopes. Provider API keys are
 
 ![Settings](screenshots/21-settings.png)
 
-Read-only view of the Owner's configuration: data folder, model provider, providers and the cloud rule, allowed repository roots, run profiles and engine limits. **Back up now** makes a backup and lists the ones there are ([how to check and restore one](09-CONFIGURATION.md#backup-and-restore)). Change the rest in `appsettings.json` or environment variables: [09-CONFIGURATION.md](09-CONFIGURATION.md).
+Read-only view of the Owner's configuration: data folder, model provider, providers and the cloud rule, allowed repository roots, run profiles and engine limits. **Back up now** makes a backup, warns unless the backups are known to be on another disk, and lists the ones there are ([how to check and restore one](09-CONFIGURATION.md#backup-and-restore)). Change the rest in `appsettings.json` or environment variables: [09-CONFIGURATION.md](09-CONFIGURATION.md).
 
 ## Updating the screenshots
 

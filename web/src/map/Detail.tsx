@@ -3,7 +3,7 @@ import { Skeleton } from "../motion";
 import { get } from "../api";
 import { Err, useLoad, when } from "../ui";
 import { chainNote, type ChainReply } from "../chainNote";
-import { bundleName, saveJson } from "../saveFile";
+import { exportBundle, saveJson } from "../saveFile";
 import { ANCHOR, LEVEL, ancestors, failedText, modelText, progressText, type Tree } from "./model";
 import { CompletionText, Leave, Marks, NodeLink, StatusPill } from "./parts";
 import type { EvidencePage, Impact, MapNode, MapView, NodeDetail } from "./types";
@@ -39,7 +39,7 @@ export function Detail({ view, tree, node, tab, setTab, to }: Props) {
   );
 }
 
-/** Reads the node's audit bundle and saves it as a file. Nothing is changed or recorded on the server. */
+/** Says what the file holds, then reads the node's audit bundle and saves it. Nothing is changed or recorded on the server. */
 function ExportButton({ node }: { node: MapNode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -47,9 +47,7 @@ function ExportButton({ node }: { node: MapNode }) {
   const run = async () => {
     setBusy(true); setError(null); setSaved("");
     try {
-      const name = bundleName(node.name, node.id);
-      saveJson(name, await get(`/nodes/${node.id}/export`));
-      setSaved(name);
+      setSaved(await exportBundle(node, { ask: (t) => confirm(t), read: () => get(`/nodes/${node.id}/export`), save: saveJson }) ?? "");
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
   return (
