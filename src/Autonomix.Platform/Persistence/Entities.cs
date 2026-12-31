@@ -97,6 +97,8 @@ public sealed class AgentTask : IEntity
     /// <summary>JSON array of workspace-relative folders the task may write. "." means the whole sandbox workspace.</summary>
     public string WriteRootsJson { get; set; } = "[]";
     public string? WorkItemId { get; set; }
+    /// <summary>A concurrency token: a save made from a status that changed meanwhile is refused, so a cancel and a start cannot overwrite each other.</summary>
+    [System.ComponentModel.DataAnnotations.ConcurrencyCheck]
     public AgentTaskStatus Status { get; set; } = AgentTaskStatus.Queued;
     /// <summary>The agent's final message. A claim, not a result.</summary>
     public string? Result { get; set; }
@@ -146,6 +148,18 @@ public sealed class EvidenceRecord : IEntity
     public DateTime At { get; set; } = DateTime.UtcNow;
     public string PrevHash { get; set; } = "";
     public string Hash { get; set; } = "";
+}
+
+/// <summary>
+/// The end of the evidence log as the DATABASE knows it: one row (Id 1), updated in the same transaction as every evidence record, so the record
+/// and this row exist together or not at all. It cannot fall behind the log by a crash. The checkpoint and high-water files outside the database
+/// follow it and may lag, never lead. Deleting the newest record leaves this row naming a record that is gone.
+/// </summary>
+public sealed class EvidenceTail : IEntity
+{
+    public int Id { get; set; } = 1;
+    public long LastId { get; set; }
+    public string LastHash { get; set; } = "";
 }
 
 public static class JsonOpts

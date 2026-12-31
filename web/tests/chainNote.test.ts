@@ -19,7 +19,7 @@ test("after a gap it says whether the later records are consistent", () => {
 });
 
 test("a baseline and a lagging checkpoint stay ok but carry their limit as a note", () => {
-  for (const status of ["baseline", "writeFailed"]) {
+  for (const status of ["baseline", "writeFailed", "behind"]) {
     const n = chainNote({ ok: true, records: 15, reason: null, checkpoint: { status, message: "limit " + status } });
     assert.deepEqual(n, { level: "note", text: "limit " + status });
   }

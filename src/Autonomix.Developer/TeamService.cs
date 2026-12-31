@@ -58,8 +58,7 @@ public sealed class TeamService
         var t = new Team { Name = i.Name.Trim(), Description = i.Description ?? "", DeveloperAgentId = i.DeveloperAgentId };
         t.SetReviewerIds(i.ReviewerAgentIds);
         db.Set<Team>().Add(t);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "team_created", null, new { t.Id, t.Name, t.DeveloperAgentId, reviewers = i.ReviewerAgentIds }, ct);
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "team_created", null, new { t.Id, t.Name, t.DeveloperAgentId, reviewers = i.ReviewerAgentIds }, ct);
         return t;
     }
 
@@ -71,8 +70,7 @@ public sealed class TeamService
         if (t == null) return null;
         if (await db.Set<Team>().AnyAsync(x => x.Name == i.Name.Trim() && x.Id != id, ct)) throw new WorkItemException("a team with this name exists");
         t.Name = i.Name.Trim(); t.Description = i.Description ?? ""; t.DeveloperAgentId = i.DeveloperAgentId; t.SetReviewerIds(i.ReviewerAgentIds);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "team_updated", null, new { t.Id, t.Name, t.DeveloperAgentId, reviewers = i.ReviewerAgentIds }, ct);
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "team_updated", null, new { t.Id, t.Name, t.DeveloperAgentId, reviewers = i.ReviewerAgentIds }, ct);
         return t;
     }
 
@@ -83,8 +81,7 @@ public sealed class TeamService
         var t = await db.Set<Team>().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (t == null) return false;
         db.Set<Team>().Remove(t);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "team_deleted", null, new { t.Id, t.Name }, ct);
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "team_deleted", null, new { t.Id, t.Name }, ct);
         return true;
     }
 }

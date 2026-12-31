@@ -111,8 +111,8 @@ public sealed class AgentService
         await using var db = await _factory.CreateDbContextAsync(ct);
         if (await db.Agents.AnyAsync(x => x.Name == i.Name, ct)) throw new AgentValidationException("an agent with this name exists");
         db.Agents.Add(a);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "agent_created", null, new { a.Id, a.Name, a.Role, a.Model, grants = i.Grants }, ct);
+        // The agent and its record are one save: an agent with grants is never stored without the record of them.
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "agent_created", null, new { a.Id, a.Name, a.Role, a.Model, grants = i.Grants }, ct);
         return a;
     }
 
@@ -125,8 +125,8 @@ public sealed class AgentService
         if (a.Role != i.Role) throw new AgentValidationException("role cannot be changed after creation");
         if (await db.Agents.AnyAsync(x => x.Name == i.Name && x.Id != id, ct)) throw new AgentValidationException("an agent with this name exists");
         Apply(a, i);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "agent_updated", null, new { a.Id, a.Name, a.Model, grants = i.Grants }, ct);
+        // A change of grants (for example removing a tool from those that need approval) is stored with its record, or not at all.
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "agent_updated", null, new { a.Id, a.Name, a.Model, grants = i.Grants }, ct);
         return a;
     }
 

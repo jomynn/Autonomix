@@ -9,6 +9,34 @@ namespace Autonomix.Platform.Evidence;
 /// </summary>
 public static class CheckpointBaseline
 {
+    /// <summary>
+    /// Run before any upgrade step touches a database that is below version 2. If <c>evidence.highwater</c> in the data folder names an id above the
+    /// newest id in the log, the folder holds evidence the database does not: an older copy was restored and the files of the newer database were left
+    /// in place. Starting on it would take a baseline from the older log and then number new records above the file, leaving a permanent gap in the
+    /// chain. So the start stops here, changes nothing, and says which files to move aside. Neither file is deleted, lowered or replaced by the app.
+    /// A file that cannot be read, a log that cannot be read, or no high-water file: no decision here (the later checks report them).
+    /// </summary>
+    public static void RefuseIfHighWaterIsAhead(string dbFile)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(dbFile))!;
+        var hw = HighWaterFile.Read(HighWaterFile.PathIn(dir));
+        if (hw.State != HighWaterState.Ok || hw.Id <= 0) return;
+        long newest;
+        try
+        {
+            using var c = new Microsoft.Data.Sqlite.SqliteConnection(Autonomix.Platform.Persistence.SchemaVersion.ReadOnlyConnectionString(dbFile));
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT \"Id\" FROM \"Evidence\" ORDER BY \"Id\" DESC LIMIT 1";
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) newest = 0;
+            else if (r.GetFieldType(0) == typeof(byte[])) return;   // a BLOB id: the upgrade step reports it
+            else newest = r.GetInt64(0);
+        }
+        catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or InvalidCastException or IOException) { return; }
+        if (hw.Id > newest) throw new HighWaterAheadException(dir, hw.Id, newest);
+    }
+
     public static void Apply(DbConnection conn, DbTransaction tx)
     {
         var path = CheckpointFile.PathIn(Path.GetDirectoryName(Path.GetFullPath(conn.DataSource))!);
@@ -29,6 +57,8 @@ public static class CheckpointBaseline
         }
 
         var (id, hash) = Head(conn, tx);
+        var hwNow = HighWaterFile.Read(HighWaterFile.PathIn(Path.GetDirectoryName(Path.GetFullPath(conn.DataSource))!));
+        if (hwNow.State == HighWaterState.Ok && hwNow.Id > id) throw new HighWaterAheadException(Path.GetDirectoryName(Path.GetFullPath(conn.DataSource))!, hwNow.Id, id);   // also here, in case the step is reached another way
         var count = Count(conn, tx);
         CheckpointFile.Write(path, CheckpointFile.New(id, hash, count, baseline: count > 0, note: count > 0 ? CheckpointFile.BaselineNote : null), flush: true);
     }
@@ -71,3 +101,9 @@ public static class CheckpointBaseline
         return cmd.ExecuteScalar() as string;
     }
 }
+
+/// <summary>The data folder's <c>evidence.highwater</c> is ahead of the database's evidence log: an older copy was restored with the newer files left in place.</summary>
+public sealed class HighWaterAheadException(string dir, long highWater, long newest) : InvalidOperationException(
+    $"The database's evidence log ends at id {newest}, but {HighWaterFile.PathIn(dir)} says ids up to {highWater} were issued. This looks like an older database copy that was restored while the " +
+    $"newer files stayed in the data folder. Nothing was changed. If you restored a copy on purpose: stop the app, move {CheckpointFile.Name} AND {HighWaterFile.Name} out of the data folder " +
+    "(keep them, do not delete them; they are the record of what the log held before the restore), then start again. If you did not restore a copy, put back the database you meant to use.");

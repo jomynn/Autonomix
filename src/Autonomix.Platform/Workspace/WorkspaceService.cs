@@ -37,8 +37,9 @@ public sealed class WorkspaceService
         var ws = new Persistence.Workspace { Id = id, Name = name.Trim(), RootPath = dir, Kind = WorkspaceKind.Sandbox };
         await using var db = await _factory.CreateDbContextAsync(ct);
         db.Workspaces.Add(ws);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "workspace_created", null, new { ws.Id, ws.Name, ws.Kind }, ct);
+        // A workspace is the folder an agent may work in: stored with its record or not at all (the empty folder made for it is removed).
+        try { await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "workspace_created", null, new { ws.Id, ws.Name, ws.Kind }, ct); }
+        catch { try { Directory.Delete(dir); } catch (IOException) { } catch (UnauthorizedAccessException) { } throw; }
         return ws;
     }
 
@@ -50,8 +51,7 @@ public sealed class WorkspaceService
         var ws = new Persistence.Workspace { Name = name, RootPath = canonical, Kind = WorkspaceKind.Worktree, ReadOnly = readOnly };
         await using var db = await _factory.CreateDbContextAsync(ct);
         db.Workspaces.Add(ws);
-        await db.SaveChangesAsync(ct);
-        await _evidence.AppendAsync(EvidenceKind.Observed, "workspace_created", null, new { ws.Id, ws.Name, ws.Kind, ws.ReadOnly }, ct);
+        await _evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "workspace_created", null, new { ws.Id, ws.Name, ws.Kind, ws.ReadOnly }, ct);
         return ws;
     }
 
@@ -74,6 +74,20 @@ public sealed class WorkspaceService
         if (!r.Allowed) throw new UnauthorizedAccessException(r.Reason);
         if (!Directory.Exists(r.FullPath)) throw new DirectoryNotFoundException();
         var list = new List<FileEntry>();
+        if (SafeFs.Supported)
+        {
+            // From the opened folder, not from a path that could be swapped for a link after the check (see SafeFs).
+            List<SafeFs.Entry> entries;
+            try { entries = SafeFs.List(ws.RootPath, r.RelPath == "." ? "" : r.RelPath); }
+            catch (IOException e) { throw new UnauthorizedAccessException(e.Message); }
+            foreach (var e in entries.OrderBy(x => x.Name, StringComparer.Ordinal))
+            {
+                if (PathGuard.IsGitName(e.Name) || PathGuard.IsSecretName(e.Name) || e.IsLink) continue;
+                list.Add(new FileEntry(e.Name, e.IsDirectory, e.Length));
+                if (list.Count >= 500) break;
+            }
+            return list;
+        }
         foreach (var e in new DirectoryInfo(r.FullPath).EnumerateFileSystemInfos().OrderBy(x => x.Name, StringComparer.Ordinal))
         {
             if (PathGuard.IsGitName(e.Name) || PathGuard.IsSecretName(e.Name) || e.LinkTarget != null) continue;
@@ -87,13 +101,16 @@ public sealed class WorkspaceService
     {
         var r = PathGuard.Resolve(ws.RootPath, rel, Access.Read, []);
         if (!r.Allowed) throw new UnauthorizedAccessException(r.Reason);
-        var fi = new FileInfo(r.FullPath);
-        if (!fi.Exists) throw new FileNotFoundException();
-        using var fs = new FileStream(r.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        var buf = new byte[Math.Min(fi.Length, MaxViewBytes)];
+        if (!File.Exists(r.FullPath)) throw new FileNotFoundException();
+        FileStream fs;
+        try { fs = SafeFs.Supported ? SafeFs.OpenRead(ws.RootPath, r.RelPath) : new FileStream(r.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); }
+        catch (IOException e) when (SafeFs.Supported) { throw new UnauthorizedAccessException(e.Message); }
+        using var _ = fs;
+        var length = fs.Length;
+        var buf = new byte[Math.Min(length, MaxViewBytes)];
         var n = fs.Read(buf, 0, buf.Length);
         var binary = buf.AsSpan(0, Math.Min(n, 4096)).Contains((byte)0);
-        return new FileView(r.RelPath, fi.Length, fi.Length > MaxViewBytes, binary,
+        return new FileView(r.RelPath, length, length > MaxViewBytes, binary,
             binary ? "" : System.Text.Encoding.UTF8.GetString(buf, 0, n));
     }
 }

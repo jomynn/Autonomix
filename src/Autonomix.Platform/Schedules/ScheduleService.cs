@@ -56,8 +56,8 @@ public sealed class ScheduleService(IDbContextFactory<AutonomixDb> factory, Task
         var s = new Schedule { Name = i.Name.Trim(), AgentId = i.AgentId, WorkspaceId = ws.Id, Prompt = i.Prompt, IntervalMinutes = i.IntervalMinutes,
             Enabled = i.Enabled, NextRunAt = DateTime.UtcNow.AddMinutes(i.IntervalMinutes) };
         db.Set<Schedule>().Add(s);
-        await db.SaveChangesAsync(ct);
-        await evidence.AppendAsync(EvidenceKind.Observed, "schedule_created", null, new { s.Id, s.Name, s.AgentId, s.IntervalMinutes, s.Enabled }, ct);
+        // A schedule is a standing permission to run an agent: it is stored with its record or not at all.
+        await evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "schedule_created", null, new { s.Id, s.Name, s.AgentId, s.IntervalMinutes, s.Enabled }, ct);
         return s;
     }
 
@@ -69,17 +69,18 @@ public sealed class ScheduleService(IDbContextFactory<AutonomixDb> factory, Task
         await ValidateAsync(db, i, ct);
         if (i.IntervalMinutes != s.IntervalMinutes || (i.Enabled && !s.Enabled)) s.NextRunAt = DateTime.UtcNow.AddMinutes(i.IntervalMinutes);
         s.Name = i.Name.Trim(); s.AgentId = i.AgentId; s.Prompt = i.Prompt; s.IntervalMinutes = i.IntervalMinutes; s.Enabled = i.Enabled;
-        await db.SaveChangesAsync(ct);
-        await evidence.AppendAsync(EvidenceKind.Observed, "schedule_updated", null, new { s.Id, s.Name, s.AgentId, s.IntervalMinutes, s.Enabled }, ct);
+        await evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "schedule_updated", null, new { s.Id, s.Name, s.AgentId, s.IntervalMinutes, s.Enabled }, ct);
         return s;
     }
 
     public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        var n = await db.Set<Schedule>().Where(x => x.Id == id).ExecuteDeleteAsync(ct);
-        if (n > 0) await evidence.AppendAsync(EvidenceKind.Observed, "schedule_deleted", null, new { id }, ct);
-        return n > 0;
+        var s = await db.Set<Schedule>().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (s == null) return false;
+        db.Set<Schedule>().Remove(s);
+        await evidence.SaveWithEvidenceAsync(db, EvidenceKind.Observed, "schedule_deleted", null, new { id }, ct);
+        return true;
     }
 
     /// <summary>Starts every enabled schedule that is due. A schedule whose previous task is still unfinished is skipped, so runs never pile up.</summary>

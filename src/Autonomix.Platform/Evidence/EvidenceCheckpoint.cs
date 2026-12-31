@@ -15,6 +15,9 @@ public sealed record CheckpointFailure(long ExpectedId, string ExpectedHash, str
 /// <summary>Where the evidence log should end: the newest record's id and hash and the number of records, with the time it was written.</summary>
 public sealed record CheckpointData(int Format, long Id, string Hash, long Count, DateTime At, bool Baseline, string? Note, CheckpointFailure? Failure);
 
+/// <summary>Thrown by a test's fault hook to stand for the process dying at that point: nothing after it runs, and no store swallows it. Never thrown in production.</summary>
+internal sealed class SimulatedCrash : Exception { }
+
 public enum CheckpointFileState { Missing, Unreadable, Ok }
 
 public sealed record CheckpointRead(CheckpointFileState State, CheckpointData? Data, string? Error);
@@ -104,6 +107,24 @@ public sealed class EvidenceCheckpointStore(IOptions<AutonomixOptions> options)
 
     public CheckpointRead Read() => CheckpointFile.Read(_path);
 
+    private readonly string _highWaterPath = HighWaterFile.PathIn(options.Value.DataDir);
+    public HighWaterRead ReadHighWater() => HighWaterFile.Read(_highWaterPath);
+
+    /// <summary>
+    /// Moves the high-water mark up to <paramref name="id"/> after a commit. Never throws and never lowers it. An unreadable file is left as
+    /// it is (not replaced). A failed write leaves the mark behind the log, which is allowed: the log's own newest id still counts.
+    /// </summary>
+    public void WriteHighWater(long id)
+    {
+        try
+        {
+            var cur = HighWaterFile.Read(_highWaterPath);
+            if (cur.State == HighWaterState.Unreadable || (cur.State == HighWaterState.Ok && cur.Id >= id)) return;
+            HighWaterFile.Write(_highWaterPath, id, _flush, Fault);
+        }
+        catch (Exception e) when (e is not SimulatedCrash) { }
+    }
+
     /// <summary>Fault-injection point for tests (null in production): called with the stage name; throwing simulates a failure there.</summary>
     public Action<string>? Fault { get; set; }
 
@@ -114,6 +135,6 @@ public sealed class EvidenceCheckpointStore(IOptions<AutonomixOptions> options)
     public void Write(CheckpointData data)
     {
         try { CheckpointFile.Write(_path, data, _flush, Fault); _writeFailed = null; }
-        catch (Exception e) { _writeFailed = e.Message; }
+        catch (Exception e) when (e is not SimulatedCrash) { _writeFailed = e.Message; }
     }
 }

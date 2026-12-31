@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
+using Autonomix.Platform.AccessTokens;
 using Autonomix.Developer.TaskGraph;
 using Autonomix.Platform.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -166,16 +167,16 @@ public sealed partial class WorkItemService
 
     /// <summary>
     /// Undoes the start of a run that did not happen. A cleared decision is put back and recorded, unless the Owner has decided again
-    /// in the meantime.
+    /// in the meantime. Done outside the request: if its access token was cut, the item must still not be left as if a run were going on.
     /// </summary>
-    private Task UndoRunAsync(string workItemId, WorkItem? before, Action<WorkItem> change) => InTurnAsync(async () =>
+    private Task UndoRunAsync(string workItemId, WorkItem? before, Action<WorkItem> change) => LiveRequests.OutsideAsync(() => InTurnAsync(async () =>
     {
         var now = await GetAsync(workItemId) ?? throw new WorkItemException("unknown work item");
         if (before == null || now.OwnerDecision != null) await UpdateAsync(workItemId, change);
         else await UpdateRecordedAsync(workItemId, w => { change(w); Restore(w, before); }, "owner_decision_restored", before.DeveloperTaskId,
             new { before.Id, decision = before.OwnerDecision, diffSha = before.AcceptedDiffSha }, CancellationToken.None);
         return true;
-    }, CancellationToken.None);
+    }, CancellationToken.None));
 
     // ---------- linking ----------
 

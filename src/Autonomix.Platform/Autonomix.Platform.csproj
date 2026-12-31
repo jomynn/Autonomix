@@ -15,4 +15,7 @@
     <EmbeddedResource Include="Persistence\Schema\v1.json" LogicalName="Autonomix.Schema.v1.json" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Autonomix.Tests" />
+  </ItemGroup>
 </Project>
